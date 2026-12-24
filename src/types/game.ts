@@ -211,6 +211,19 @@ export interface PaymentSettings {
   priceLabel: string;
 }
 
+export interface GlobalGameConfig extends PaymentSettings {
+  trialMinutes: number;
+  post1HpBonusPct: number;
+  playerHpMultiplier: number;
+  playerDamageMultiplier: number;
+  enemyHpMultiplier: number;
+  enemyDamageMultiplier: number;
+  bossShieldMultiplier: number;
+  hadithStrictPercent: number;
+  announcement: string;
+  maintenanceMode: boolean;
+}
+
 export type GraphicsQuality = 'hemat' | 'seimbang' | 'tinggi';
 
 export interface GameProgress {

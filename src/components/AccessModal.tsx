@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { Check, Copy, ExternalLink, KeyRound, ShoppingBag, X } from 'lucide-react';
 import { storage } from '../lib/storage';
+import { redeemCloudCode, submitCloudOrder } from '../lib/cloudSync';
 import type { GameProgress, PaymentSettings, PurchaseOrder } from '../types/game';
 
 interface AccessModalProps {
@@ -25,6 +26,7 @@ export function AccessModal({
 
   const [codeInput, setCodeInput] = useState('');
   const [codeFeedback, setCodeFeedback] = useState<{ ok: boolean; msg: string } | null>(null);
+  const [checkingCode, setCheckingCode] = useState(false);
   const [copiedKey, setCopiedKey] = useState('');
 
   const copyText = (key: string, text: string) => {
@@ -41,15 +43,47 @@ export function AccessModal({
     }
     setBuyError('');
     const order = storage.addOrder(buyerName, whatsapp, note);
+    order.amount = payment.priceLabel;
+    void submitCloudOrder(order);
     setSubmittedOrder(order);
   };
 
-  const handleRedeem = (e: FormEvent) => {
+  const handleRedeem = async (e: FormEvent) => {
     e.preventDefault();
-    const res = storage.redeemCode(codeInput);
-    setCodeFeedback({ ok: res.ok, msg: res.message });
-    if (res.ok && res.progress) {
-      window.setTimeout(() => onUnlocked(res.progress!), 650);
+    const raw = codeInput.trim().toUpperCase();
+    if (!raw) {
+      setCodeFeedback({ ok: false, msg: 'Masukkan kode akses terlebih dahulu.' });
+      return;
+    }
+    setCheckingCode(true);
+    try {
+      const cloudRes = await redeemCloudCode(raw);
+      if (cloudRes.found) {
+        if (cloudRes.active) {
+          const p = storage.getProgress();
+          const updated: GameProgress = {
+            ...p,
+            accessGranted: true,
+            activatedCode: raw,
+            trialActive: false,
+          };
+          storage.saveProgress(updated);
+          setCodeFeedback({ ok: true, msg: cloudRes.message });
+          window.setTimeout(() => onUnlocked(updated), 650);
+        } else {
+          setCodeFeedback({ ok: false, msg: cloudRes.message });
+        }
+        return;
+      }
+
+      // Fallback to local codes when offline or using local-only Admin codes
+      const res = storage.redeemCode(raw);
+      setCodeFeedback({ ok: res.ok, msg: res.message });
+      if (res.ok && res.progress) {
+        window.setTimeout(() => onUnlocked(res.progress!), 650);
+      }
+    } finally {
+      setCheckingCode(false);
     }
   };
 
@@ -243,9 +277,10 @@ export function AccessModal({
               )}
               <button
                 type="submit"
-                className="w-full py-3 bg-gradient-to-b from-[#9E222D] to-[#6B121B] hover:from-[#B52A36] hover:to-[#7D1721] text-[#F5EFE2] font-semibold rounded-lg border border-[#F0C96F]/70"
+                disabled={checkingCode}
+                className="w-full py-3 bg-gradient-to-b from-[#9E222D] to-[#6B121B] hover:from-[#B52A36] hover:to-[#7D1721] disabled:opacity-60 text-[#F5EFE2] font-semibold rounded-lg border border-[#F0C96F]/70"
               >
-                Aktifkan Akses Penuh
+                {checkingCode ? 'Memeriksa Kode...' : 'Aktifkan Akses Penuh'}
               </button>
             </form>
           )}

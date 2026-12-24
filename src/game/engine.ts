@@ -3,12 +3,14 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import type {
   CharacterDefinition,
   EngineActionTriggers,
+  GlobalGameConfig,
   GraphicsQuality,
   HudSnapshot,
   MiniMapBlip,
   MissionDefinition,
 } from '../types/game';
 import { sfx } from '../lib/audio';
+import { DEFAULT_GLOBAL_CONFIG } from '../lib/cloudSync';
 import {
   buildArenaEnvironment,
   FIELD_NORTH_Z,
@@ -175,6 +177,8 @@ export class PejuangEngine {
   private hudTimer = 0;
   private clockTime = 0;
   private graphicsQuality: GraphicsQuality = 'seimbang';
+  private globalConfig: GlobalGameConfig = { ...DEFAULT_GLOBAL_CONFIG };
+  private basePlayerMaxHp = 220;
   private userZoom = 1.0;
   private userZoomCurrent = 1.0;
   private pinchDist: number | null = null;
@@ -286,13 +290,20 @@ export class PejuangEngine {
     character: CharacterDefinition,
     mission: MissionDefinition,
     callbacks: EngineCallbacks,
-    initialPrefs?: { graphicsQuality?: GraphicsQuality; cameraZoom?: number },
+    initialPrefs?: {
+      graphicsQuality?: GraphicsQuality;
+      cameraZoom?: number;
+      globalConfig?: GlobalGameConfig;
+    },
   ) {
     this.container = container;
     this.character = character;
     this.mission = mission;
     this.callbacks = callbacks;
     this.graphicsQuality = initialPrefs?.graphicsQuality ?? 'seimbang';
+    if (initialPrefs?.globalConfig) {
+      this.globalConfig = { ...DEFAULT_GLOBAL_CONFIG, ...initialPrefs.globalConfig };
+    }
     this.userZoom = THREE.MathUtils.clamp(initialPrefs?.cameraZoom ?? 1.0, 0.58, 1.65);
     this.userZoomCurrent = this.userZoom;
 
@@ -331,7 +342,8 @@ export class PejuangEngine {
     this.currentWeatherPost = 1;
 
     // Higher durability for extended ~5-minute-style multi-wave melee brawls per post
-    this.pMaxHp = 220 + Math.round(character.stats.defense * 1.15);
+    this.basePlayerMaxHp = 220 + Math.round(character.stats.defense * 1.15);
+    this.pMaxHp = Math.max(50, Math.round(this.basePlayerMaxHp * (this.globalConfig.playerHpMultiplier ?? 1)));
     this.pHp = this.pMaxHp;
     this.pMaxChakra = 100;
     this.pChakra = 90;
@@ -471,6 +483,7 @@ export class PejuangEngine {
     const baseInterval = variant === 'elite' ? 1.05 : variant === 'ranged' ? 1.25 : 1.1;
     const isShooter = variant === 'ranged';
 
+    const guardHp = Math.max(20, Math.round(baseHp * postMult * (this.globalConfig.enemyHpMultiplier ?? 1)));
     this.enemies.push({
       id: this.nextEnemyId++,
       postNumber,
@@ -479,8 +492,8 @@ export class PejuangEngine {
       pos,
       vel: new THREE.Vector3(),
       yaw: 0,
-      hp: Math.round(baseHp * postMult),
-      maxHp: Math.round(baseHp * postMult),
+      hp: guardHp,
+      maxHp: guardHp,
       shield: 0,
       maxShield: 0,
       shieldRegenTimer: 0,
@@ -553,9 +566,17 @@ export class PejuangEngine {
     telegraphRing.position.y = by + 0.09;
     this.scene.add(telegraphRing);
 
-    const hp = Math.round(b.hpBase * 1.15 * postScale * stageMult);
+    const hp = Math.max(
+      40,
+      Math.round(b.hpBase * 1.15 * postScale * stageMult * (this.globalConfig.enemyHpMultiplier ?? 1)),
+    );
     // Protective Armor / Shield layer on EVERY Raja Pos & Final Boss!
-    const maxShield = Math.round(hp * (isFinal ? 0.68 : 0.42 + postNumber * 0.025));
+    const maxShield = Math.max(
+      0,
+      Math.round(
+        hp * (isFinal ? 0.68 : 0.42 + postNumber * 0.025) * (this.globalConfig.bossShieldMultiplier ?? 1),
+      ),
+    );
     // Escalating ranged power shots exclusively stronger on Raja Pos / Boss!
     const shotCount = isFinal ? 7 : postNumber >= 7 ? 5 : postNumber >= 4 ? 3 : 1;
     const shotInterval = isFinal ? 2.5 : Math.max(2.8, 4.3 - postNumber * 0.14);
@@ -626,9 +647,14 @@ export class PejuangEngine {
     this.postClearedFlags.add(postNumber);
     this.postStates[postNumber - 1] = 'done';
 
-    // Recovery after clearing the post wave
-    const healAmt = postNumber === 5 ? 60 : 38;
-    this.pHp = Math.min(this.pMaxHp, this.pHp + healAmt);
+    // Grant +20% (or Admin-configured %) max & current HP bonus after clearing EVERY guarded post!
+    const pct = Math.max(0, Math.min(100, this.globalConfig.post1HpBonusPct ?? 20));
+    const bonus = Math.round(this.pMaxHp * (pct / 100));
+    if (bonus > 0) {
+      this.pMaxHp += bonus;
+      this.pHp = Math.min(this.pMaxHp, this.pHp + bonus);
+      this.showBanner(`+${pct}% HP!`, '', 1.9);
+    }
     this.pChakra = Math.min(this.pMaxChakra, this.pChakra + 35);
     this.score += 320 + postNumber * 95;
 
@@ -796,6 +822,18 @@ export class PejuangEngine {
     this.emitHud();
   }
 
+  setGlobalConfig(cfg: Partial<GlobalGameConfig>): void {
+    const prevHpMult = Math.max(0.5, this.globalConfig.playerHpMultiplier ?? 1);
+    this.globalConfig = { ...this.globalConfig, ...cfg };
+    const nextHpMult = Math.max(0.5, this.globalConfig.playerHpMultiplier ?? 1);
+    if (Math.abs(nextHpMult - prevHpMult) > 0.001) {
+      const ratio = nextHpMult / prevHpMult;
+      this.pMaxHp = Math.max(50, Math.round(this.pMaxHp * ratio));
+      this.pHp = Math.min(this.pMaxHp, Math.max(1, Math.round(this.pHp * ratio)));
+      this.emitHud();
+    }
+  }
+
   private handleResize = (): void => {
     const w = this.container.clientWidth || window.innerWidth;
     const h = this.container.clientHeight || window.innerHeight;
@@ -935,13 +973,14 @@ export class PejuangEngine {
 
   private damageEnemy(e: EnemyEntity, dmg: number, knockback: number, fromPos: THREE.Vector3, heavy = false): void {
     if (e.postNumber > this.currentPost) return;
+    const scaledDmg = Math.max(1, Math.round(dmg * (this.globalConfig.playerDamageMultiplier ?? 1)));
 
     const isBoss = e.kind === 'boss' || e.kind === 'mini_boss';
     let hitArmor = false;
     if (isBoss && e.shield > 0) {
       hitArmor = true;
-      const armorDmg = Math.round(dmg * (heavy ? 1.45 : 0.9));
-      const hpBleed = Math.round(dmg * 0.22);
+      const armorDmg = Math.round(scaledDmg * (heavy ? 1.45 : 0.9));
+      const hpBleed = Math.round(scaledDmg * 0.22);
       e.shield = Math.max(0, e.shield - armorDmg);
       e.hp -= hpBleed;
       e.shieldFlash = 0.22;
@@ -957,7 +996,7 @@ export class PejuangEngine {
         this.showBanner('Perisai Hancur!', '', 1.2);
       }
     } else {
-      e.hp -= dmg;
+      e.hp -= scaledDmg;
     }
 
     e.hitFlash = 0.14;
@@ -1055,7 +1094,10 @@ export class PejuangEngine {
 
   private damagePlayer(dmg: number, fromPos: THREE.Vector3): void {
     if (this.invulnTimer > 0 || this.stealthTimer > 0 || this.phase !== 'playing') return;
-    const realDmg = Math.max(2, Math.round(dmg * this.shieldFactor));
+    const realDmg = Math.max(
+      2,
+      Math.round(dmg * this.shieldFactor * (this.globalConfig.enemyDamageMultiplier ?? 1)),
+    );
     this.pHp = Math.max(0, this.pHp - realDmg);
     this.invulnTimer = 0.52;
     this.pHitFlash = 0.18;

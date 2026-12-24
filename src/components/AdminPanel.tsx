@@ -1,64 +1,135 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
+import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
 import {
   Check,
   CheckCircle2,
+  Cloud,
+  CloudOff,
   Copy,
   KeyRound,
+  LogOut,
   Plus,
   RefreshCw,
   Settings,
   Shield,
   ShoppingBag,
+  Sliders,
   Trash2,
   X,
   XCircle,
 } from 'lucide-react';
-import { ADMIN_PASSWORD, storage } from '../lib/storage';
+import { ADMIN_EMAIL, auth, googleProvider } from '../firebase';
+import {
+  addCloudCode,
+  deleteCloudCode,
+  deleteCloudOrder,
+  listCloudCodes,
+  listCloudOrders,
+  saveGlobalConfigToCloud,
+  toggleCloudCode,
+  updateCloudOrderStatus,
+} from '../lib/cloudSync';
+import { ADMIN_PASSWORD, storage, TRIAL_DURATION_SEC } from '../lib/storage';
 import type {
   AccessCodeRecord,
   GameProgress,
-  PaymentSettings,
+  GlobalGameConfig,
   PurchaseOrder,
 } from '../types/game';
 
 interface AdminPanelProps {
   progress: GameProgress;
-  payment: PaymentSettings;
+  globalConfig: GlobalGameConfig;
   onClose: () => void;
   onProgressChange: (next: GameProgress) => void;
-  onPaymentChange: (next: PaymentSettings) => void;
+  onGlobalConfigChange: (next: GlobalGameConfig) => void;
 }
 
 export function AdminPanel({
   progress,
-  payment,
+  globalConfig,
   onClose,
   onProgressChange,
-  onPaymentChange,
+  onGlobalConfigChange,
 }: AdminPanelProps) {
-  const [authed, setAuthed] = useState(false);
+  const [fbUser, setFbUser] = useState<User | null>(() => auth.currentUser);
+  const [passwordAuthed, setPasswordAuthed] = useState(false);
   const [password, setPassword] = useState('');
   const [authError, setAuthError] = useState('');
+  const [signingIn, setSigningIn] = useState(false);
 
-  const [tab, setTab] = useState<'orders' | 'codes' | 'payment'>('orders');
+  const isCloudAdmin = Boolean(
+    fbUser && fbUser.emailVerified && fbUser.email === ADMIN_EMAIL,
+  );
+  const authed = isCloudAdmin || passwordAuthed;
+
+  const [tab, setTab] = useState<'settings' | 'orders' | 'codes' | 'payment'>('settings');
   const [orders, setOrders] = useState<PurchaseOrder[]>(() => storage.getOrders());
   const [codes, setCodes] = useState<AccessCodeRecord[]>(() => storage.getCodes());
-  const [payDraft, setPayDraft] = useState<PaymentSettings>(payment);
+  const [cfgDraft, setCfgDraft] = useState<GlobalGameConfig>(globalConfig);
 
   const [manualCode, setManualCode] = useState('');
   const [codeLabel, setCodeLabel] = useState('');
   const [notice, setNotice] = useState('');
   const [copied, setCopied] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    setCfgDraft(globalConfig);
+  }, [globalConfig]);
+
+  useEffect(() => {
+    return onAuthStateChanged(auth, (user) => {
+      setFbUser(user);
+    });
+  }, []);
+
+  // Load cloud orders & codes when Google Admin is connected
+  useEffect(() => {
+    if (!isCloudAdmin) return;
+    let active = true;
+    Promise.all([listCloudOrders(), listCloudCodes()])
+      .then(([cloudOrders, cloudCodes]) => {
+        if (!active) return;
+        setOrders(cloudOrders);
+        setCodes(cloudCodes);
+      })
+      .catch(() => {
+        // Fallback silently to local records
+      });
+    return () => {
+      active = false;
+    };
+  }, [isCloudAdmin]);
 
   const flash = (msg: string) => {
     setNotice(msg);
-    window.setTimeout(() => setNotice(''), 2600);
+    window.setTimeout(() => setNotice(''), 3000);
   };
 
-  const handleLogin = (e: FormEvent) => {
+  const handleGoogleSignIn = async () => {
+    setAuthError('');
+    setSigningIn(true);
+    try {
+      const cred = await signInWithPopup(auth, googleProvider);
+      if (cred.user.email !== ADMIN_EMAIL) {
+        setAuthError(`Akun ${cred.user.email ?? ''} bukan Admin utama (${ADMIN_EMAIL}).`);
+        await signOut(auth).catch(() => {});
+      } else {
+        setPasswordAuthed(true);
+        flash('Terhubung sebagai Admin Cloud — semua perubahan tersinkron ke seluruh perangkat!');
+      }
+    } catch {
+      setAuthError('Login Google dibatalkan atau diblokir browser.');
+    } finally {
+      setSigningIn(false);
+    }
+  };
+
+  const handleLoginPassword = (e: FormEvent) => {
     e.preventDefault();
     if (password === ADMIN_PASSWORD) {
-      setAuthed(true);
+      setPasswordAuthed(true);
       setAuthError('');
       setOrders(storage.getOrders());
       setCodes(storage.getCodes());
@@ -79,32 +150,117 @@ export function AdminPanel({
     onProgressChange(next);
     flash(
       next.adminTestMode
-        ? 'Mode Uji Coba Admin aktif: semua karakter & misi terbuka.'
+        ? 'Mode Uji Coba Admin aktif.'
         : 'Mode Uji Coba Admin dimatikan.',
     );
   };
 
-  const handleApproveOrder = (order: PurchaseOrder) => {
-    const newCode = storage.generateCodeString();
-    const res = storage.addCode(newCode, `Pembeli: ${order.buyerName}`);
-    setCodes(res.codes);
-    const updated = storage.updateOrderStatus(order.id, 'terverifikasi', newCode);
-    setOrders(updated);
-    flash(`Pesanan ${order.buyerName} terverifikasi! Kode: ${newCode}`);
+  const handleResetTrial = () => {
+    const secs = Math.max(60, Math.round(cfgDraft.trialMinutes * 60) || TRIAL_DURATION_SEC);
+    const next: GameProgress = {
+      ...progress,
+      trialActive: false,
+      trialExhausted: false,
+      trialRemainingSec: secs,
+    };
+    storage.saveProgress(next);
+    onProgressChange(next);
+    flash(`Uji coba di perangkat ini direset ke ${cfgDraft.trialMinutes} menit.`);
   };
 
-  const handleRejectOrder = (orderId: string) => {
+  const handleSaveGlobalConfig = async (e: FormEvent) => {
+    e.preventDefault();
+    setSaving(true);
+    try {
+      storage.savePaymentSettings({
+        bankName: cfgDraft.bankName,
+        accountNumber: cfgDraft.accountNumber,
+        accountHolder: cfgDraft.accountHolder,
+        ewalletName: cfgDraft.ewalletName,
+        ewalletNumber: cfgDraft.ewalletNumber,
+        whatsappAdmin: cfgDraft.whatsappAdmin,
+        priceLabel: cfgDraft.priceLabel,
+      });
+
+      if (isCloudAdmin) {
+        const saved = await saveGlobalConfigToCloud(cfgDraft);
+        onGlobalConfigChange(saved);
+        flash('Tersimpan & langsung disinkronkan ke semua perangkat yang terhubung!');
+      } else {
+        onGlobalConfigChange(cfgDraft);
+        flash('Tersimpan lokal. Masuk Google Admin agar berubah di semua perangkat.');
+      }
+    } catch (err) {
+      flash(err instanceof Error ? err.message : 'Gagal menyimpan pengaturan.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleApproveOrder = async (order: PurchaseOrder) => {
+    const newCode = storage.generateCodeString();
+    if (isCloudAdmin) {
+      try {
+        await addCloudCode(newCode, `Pembeli: ${order.buyerName}`);
+        await updateCloudOrderStatus(order.id, 'terverifikasi', newCode);
+        setCodes(await listCloudCodes());
+        setOrders(await listCloudOrders());
+        flash(`Terverifikasi di cloud! Kode: ${newCode}`);
+        return;
+      } catch {
+        flash('Gagal update cloud, menyimpan lokal.');
+      }
+    }
+    const res = storage.addCode(newCode, `Pembeli: ${order.buyerName}`);
+    setCodes(res.codes);
+    setOrders(storage.updateOrderStatus(order.id, 'terverifikasi', newCode));
+    flash(`Pesanan terverifikasi! Kode: ${newCode}`);
+  };
+
+  const handleRejectOrder = async (orderId: string) => {
+    if (isCloudAdmin) {
+      try {
+        await updateCloudOrderStatus(orderId, 'ditolak');
+        setOrders(await listCloudOrders());
+        flash('Pesanan ditolak di cloud.');
+        return;
+      } catch {
+        // fallback local
+      }
+    }
     setOrders(storage.updateOrderStatus(orderId, 'ditolak'));
     flash('Status pesanan diubah menjadi ditolak.');
   };
 
-  const handleDeleteOrder = (orderId: string) => {
+  const handleDeleteOrder = async (orderId: string) => {
+    if (isCloudAdmin) {
+      try {
+        await deleteCloudOrder(orderId);
+        setOrders(await listCloudOrders());
+        flash('Pesanan dihapus dari cloud.');
+        return;
+      } catch {
+        // fallback local
+      }
+    }
     setOrders(storage.deleteOrder(orderId));
     flash('Pesanan dihapus.');
   };
 
-  const handleAutoGenerate = () => {
+  const handleAutoGenerate = async () => {
     const generated = storage.generateCodeString();
+    if (isCloudAdmin) {
+      try {
+        await addCloudCode(generated, codeLabel || 'Kode Otomatis Admin');
+        setCodes(await listCloudCodes());
+        setCodeLabel('');
+        flash(`Kode global dibuat: ${generated}`);
+        return;
+      } catch {
+        flash('Gagal menyimpan kode ke cloud.');
+        return;
+      }
+    }
     const res = storage.addCode(generated, codeLabel || 'Kode Otomatis Admin');
     if (res.ok) {
       setCodes(res.codes);
@@ -113,8 +269,22 @@ export function AdminPanel({
     }
   };
 
-  const handleManualAdd = (e: FormEvent) => {
+  const handleManualAdd = async (e: FormEvent) => {
     e.preventDefault();
+    if (!manualCode.trim()) return;
+    if (isCloudAdmin) {
+      try {
+        await addCloudCode(manualCode, codeLabel || 'Kode Manual');
+        setCodes(await listCloudCodes());
+        setManualCode('');
+        setCodeLabel('');
+        flash('Kode manual tersinkron ke semua perangkat.');
+        return;
+      } catch {
+        flash('Gagal menyimpan kode ke cloud.');
+        return;
+      }
+    }
     const res = storage.addCode(manualCode, codeLabel || 'Kode Manual');
     if (!res.ok) {
       flash(res.error ?? 'Gagal menambahkan kode.');
@@ -126,27 +296,62 @@ export function AdminPanel({
     flash('Kode manual berhasil ditambahkan.');
   };
 
-  const handleSavePayment = (e: FormEvent) => {
-    e.preventDefault();
-    storage.savePaymentSettings(payDraft);
-    onPaymentChange(payDraft);
-    flash('Informasi rekening & WhatsApp berhasil diperbarui.');
+  const handleToggleCode = async (c: AccessCodeRecord) => {
+    if (isCloudAdmin) {
+      try {
+        await toggleCloudCode(c.code, !c.active);
+        setCodes(await listCloudCodes());
+        flash(`Status kode ${c.code} diperbarui di semua perangkat.`);
+        return;
+      } catch {
+        // fallback local
+      }
+    }
+    setCodes(storage.toggleCodeActive(c.code));
+    flash(`Status kode ${c.code} diperbarui.`);
+  };
+
+  const handleDeleteCode = async (code: string) => {
+    if (isCloudAdmin) {
+      try {
+        await deleteCloudCode(code);
+        setCodes(await listCloudCodes());
+        flash(`Kode ${code} dihapus dari cloud.`);
+        return;
+      } catch {
+        // fallback local
+      }
+    }
+    setCodes(storage.deleteCode(code));
+    flash(`Kode ${code} dihapus.`);
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/82 p-3 sm:p-5 overflow-y-auto">
-      <div className="w-full max-w-3xl rounded-2xl bg-[#161210] border border-[#D4A243]/60 overflow-hidden my-auto max-h-[92vh] flex flex-col">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/82 p-2.5 sm:p-4 safe-pad-y safe-pad-x">
+      <div className="w-full max-w-3xl rounded-2xl bg-[#161210] border border-[#D4A243]/60 overflow-hidden max-h-[94dvh] flex flex-col">
         {/* Header */}
-        <div className="batik-band flex items-center justify-between px-5 py-4 border-b border-[#D4A243]/30 shrink-0">
-          <div className="flex items-center gap-2.5">
+        <div className="batik-band flex items-center justify-between px-4 py-3 border-b border-[#D4A243]/30 shrink-0">
+          <div className="flex items-center gap-2">
             <Shield className="w-5 h-5 text-[#F0C96F]" />
-            <h2 className="font-display text-lg sm:text-xl font-bold text-[#F0C96F]">
+            <h2 className="font-display text-base sm:text-xl font-bold text-[#F0C96F]">
               Panel Admin
             </h2>
+            {authed && (
+              <span
+                className={`hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium border ${
+                  isCloudAdmin
+                    ? 'bg-[#1D3526] text-[#7DD196] border-[#7DD196]/40'
+                    : 'bg-[#2B201A] text-[#F0C96F] border-[#D4A243]/40'
+                }`}
+              >
+                {isCloudAdmin ? <Cloud className="w-3 h-3" /> : <CloudOff className="w-3 h-3" />}
+                {isCloudAdmin ? 'Sinkron Live Semua Perangkat' : 'Mode Lokal'}
+              </span>
+            )}
           </div>
           <button
             onClick={onClose}
-            className="p-1.5 text-[#C9BFA9] hover:text-[#F5EFE2] rounded-lg"
+            className="p-1 text-[#C9BFA9] hover:text-[#F5EFE2] rounded-lg"
             aria-label="Tutup Panel Admin"
           >
             <X className="w-5 h-5" />
@@ -154,98 +359,467 @@ export function AdminPanel({
         </div>
 
         {!authed ? (
-          <form onSubmit={handleLogin} className="p-6 max-w-sm mx-auto w-full space-y-4">
-            <p className="text-sm text-[#D6CBB3] text-center">
-              Masukkan password khusus untuk mengelola pesanan, kode akses, dan
-              pengaturan transfer.
-            </p>
-            <div>
-              <label className="block text-xs text-[#C9BFA9] mb-1">Password Admin</label>
+          <div className="p-5 sm:p-6 max-w-sm mx-auto w-full space-y-4 overflow-y-auto custom-scroll">
+            <button
+              type="button"
+              onClick={handleGoogleSignIn}
+              disabled={signingIn}
+              className="w-full inline-flex items-center justify-center gap-2 py-2.5 bg-[#2E5A3C] hover:bg-[#3A724C] text-[#F5EFE2] text-sm font-semibold rounded-lg border border-[#7DD196]/60"
+            >
+              <Cloud className="w-4 h-4 shrink-0" />
+              <span>{signingIn ? 'Menghubungkan...' : 'Masuk Google Admin (Sinkron Live)'}</span>
+            </button>
+
+            <div className="flex items-center gap-2 text-[10px] text-[#8E826E]">
+              <div className="flex-1 h-px bg-white/10" />
+              <span>ATAU PASSWORD LOKAL</span>
+              <div className="flex-1 h-px bg-white/10" />
+            </div>
+
+            <form onSubmit={handleLoginPassword} className="space-y-3">
               <input
                 type="password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                placeholder="Masukkan password"
-                autoFocus
-                className="w-full px-3.5 py-2.5 rounded-lg bg-[#0F0D0C] border border-[#D4A243]/45 text-[#F5EFE2]"
+                placeholder="Password Admin"
+                className="w-full px-3.5 py-2.5 rounded-lg bg-[#0F0D0C] border border-[#D4A243]/45 text-[#F5EFE2] text-sm"
               />
-            </div>
-            {authError && <p className="text-xs text-[#FF8A80] text-center">{authError}</p>}
-            <button
-              type="submit"
-              className="w-full py-2.5 bg-[#8F1D26] hover:bg-[#A6232E] text-[#F5EFE2] font-semibold rounded-lg border border-[#D4A243]/70"
-            >
-              Masuk Panel Admin
-            </button>
-          </form>
+              {authError && <p className="text-xs text-[#FF8A80] text-center">{authError}</p>}
+              <button
+                type="submit"
+                className="w-full py-2.5 bg-[#8F1D26] hover:bg-[#A6232E] text-[#F5EFE2] text-sm font-semibold rounded-lg border border-[#D4A243]/70"
+              >
+                Masuk Panel Admin
+              </button>
+            </form>
+          </div>
         ) : (
           <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-            {/* Admin Test Mode toggle */}
-            <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3 bg-[#1D1715] border-b border-white/10 shrink-0">
-              <div>
-                <div className="text-sm font-semibold text-[#F5EFE2]">
-                  Mode Uji Coba Admin
-                </div>
-                <div className="text-xs text-[#C9BFA9]">
-                  Mainkan langsung semua 10 karakter &amp; 5 misi tanpa kode akses.
-                </div>
+            {/* Quick Controls Bar */}
+            <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 bg-[#1D1715] border-b border-white/10 shrink-0 text-xs">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  onClick={handleToggleTestMode}
+                  className={`px-3 py-1.5 font-semibold rounded-lg border transition-colors ${
+                    progress.adminTestMode
+                      ? 'bg-[#2E5A3C] border-[#7DD196] text-[#F5EFE2]'
+                      : 'bg-[#241E1C] border-white/20 text-[#C9BFA9]'
+                  }`}
+                >
+                  Uji Coba Admin: {progress.adminTestMode ? 'ON' : 'OFF'}
+                </button>
+                <button
+                  onClick={handleResetTrial}
+                  className="px-3 py-1.5 rounded-lg bg-[#241E1C] hover:bg-[#2F2724] text-[#F0C96F] border border-[#D4A243]/35"
+                >
+                  Reset Uji Coba
+                </button>
               </div>
-              <button
-                onClick={handleToggleTestMode}
-                className={`px-4 py-2 text-xs font-semibold rounded-lg border transition-colors whitespace-nowrap ${
-                  progress.adminTestMode
-                    ? 'bg-[#2E5A3C] border-[#7DD196] text-[#F5EFE2]'
-                    : 'bg-[#241E1C] border-white/20 text-[#C9BFA9]'
-                }`}
-              >
-                {progress.adminTestMode ? 'Aktif (Matikan)' : 'Nonaktif (Aktifkan)'}
-              </button>
+              {isCloudAdmin ? (
+                <button
+                  onClick={() => signOut(auth).catch(() => {})}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[#C9BFA9] hover:text-[#FF8A80]"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span>Keluar Cloud</span>
+                </button>
+              ) : (
+                <button
+                  onClick={handleGoogleSignIn}
+                  disabled={signingIn}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#2E5A3C] hover:bg-[#3A724C] text-[#F5EFE2] font-medium border border-[#7DD196]/50"
+                >
+                  <Cloud className="w-3.5 h-3.5" />
+                  <span>Sinkronkan Semua Perangkat</span>
+                </button>
+              )}
             </div>
 
             {notice && (
-              <div className="px-5 py-2 bg-[#2E5A3C]/35 text-[#9EE8B5] text-xs font-medium border-b border-[#498C5F]/40 shrink-0">
+              <div className="px-4 py-1.5 bg-[#2E5A3C]/40 text-[#9EE8B5] text-xs font-medium border-b border-[#498C5F]/40 shrink-0">
                 {notice}
               </div>
             )}
 
             {/* Tabs */}
-            <div className="flex gap-1 p-2 bg-[#120E0D] border-b border-white/10 shrink-0 overflow-x-auto">
+            <div className="flex gap-1 p-1.5 bg-[#120E0D] border-b border-white/10 shrink-0 overflow-x-auto">
+              <button
+                onClick={() => setTab('settings')}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg whitespace-nowrap ${
+                  tab === 'settings' ? 'bg-[#781720] text-[#F5EFE2]' : 'text-[#C9BFA9] hover:text-[#F5EFE2]'
+                }`}
+              >
+                <Sliders className="w-3.5 h-3.5" />
+                <span>Pengaturan Game</span>
+              </button>
+              <button
+                onClick={() => setTab('payment')}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg whitespace-nowrap ${
+                  tab === 'payment' ? 'bg-[#781720] text-[#F5EFE2]' : 'text-[#C9BFA9] hover:text-[#F5EFE2]'
+                }`}
+              >
+                <Settings className="w-3.5 h-3.5" />
+                <span>Rekening &amp; WA</span>
+              </button>
+              <button
+                onClick={() => setTab('codes')}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg whitespace-nowrap ${
+                  tab === 'codes' ? 'bg-[#781720] text-[#F5EFE2]' : 'text-[#C9BFA9] hover:text-[#F5EFE2]'
+                }`}
+              >
+                <KeyRound className="w-3.5 h-3.5" />
+                <span>Kode ({codes.length})</span>
+              </button>
               <button
                 onClick={() => setTab('orders')}
-                className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg whitespace-nowrap ${
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg whitespace-nowrap ${
                   tab === 'orders' ? 'bg-[#781720] text-[#F5EFE2]' : 'text-[#C9BFA9] hover:text-[#F5EFE2]'
                 }`}
               >
                 <ShoppingBag className="w-3.5 h-3.5" />
                 <span>Pesanan ({orders.length})</span>
               </button>
-              <button
-                onClick={() => setTab('codes')}
-                className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg whitespace-nowrap ${
-                  tab === 'codes' ? 'bg-[#781720] text-[#F5EFE2]' : 'text-[#C9BFA9] hover:text-[#F5EFE2]'
-                }`}
-              >
-                <KeyRound className="w-3.5 h-3.5" />
-                <span>Kode Akses ({codes.length})</span>
-              </button>
-              <button
-                onClick={() => setTab('payment')}
-                className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg whitespace-nowrap ${
-                  tab === 'payment' ? 'bg-[#781720] text-[#F5EFE2]' : 'text-[#C9BFA9] hover:text-[#F5EFE2]'
-                }`}
-              >
-                <Settings className="w-3.5 h-3.5" />
-                <span>Info Rekening &amp; WA</span>
-              </button>
             </div>
 
             {/* Body */}
-            <div className="flex-1 min-h-0 overflow-y-auto custom-scroll p-5">
+            <div className="flex-1 min-h-0 overflow-y-auto custom-scroll p-4">
+              {tab === 'settings' && (
+                <form onSubmit={handleSaveGlobalConfig} className="space-y-3 text-xs max-w-xl">
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                    <div>
+                      <label className="block text-[#C9BFA9] mb-1">Uji Coba (Menit)</label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={180}
+                        value={cfgDraft.trialMinutes}
+                        onChange={(e) =>
+                          setCfgDraft({ ...cfgDraft, trialMinutes: Number(e.target.value) || 15 })
+                        }
+                        className="w-full px-2.5 py-2 rounded-lg bg-[#0F0D0C] border border-white/15 font-mono-tab text-[#F5EFE2]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[#C9BFA9] mb-1">Bonus Darah Tiap Pos (%)</label>
+                      <input
+                        type="number"
+                        min={0}
+                        max={100}
+                        value={cfgDraft.post1HpBonusPct}
+                        onChange={(e) =>
+                          setCfgDraft({ ...cfgDraft, post1HpBonusPct: Number(e.target.value) || 0 })
+                        }
+                        className="w-full px-2.5 py-2 rounded-lg bg-[#0F0D0C] border border-white/15 font-mono-tab text-[#F5EFE2]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[#C9BFA9] mb-1">Wajib Lafal Hadis (%)</label>
+                      <input
+                        type="number"
+                        min={50}
+                        max={100}
+                        value={cfgDraft.hadithStrictPercent}
+                        onChange={(e) =>
+                          setCfgDraft({ ...cfgDraft, hadithStrictPercent: Number(e.target.value) || 100 })
+                        }
+                        className="w-full px-2.5 py-2 rounded-lg bg-[#0F0D0C] border border-white/15 font-mono-tab text-[#F5EFE2]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[#C9BFA9] mb-1">HP Pemain (x)</label>
+                      <input
+                        type="number"
+                        step={0.1}
+                        min={0.5}
+                        max={3}
+                        value={cfgDraft.playerHpMultiplier}
+                        onChange={(e) =>
+                          setCfgDraft({ ...cfgDraft, playerHpMultiplier: Number(e.target.value) || 1 })
+                        }
+                        className="w-full px-2.5 py-2 rounded-lg bg-[#0F0D0C] border border-white/15 font-mono-tab text-[#F5EFE2]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[#C9BFA9] mb-1">Damage Pemain (x)</label>
+                      <input
+                        type="number"
+                        step={0.1}
+                        min={0.5}
+                        max={3}
+                        value={cfgDraft.playerDamageMultiplier}
+                        onChange={(e) =>
+                          setCfgDraft({ ...cfgDraft, playerDamageMultiplier: Number(e.target.value) || 1 })
+                        }
+                        className="w-full px-2.5 py-2 rounded-lg bg-[#0F0D0C] border border-white/15 font-mono-tab text-[#F5EFE2]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[#C9BFA9] mb-1">HP Musuh (x)</label>
+                      <input
+                        type="number"
+                        step={0.1}
+                        min={0.5}
+                        max={3}
+                        value={cfgDraft.enemyHpMultiplier}
+                        onChange={(e) =>
+                          setCfgDraft({ ...cfgDraft, enemyHpMultiplier: Number(e.target.value) || 1 })
+                        }
+                        className="w-full px-2.5 py-2 rounded-lg bg-[#0F0D0C] border border-white/15 font-mono-tab text-[#F5EFE2]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[#C9BFA9] mb-1">Damage Musuh (x)</label>
+                      <input
+                        type="number"
+                        step={0.1}
+                        min={0.5}
+                        max={3}
+                        value={cfgDraft.enemyDamageMultiplier}
+                        onChange={(e) =>
+                          setCfgDraft({ ...cfgDraft, enemyDamageMultiplier: Number(e.target.value) || 1 })
+                        }
+                        className="w-full px-2.5 py-2 rounded-lg bg-[#0F0D0C] border border-white/15 font-mono-tab text-[#F5EFE2]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[#C9BFA9] mb-1">Perisai Raja (x)</label>
+                      <input
+                        type="number"
+                        step={0.1}
+                        min={0}
+                        max={3}
+                        value={cfgDraft.bossShieldMultiplier}
+                        onChange={(e) =>
+                          setCfgDraft({ ...cfgDraft, bossShieldMultiplier: Number(e.target.value) })
+                        }
+                        className="w-full px-2.5 py-2 rounded-lg bg-[#0F0D0C] border border-white/15 font-mono-tab text-[#F5EFE2]"
+                      />
+                    </div>
+                    <div className="flex items-end">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setCfgDraft({ ...cfgDraft, maintenanceMode: !cfgDraft.maintenanceMode })
+                        }
+                        className={`w-full py-2 rounded-lg font-semibold border transition-colors ${
+                          cfgDraft.maintenanceMode
+                            ? 'bg-[#8F1D26] border-[#FF8A80] text-[#F5EFE2]'
+                            : 'bg-[#1F1917] border-white/15 text-[#C9BFA9]'
+                        }`}
+                      >
+                        Perawatan: {cfgDraft.maintenanceMode ? 'AKTIF' : 'OFF'}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-[#C9BFA9] mb-1">Pengumuman Live (Tampil di semua perangkat)</label>
+                    <input
+                      type="text"
+                      maxLength={240}
+                      value={cfgDraft.announcement}
+                      onChange={(e) => setCfgDraft({ ...cfgDraft, announcement: e.target.value })}
+                      placeholder="Kosongkan jika tidak ada pengumuman"
+                      className="w-full px-3 py-2 rounded-lg bg-[#0F0D0C] border border-white/15 text-[#F5EFE2]"
+                    />
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={saving}
+                    className="px-5 py-2.5 bg-[#8F1D26] hover:bg-[#A6232E] disabled:opacity-50 text-[#F5EFE2] text-sm font-semibold rounded-lg border border-[#D4A243]/70"
+                  >
+                    {saving
+                      ? 'Menyimpan...'
+                      : isCloudAdmin
+                        ? 'Simpan & Sinkron ke Semua Perangkat'
+                        : 'Simpan Pengaturan Lokal'}
+                  </button>
+                </form>
+              )}
+
+              {tab === 'payment' && (
+                <form onSubmit={handleSaveGlobalConfig} className="space-y-3 text-xs sm:text-sm max-w-lg">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs text-[#C9BFA9] mb-1">Nama Bank</label>
+                      <input
+                        type="text"
+                        value={cfgDraft.bankName}
+                        onChange={(e) => setCfgDraft({ ...cfgDraft, bankName: e.target.value })}
+                        className="w-full px-3 py-2 rounded-lg bg-[#0F0D0C] border border-white/15 text-[#F5EFE2]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs text-[#C9BFA9] mb-1">Nomor Rekening</label>
+                      <input
+                        type="text"
+                        value={cfgDraft.accountNumber}
+                        onChange={(e) =>
+                          setCfgDraft({ ...cfgDraft, accountNumber: e.target.value })
+                        }
+                        className="w-full px-3 py-2 rounded-lg bg-[#0F0D0C] border border-white/15 font-mono-tab text-[#F5EFE2]"
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-xs text-[#C9BFA9] mb-1">Atas Nama</label>
+                    <input
+                      type="text"
+                      value={cfgDraft.accountHolder}
+                      onChange={(e) =>
+                        setCfgDraft({ ...cfgDraft, accountHolder: e.target.value })
+                      }
+                      className="w-full px-3 py-2 rounded-lg bg-[#0F0D0C] border border-white/15 text-[#F5EFE2]"
+                    />
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs text-[#C9BFA9] mb-1">Nama E-Wallet</label>
+                      <input
+                        type="text"
+                        value={cfgDraft.ewalletName}
+                        onChange={(e) => setCfgDraft({ ...cfgDraft, ewalletName: e.target.value })}
+                        className="w-full px-3 py-2 rounded-lg bg-[#0F0D0C] border border-white/15 text-[#F5EFE2]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs text-[#C9BFA9] mb-1">Nomor E-Wallet</label>
+                      <input
+                        type="text"
+                        value={cfgDraft.ewalletNumber}
+                        onChange={(e) =>
+                          setCfgDraft({ ...cfgDraft, ewalletNumber: e.target.value })
+                        }
+                        className="w-full px-3 py-2 rounded-lg bg-[#0F0D0C] border border-white/15 font-mono-tab text-[#F5EFE2]"
+                      />
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs text-[#C9BFA9] mb-1">
+                        WhatsApp Admin (628...)
+                      </label>
+                      <input
+                        type="text"
+                        value={cfgDraft.whatsappAdmin}
+                        onChange={(e) =>
+                          setCfgDraft({ ...cfgDraft, whatsappAdmin: e.target.value })
+                        }
+                        className="w-full px-3 py-2 rounded-lg bg-[#0F0D0C] border border-white/15 font-mono-tab text-[#F5EFE2]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs text-[#C9BFA9] mb-1">Label Harga</label>
+                      <input
+                        type="text"
+                        value={cfgDraft.priceLabel}
+                        onChange={(e) => setCfgDraft({ ...cfgDraft, priceLabel: e.target.value })}
+                        className="w-full px-3 py-2 rounded-lg bg-[#0F0D0C] border border-white/15 text-[#F5EFE2]"
+                      />
+                    </div>
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={saving}
+                    className="px-5 py-2.5 bg-[#8F1D26] hover:bg-[#A6232E] disabled:opacity-50 text-[#F5EFE2] font-semibold rounded-lg border border-[#D4A243]/70"
+                  >
+                    {saving ? 'Menyimpan...' : isCloudAdmin ? 'Simpan & Sinkron Live' : 'Simpan Pengaturan'}
+                  </button>
+                </form>
+              )}
+
+              {tab === 'codes' && (
+                <div className="space-y-4">
+                  <form
+                    onSubmit={handleManualAdd}
+                    className="grid grid-cols-1 sm:grid-cols-[1fr_1fr_auto_auto] gap-2"
+                  >
+                    <input
+                      type="text"
+                      value={manualCode}
+                      onChange={(e) => setManualCode(e.target.value.toUpperCase())}
+                      placeholder="Kode manual"
+                      className="px-3 py-2 text-xs rounded-lg bg-[#0F0D0C] border border-white/15 font-mono-tab text-[#F5EFE2]"
+                    />
+                    <input
+                      type="text"
+                      value={codeLabel}
+                      onChange={(e) => setCodeLabel(e.target.value)}
+                      placeholder="Label / nama pembeli"
+                      className="px-3 py-2 text-xs rounded-lg bg-[#0F0D0C] border border-white/15 text-[#F5EFE2]"
+                    />
+                    <button
+                      type="submit"
+                      className="inline-flex items-center justify-center gap-1 px-3 py-2 text-xs bg-[#2B2421] hover:bg-[#3A302C] text-[#F5EFE2] font-semibold rounded-lg border border-white/15"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>Tambah</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleAutoGenerate}
+                      className="inline-flex items-center justify-center gap-1 px-3 py-2 text-xs bg-[#8F1D26] hover:bg-[#A6232E] text-[#F5EFE2] font-semibold rounded-lg border border-[#D4A243]/60 whitespace-nowrap"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      <span>Otomatis</span>
+                    </button>
+                  </form>
+
+                  <div className="space-y-2">
+                    {codes.map((c) => (
+                      <div
+                        key={c.code}
+                        className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-lg bg-[#1F1917] border border-white/10 text-xs"
+                      >
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <span className="font-mono-tab text-sm font-bold text-[#F0C96F]">
+                              {c.code}
+                            </span>
+                            <button
+                              onClick={() => handleCopy(c.code)}
+                              className="p-0.5 text-[#C9BFA9] hover:text-white"
+                              aria-label="Salin kode"
+                            >
+                              {copied === c.code ? (
+                                <Check className="w-3.5 h-3.5 text-[#7DD196]" />
+                              ) : (
+                                <Copy className="w-3.5 h-3.5" />
+                              )}
+                            </button>
+                            <span className={c.active ? 'text-[#7DD196]' : 'text-[#FF8A80]'}>
+                              {c.active ? 'Aktif' : 'Dicabut'}
+                            </span>
+                          </div>
+                          <div className="text-[#A89C86] mt-0.5">{c.label}</div>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            onClick={() => handleToggleCode(c)}
+                            className="px-2.5 py-1 rounded bg-white/5 hover:bg-white/10 text-[#E7DDC7]"
+                          >
+                            {c.active ? 'Cabut' : 'Aktifkan'}
+                          </button>
+                          <button
+                            onClick={() => handleDeleteCode(c.code)}
+                            className="p-1 text-[#A89C86] hover:text-[#FF8A80]"
+                            aria-label="Hapus kode"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               {tab === 'orders' && (
                 <div className="space-y-3">
                   {orders.length === 0 ? (
                     <p className="text-sm text-[#A89C86] text-center py-8">
-                      Belum ada pesanan masuk di perangkat ini.
+                      Belum ada pesanan masuk.
                     </p>
                   ) : (
                     orders.map((o) => (
@@ -321,188 +895,6 @@ export function AdminPanel({
                     ))
                   )}
                 </div>
-              )}
-
-              {tab === 'codes' && (
-                <div className="space-y-4">
-                  <form
-                    onSubmit={handleManualAdd}
-                    className="grid grid-cols-1 sm:grid-cols-[1fr_1fr_auto_auto] gap-2"
-                  >
-                    <input
-                      type="text"
-                      value={manualCode}
-                      onChange={(e) => setManualCode(e.target.value.toUpperCase())}
-                      placeholder="Kode manual (opsional)"
-                      className="px-3 py-2 text-xs rounded-lg bg-[#0F0D0C] border border-white/15 font-mono-tab text-[#F5EFE2]"
-                    />
-                    <input
-                      type="text"
-                      value={codeLabel}
-                      onChange={(e) => setCodeLabel(e.target.value)}
-                      placeholder="Label / nama pembeli"
-                      className="px-3 py-2 text-xs rounded-lg bg-[#0F0D0C] border border-white/15 text-[#F5EFE2]"
-                    />
-                    <button
-                      type="submit"
-                      className="inline-flex items-center justify-center gap-1 px-3 py-2 text-xs bg-[#2B2421] hover:bg-[#3A302C] text-[#F5EFE2] font-semibold rounded-lg border border-white/15"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                      <span>Tambah</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleAutoGenerate}
-                      className="inline-flex items-center justify-center gap-1 px-3 py-2 text-xs bg-[#8F1D26] hover:bg-[#A6232E] text-[#F5EFE2] font-semibold rounded-lg border border-[#D4A243]/60 whitespace-nowrap"
-                    >
-                      <RefreshCw className="w-3.5 h-3.5" />
-                      <span>Buat Otomatis</span>
-                    </button>
-                  </form>
-
-                  <div className="space-y-2">
-                    {codes.map((c) => (
-                      <div
-                        key={c.code}
-                        className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-lg bg-[#1F1917] border border-white/10 text-xs"
-                      >
-                        <div>
-                          <div className="flex items-center gap-2">
-                            <span className="font-mono-tab text-sm font-bold text-[#F0C96F]">
-                              {c.code}
-                            </span>
-                            <button
-                              onClick={() => handleCopy(c.code)}
-                              className="p-0.5 text-[#C9BFA9] hover:text-white"
-                              aria-label="Salin kode"
-                            >
-                              {copied === c.code ? (
-                                <Check className="w-3.5 h-3.5 text-[#7DD196]" />
-                              ) : (
-                                <Copy className="w-3.5 h-3.5" />
-                              )}
-                            </button>
-                            <span className={c.active ? 'text-[#7DD196]' : 'text-[#FF8A80]'}>
-                              {c.active ? 'Aktif' : 'Dicabut'}
-                            </span>
-                          </div>
-                          <div className="text-[#A89C86] mt-0.5">{c.label}</div>
-                        </div>
-                        <div className="flex items-center gap-1.5">
-                          <button
-                            onClick={() => {
-                              setCodes(storage.toggleCodeActive(c.code));
-                              flash(`Status kode ${c.code} diperbarui.`);
-                            }}
-                            className="px-2.5 py-1 rounded bg-white/5 hover:bg-white/10 text-[#E7DDC7]"
-                          >
-                            {c.active ? 'Cabut' : 'Aktifkan'}
-                          </button>
-                          <button
-                            onClick={() => {
-                              setCodes(storage.deleteCode(c.code));
-                              flash(`Kode ${c.code} dihapus.`);
-                            }}
-                            className="p-1 text-[#A89C86] hover:text-[#FF8A80]"
-                            aria-label="Hapus kode"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {tab === 'payment' && (
-                <form onSubmit={handleSavePayment} className="space-y-3 text-xs sm:text-sm max-w-lg">
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-xs text-[#C9BFA9] mb-1">Nama Bank</label>
-                      <input
-                        type="text"
-                        value={payDraft.bankName}
-                        onChange={(e) => setPayDraft({ ...payDraft, bankName: e.target.value })}
-                        className="w-full px-3 py-2 rounded-lg bg-[#0F0D0C] border border-white/15 text-[#F5EFE2]"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs text-[#C9BFA9] mb-1">Nomor Rekening</label>
-                      <input
-                        type="text"
-                        value={payDraft.accountNumber}
-                        onChange={(e) =>
-                          setPayDraft({ ...payDraft, accountNumber: e.target.value })
-                        }
-                        className="w-full px-3 py-2 rounded-lg bg-[#0F0D0C] border border-white/15 font-mono-tab text-[#F5EFE2]"
-                      />
-                    </div>
-                  </div>
-                  <div>
-                    <label className="block text-xs text-[#C9BFA9] mb-1">Atas Nama</label>
-                    <input
-                      type="text"
-                      value={payDraft.accountHolder}
-                      onChange={(e) =>
-                        setPayDraft({ ...payDraft, accountHolder: e.target.value })
-                      }
-                      className="w-full px-3 py-2 rounded-lg bg-[#0F0D0C] border border-white/15 text-[#F5EFE2]"
-                    />
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-xs text-[#C9BFA9] mb-1">Nama E-Wallet</label>
-                      <input
-                        type="text"
-                        value={payDraft.ewalletName}
-                        onChange={(e) => setPayDraft({ ...payDraft, ewalletName: e.target.value })}
-                        className="w-full px-3 py-2 rounded-lg bg-[#0F0D0C] border border-white/15 text-[#F5EFE2]"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs text-[#C9BFA9] mb-1">Nomor E-Wallet</label>
-                      <input
-                        type="text"
-                        value={payDraft.ewalletNumber}
-                        onChange={(e) =>
-                          setPayDraft({ ...payDraft, ewalletNumber: e.target.value })
-                        }
-                        className="w-full px-3 py-2 rounded-lg bg-[#0F0D0C] border border-white/15 font-mono-tab text-[#F5EFE2]"
-                      />
-                    </div>
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-xs text-[#C9BFA9] mb-1">
-                        WhatsApp Admin (628...)
-                      </label>
-                      <input
-                        type="text"
-                        value={payDraft.whatsappAdmin}
-                        onChange={(e) =>
-                          setPayDraft({ ...payDraft, whatsappAdmin: e.target.value })
-                        }
-                        className="w-full px-3 py-2 rounded-lg bg-[#0F0D0C] border border-white/15 font-mono-tab text-[#F5EFE2]"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs text-[#C9BFA9] mb-1">Label Harga</label>
-                      <input
-                        type="text"
-                        value={payDraft.priceLabel}
-                        onChange={(e) => setPayDraft({ ...payDraft, priceLabel: e.target.value })}
-                        className="w-full px-3 py-2 rounded-lg bg-[#0F0D0C] border border-white/15 text-[#F5EFE2]"
-                      />
-                    </div>
-                  </div>
-                  <button
-                    type="submit"
-                    className="px-5 py-2.5 bg-[#8F1D26] hover:bg-[#A6232E] text-[#F5EFE2] font-semibold rounded-lg border border-[#D4A243]/70"
-                  >
-                    Simpan Pengaturan
-                  </button>
-                </form>
               )}
             </div>
           </div>

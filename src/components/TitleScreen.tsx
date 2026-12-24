@@ -8,6 +8,9 @@ interface TitleScreenProps {
   canPlay: boolean;
   isTrial: boolean;
   isFullscreen: boolean;
+  trialMinutes?: number;
+  announcement?: string;
+  maintenanceMode?: boolean;
   onToggleFullscreen: () => void;
   onStartTrial: () => void;
   onStartRoster: () => void;
@@ -28,6 +31,9 @@ export function TitleScreen({
   canPlay,
   isTrial,
   isFullscreen,
+  trialMinutes = 15,
+  announcement = '',
+  maintenanceMode = false,
   onToggleFullscreen,
   onStartTrial,
   onStartRoster,
@@ -96,6 +102,15 @@ export function TitleScreen({
           di setiap wilayah.
         </p>
 
+        {(announcement.trim() || maintenanceMode) && (
+          <div className="mb-2.5 px-3 py-1.5 rounded-lg bg-[#1A1412]/88 border border-[#D4A243]/45 text-[11px] sm:text-xs text-[#F5E4B8] max-w-md">
+            {maintenanceMode ? (
+              <span className="font-semibold text-[#FFB4A2]">Sedang Perawatan · </span>
+            ) : null}
+            <span>{announcement.trim() || 'Game sedang diperbarui oleh Admin. Silakan coba kembali sebentar lagi.'}</span>
+          </div>
+        )}
+
         {/* Primary CTA */}
         <div className="flex flex-wrap items-center gap-2 sm:gap-3 mb-2.5 sm:mb-4 landscape:mb-2 lg:landscape:mb-4">
           {!canPlay && !progress.trialExhausted ? (
@@ -104,7 +119,7 @@ export function TitleScreen({
               className="inline-flex items-center justify-center gap-2 px-5 py-2.5 sm:px-7 sm:py-3.5 landscape:px-5 landscape:py-2 lg:landscape:px-7 lg:landscape:py-3.5 bg-gradient-to-b from-[#2E7D4F] to-[#1D5434] hover:from-[#37945E] hover:to-[#246941] text-[#F5EFE2] text-sm sm:text-base landscape:text-xs lg:landscape:text-base font-semibold tracking-wide rounded-lg border border-[#7DD196]/80 shadow-[0_8px_24px_rgba(46,125,79,0.45)] transition-transform duration-150 active:scale-[0.98] whitespace-nowrap"
             >
               <Clock className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
-              <span>Uji Coba 15 Menit</span>
+              <span>Uji Coba {trialMinutes} Menit</span>
             </button>
           ) : (
             <button

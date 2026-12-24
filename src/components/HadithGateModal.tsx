@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BookOpen, CheckCircle2, LockOpen, Mic, MicOff, RotateCcw } from 'lucide-react';
+import { BookOpen, CheckCircle2, Mic, MicOff, RotateCcw } from 'lucide-react';
 import type { HadithItem } from '../types/game';
 import { storage } from '../lib/storage';
 
@@ -9,6 +9,7 @@ interface HadithGateModalProps {
   stage: number;
   characterName: string;
   hadith: HadithItem;
+  strictPercent?: number;
   onUnlockGate: () => void;
 }
 
@@ -65,7 +66,6 @@ function isWordMatch(target: string, spoken: string): boolean {
   if (target === spoken) return true;
   if (target.length >= 4 && spoken.length >= 4) {
     if (spoken.includes(target) || target.includes(spoken)) return true;
-    // Allow 1-character typo / pronunciation variance for longer words
     const maxDiff = target.length >= 7 ? 2 : 1;
     let i = 0;
     let j = 0;
@@ -93,41 +93,34 @@ function isWordMatch(target: string, spoken: string): boolean {
   return false;
 }
 
-const PASS_THRESHOLD = 70;
-
 export function HadithGateModal({
   postNumber,
   totalPosts,
   stage,
   characterName,
   hadith,
+  strictPercent = 100,
   onUnlockGate,
 }: HadithGateModalProps) {
   const words = useMemo(() => hadith.text.split(/\s+/).filter(Boolean), [hadith.text]);
   const normWords = useMemo(() => words.map(normalizeWord), [words]);
+  const targetPct = Math.max(50, Math.min(100, Math.round(strictPercent)));
 
   const [listening, setListening] = useState(false);
   const [transcript, setTranscript] = useState('');
   const [matchedIndices, setMatchedIndices] = useState<Set<number>>(() => new Set());
   const [passed, setPassed] = useState(false);
   const [speechError, setSpeechError] = useState('');
-  const [readCountdown, setReadCountdown] = useState(3);
-  const [savedLog, setSavedLog] = useState(false);
 
   const recRef = useRef<SpeechRecognitionLike | null>(null);
   const shouldKeepListeningRef = useRef(false);
   const committedTextRef = useRef('');
   const matchedRef = useRef<Set<number>>(new Set());
   const passedRef = useRef(false);
+  const savedLogRef = useRef(false);
+  const unlockTimerRef = useRef<number | null>(null);
 
   const speechSupported = useMemo(() => getSpeechCtor() !== null, []);
-
-  // Short gentle countdown so manual fallback button is ready after reading
-  useEffect(() => {
-    if (readCountdown <= 0) return;
-    const t = window.setTimeout(() => setReadCountdown((c) => Math.max(0, c - 1)), 1000);
-    return () => window.clearTimeout(t);
-  }, [readCountdown]);
 
   const stopListening = useCallback(() => {
     shouldKeepListeningRef.current = false;
@@ -142,24 +135,10 @@ export function HadithGateModal({
     setListening(false);
   }, []);
 
-  useEffect(() => {
-    return () => {
-      shouldKeepListeningRef.current = false;
-      if (recRef.current) {
-        try {
-          recRef.current.abort();
-        } catch {
-          // ignore
-        }
-        recRef.current = null;
-      }
-    };
-  }, []);
-
   const saveCompletion = useCallback(
     (accuracy: number) => {
-      if (savedLog) return;
-      setSavedLog(true);
+      if (savedLogRef.current) return;
+      savedLogRef.current = true;
       storage.saveHadithRecording({
         id: `HD-${Date.now().toString(36)}`,
         hadithId: hadith.id,
@@ -173,7 +152,7 @@ export function HadithGateModal({
         createdAt: new Date().toISOString(),
       });
     },
-    [savedLog, hadith, characterName, postNumber, stage],
+    [hadith, characterName, postNumber, stage],
   );
 
   const evaluateTranscript = useCallback(
@@ -192,20 +171,24 @@ export function HadithGateModal({
       setMatchedIndices(next);
 
       const pct = normWords.length > 0 ? Math.round((next.size / normWords.length) * 100) : 0;
-      if (pct >= PASS_THRESHOLD && !passedRef.current) {
+      if (pct >= targetPct && !passedRef.current) {
         passedRef.current = true;
         setPassed(true);
         stopListening();
         saveCompletion(pct);
+        // Automatically open next post gate once all required words are recited correctly
+        unlockTimerRef.current = window.setTimeout(() => {
+          onUnlockGate();
+        }, 900);
       }
     },
-    [normWords, stopListening, saveCompletion],
+    [normWords, targetPct, stopListening, saveCompletion, onUnlockGate],
   );
 
-  const startListening = () => {
+  const startListening = useCallback(() => {
     const Ctor = getSpeechCtor();
     if (!Ctor) {
-      setSpeechError('Browser ini belum mendukung cek pelafalan otomatis. Bacalah dengan benar lalu tekan tombol lanjut.');
+      setSpeechError('Browser ini belum mendukung pengenalan suara. Gunakan Chrome/Edge agar pelafalan hadis dapat diperiksa.');
       return;
     }
 
@@ -242,15 +225,15 @@ export function HadithGateModal({
       rec.onerror = (ev) => {
         const err = ev.error ?? '';
         if (err === 'not-allowed' || err === 'service-not-allowed') {
-          setSpeechError('Izin mikrofon ditolak. Bacalah dengan benar lalu tekan tombol lanjut di bawah.');
+          setSpeechError('Izinkan akses mikrofon di browser agar Anda dapat melafalkan hadis dan membuka gerbang.');
           shouldKeepListeningRef.current = false;
           setListening(false);
         } else if (err === 'network') {
-          setSpeechError('Sedang offline (cek suara butuh layanan browser). Silakan baca hadis dengan benar lalu tekan lanjut.');
+          setSpeechError('Pengenalan suara membutuhkan koneksi browser. Pastikan mikrofon & layanan suara aktif lalu tekan Ulangi.');
           shouldKeepListeningRef.current = false;
           setListening(false);
         } else if (err !== 'no-speech' && err !== 'aborted') {
-          setSpeechError('Pelafalan belum terdengar jelas. Silakan ulangi atau baca langsung lalu tekan lanjut.');
+          setSpeechError('Pelafalan belum terdengar jelas. Silakan lafalkan kembali dengan jelas.');
         }
       };
 
@@ -270,24 +253,31 @@ export function HadithGateModal({
       rec.start();
       setListening(true);
     } catch {
-      setSpeechError('Mikrofon tidak dapat diaktifkan. Bacalah hadis dengan benar lalu tekan tombol lanjut.');
+      setSpeechError('Mikrofon belum aktif. Tekan tombol Mulai Lafalkan untuk memulai.');
       setListening(false);
     }
-  };
+  }, [evaluateTranscript]);
+
+  // Clean up recognition & auto-unlock timer
+  useEffect(() => {
+    return () => {
+      if (unlockTimerRef.current) window.clearTimeout(unlockTimerRef.current);
+      shouldKeepListeningRef.current = false;
+      if (recRef.current) {
+        try {
+          recRef.current.abort();
+        } catch {
+          // ignore
+        }
+        recRef.current = null;
+      }
+    };
+  }, []);
 
   const accuracyPct =
     normWords.length > 0 ? Math.min(100, Math.round((matchedIndices.size / normWords.length) * 100)) : 0;
-
+  const remainingWords = Math.max(0, normWords.length - matchedIndices.size);
   const isFinalPost = postNumber >= totalPosts;
-  const unlockLabel = isFinalPost
-    ? 'Ambil Gulungan Pusaka'
-    : `Buka Gerbang Pos ${postNumber + 1}`;
-
-  const handleManualUnlock = () => {
-    stopListening();
-    saveCompletion(Math.max(accuracyPct, 100));
-    onUnlockGate();
-  };
 
   return (
     <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/82 p-2.5 sm:p-4 safe-pad-y safe-pad-x">
@@ -297,7 +287,7 @@ export function HadithGateModal({
           <div className="flex items-center gap-2">
             <BookOpen className="w-4 h-4 text-[#F0C96F] shrink-0" />
             <h2 className="font-display text-sm sm:text-base font-bold text-[#F0C96F]">
-              {isFinalPost ? 'Baca Hadis · Gulungan Terakhir' : `Baca Hadis · Gerbang Pos ${postNumber + 1}`}
+              {isFinalPost ? 'Lafalkan Hadis · Gulungan' : `Lafalkan Hadis · Pos ${postNumber + 1}`}
             </h2>
           </div>
           <span className="font-mono-tab text-[11px] text-[#C9BFA9]">
@@ -332,15 +322,15 @@ export function HadithGateModal({
             </div>
           </div>
 
-          {/* Accuracy bar */}
+          {/* Progress bar */}
           <div className="flex flex-col gap-1">
             <div className="flex items-center justify-between text-[11px]">
-              <span className="text-[#C9BFA9]">
+              <span className={passed ? 'text-[#7DD196] font-semibold' : 'text-[#C9BFA9]'}>
                 {passed
-                  ? 'Bacaan Benar!'
+                  ? 'Semua benar! Membuka gerbang...'
                   : listening
-                    ? 'Mendengarkan bacaan Anda...'
-                    : 'Lafalkan hadis di atas dengan benar'}
+                    ? `Sisa ${remainingWords} kata lagi`
+                    : `Lafalkan semua kata (${targetPct}%) untuk membuka gerbang`}
               </span>
               <span className={`font-mono-tab font-semibold ${passed ? 'text-[#7DD196]' : 'text-[#F0C96F]'}`}>
                 {passed ? '100%' : `${accuracyPct}%`}
@@ -359,7 +349,7 @@ export function HadithGateModal({
             </div>
           </div>
 
-          {/* Live Transcript snippet when speaking */}
+          {/* Live Transcript */}
           {transcript && !passed && (
             <div className="rounded-lg bg-black/40 border border-white/10 px-2.5 py-1.5 text-[11px] text-[#C9BFA9] line-clamp-2">
               {transcript}
@@ -372,68 +362,41 @@ export function HadithGateModal({
             </div>
           )}
 
-          {/* Action Controls */}
-          <div className="flex flex-col gap-2 pt-0.5">
+          {/* Voice control button ONLY — NO manual skip button */}
+          <div className="pt-0.5">
             {passed ? (
+              <div className="w-full inline-flex items-center justify-center gap-2 py-2.5 rounded-lg bg-[#1E3B2B] text-[#7DD196] font-semibold text-sm border border-[#7DD196]/60">
+                <CheckCircle2 className="w-4 h-4 shrink-0" />
+                <span>Gerbang Dibuka Otomatis...</span>
+              </div>
+            ) : (
               <button
                 type="button"
-                onClick={onUnlockGate}
-                className="w-full inline-flex items-center justify-center gap-2 py-2.5 rounded-lg bg-gradient-to-b from-[#2E7D4F] to-[#1D5434] hover:from-[#37945E] hover:to-[#246941] text-[#F5EFE2] font-semibold text-sm border border-[#7DD196]/80"
+                onClick={listening ? stopListening : startListening}
+                disabled={!speechSupported}
+                className={`w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg text-sm font-semibold border transition-colors disabled:opacity-50 ${
+                  listening
+                    ? 'bg-[#8F1D26] hover:bg-[#A6232E] text-[#F5EFE2] border-[#FF8A80]/70'
+                    : 'bg-[#2E5A3C] hover:bg-[#3A724C] text-[#F5EFE2] border-[#7DD196]/60'
+                }`}
               >
-                <CheckCircle2 className="w-4 h-4 shrink-0" />
-                <span>{unlockLabel}</span>
-              </button>
-            ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                {speechSupported && (
-                  <button
-                    type="button"
-                    onClick={listening ? stopListening : startListening}
-                    className={`inline-flex items-center justify-center gap-2 py-2.5 px-3 rounded-lg text-xs sm:text-sm font-semibold border transition-colors ${
-                      listening
-                        ? 'bg-[#8F1D26] hover:bg-[#A6232E] text-[#F5EFE2] border-[#FF8A80]/70'
-                        : 'bg-[#2E5A3C] hover:bg-[#3A724C] text-[#F5EFE2] border-[#7DD196]/60'
-                    }`}
-                  >
-                    {listening ? (
-                      <>
-                        <MicOff className="w-4 h-4 shrink-0" />
-                        <span>Hentikan Cek</span>
-                      </>
-                    ) : matchedIndices.size > 0 ? (
-                      <>
-                        <RotateCcw className="w-4 h-4 shrink-0" />
-                        <span>Ulangi Lafalkan</span>
-                      </>
-                    ) : (
-                      <>
-                        <Mic className="w-4 h-4 shrink-0" />
-                        <span>Mulai Lafalkan</span>
-                      </>
-                    )}
-                  </button>
+                {listening ? (
+                  <>
+                    <MicOff className="w-4 h-4 shrink-0" />
+                    <span>Hentikan Sementara</span>
+                  </>
+                ) : matchedIndices.size > 0 ? (
+                  <>
+                    <RotateCcw className="w-4 h-4 shrink-0" />
+                    <span>Ulangi Lafalkan</span>
+                  </>
+                ) : (
+                  <>
+                    <Mic className="w-4 h-4 shrink-0" />
+                    <span>Mulai Lafalkan Hadis</span>
+                  </>
                 )}
-
-                <button
-                  type="button"
-                  disabled={readCountdown > 0}
-                  onClick={handleManualUnlock}
-                  className={`inline-flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-lg text-xs sm:text-sm font-semibold border transition-colors ${
-                    !speechSupported ? 'sm:col-span-2' : ''
-                  } ${
-                    readCountdown > 0
-                      ? 'bg-[#201A17] text-[#8E826E] border-white/10 cursor-not-allowed'
-                      : 'bg-[#261E1B] hover:bg-[#332722] text-[#F0C96F] border-[#D4A243]/55'
-                  }`}
-                >
-                  <LockOpen className="w-4 h-4 shrink-0" />
-                  <span>
-                    {readCountdown > 0
-                      ? `Baca Dulu (${readCountdown}d)`
-                      : 'Sudah Membaca Benar'}
-                  </span>
-                </button>
-              </div>
+              </button>
             )}
           </div>
         </div>

@@ -1,0 +1,105 @@
+{
+  "entities": {
+    "GlobalConfig": {
+      "title": "GlobalConfig",
+      "description": "Pengaturan global game dan informasi pembayaran yang dikelola Admin dan tersinkron ke semua perangkat.",
+      "type": "object",
+      "properties": {
+        "bankName": { "type": "string", "maxLength": 60 },
+        "accountNumber": { "type": "string", "maxLength": 40 },
+        "accountHolder": { "type": "string", "maxLength": 80 },
+        "ewalletName": { "type": "string", "maxLength": 60 },
+        "ewalletNumber": { "type": "string", "maxLength": 40 },
+        "whatsappAdmin": { "type": "string", "maxLength": 24, "pattern": "^[0-9+\\-\\s]+$" },
+        "priceLabel": { "type": "string", "maxLength": 80 },
+        "trialMinutes": { "type": "number" },
+        "post1HpBonusPct": { "type": "number" },
+        "playerHpMultiplier": { "type": "number" },
+        "playerDamageMultiplier": { "type": "number" },
+        "enemyHpMultiplier": { "type": "number" },
+        "enemyDamageMultiplier": { "type": "number" },
+        "bossShieldMultiplier": { "type": "number" },
+        "hadithStrictPercent": { "type": "number" },
+        "announcement": { "type": "string", "maxLength": 240 },
+        "maintenanceMode": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "bankName",
+        "accountNumber",
+        "accountHolder",
+        "ewalletName",
+        "ewalletNumber",
+        "whatsappAdmin",
+        "priceLabel",
+        "trialMinutes",
+        "post1HpBonusPct",
+        "playerHpMultiplier",
+        "playerDamageMultiplier",
+        "enemyHpMultiplier",
+        "enemyDamageMultiplier",
+        "bossShieldMultiplier",
+        "hadithStrictPercent",
+        "announcement",
+        "maintenanceMode",
+        "updatedAt"
+      ]
+    },
+    "AccessCode": {
+      "title": "AccessCode",
+      "description": "Kode akses penuh yang diterbitkan Admin.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "maxLength": 32, "pattern": "^[A-Z0-9\\-]+$" },
+        "label": { "type": "string", "maxLength": 80 },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "usedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "label", "active", "createdAt"]
+    },
+    "PurchaseOrder": {
+      "title": "PurchaseOrder",
+      "description": "Pesanan pembelian akses yang dikirim pemain ke Admin (berisi PII nomor WhatsApp, hanya terbaca Admin).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 40, "pattern": "^[A-Za-z0-9_\\-]+$" },
+        "buyerName": { "type": "string", "maxLength": 80 },
+        "whatsapp": { "type": "string", "maxLength": 24 },
+        "note": { "type": "string", "maxLength": 240 },
+        "amount": { "type": "string", "maxLength": 80 },
+        "status": { "type": "string", "enum": ["menunggu", "terverifikasi", "ditolak"] },
+        "issuedCode": { "type": "string", "maxLength": 32 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "buyerName", "whatsapp", "note", "amount", "status", "createdAt"]
+    },
+    "AdminMember": {
+      "title": "AdminMember",
+      "description": "Daftar UID admin terverifikasi.",
+      "type": "object",
+      "properties": {
+        "role": { "type": "string", "enum": ["admin"] }
+      },
+      "required": ["role"]
+    }
+  },
+  "firestore": {
+    "/appConfig/{configId}": {
+      "schema": { "$ref": "#/entities/GlobalConfig" },
+      "description": "Konfigurasi global game & info pembayaran; baca publik agar semua perangkat tersinkron live, tulis khusus Admin."
+    },
+    "/accessCodes/{codeId}": {
+      "schema": { "$ref": "#/entities/AccessCode" },
+      "description": "Kode akses penuh; get per-kode untuk penukaran pemain, list/write khusus Admin."
+    },
+    "/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/PurchaseOrder" },
+      "description": "Pesanan masuk pembeli (PII); create tervalidasi, read/list/update/delete khusus Admin."
+    },
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminMember" },
+      "description": "Role admin terpercaya; hanya dibaca oleh security rules."
+    }
+  }
+}

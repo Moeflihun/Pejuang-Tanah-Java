@@ -1,0 +1,165 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Default deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && (
+          request.auth.token.email == 'lkhalid9@gmail.com'
+          || exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+        );
+    }
+
+    function isValidGlobalConfig(data) {
+      return data.keys().hasAll([
+          'bankName', 'accountNumber', 'accountHolder',
+          'ewalletName', 'ewalletNumber', 'whatsappAdmin', 'priceLabel',
+          'trialMinutes', 'post1HpBonusPct',
+          'playerHpMultiplier', 'playerDamageMultiplier',
+          'enemyHpMultiplier', 'enemyDamageMultiplier', 'bossShieldMultiplier',
+          'hadithStrictPercent', 'announcement', 'maintenanceMode', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'bankName', 'accountNumber', 'accountHolder',
+          'ewalletName', 'ewalletNumber', 'whatsappAdmin', 'priceLabel',
+          'trialMinutes', 'post1HpBonusPct',
+          'playerHpMultiplier', 'playerDamageMultiplier',
+          'enemyHpMultiplier', 'enemyDamageMultiplier', 'bossShieldMultiplier',
+          'hadithStrictPercent', 'announcement', 'maintenanceMode', 'updatedAt'
+        ])
+        && data.bankName is string && data.bankName.size() <= 60
+        && data.accountNumber is string && data.accountNumber.size() <= 40
+        && data.accountHolder is string && data.accountHolder.size() <= 80
+        && data.ewalletName is string && data.ewalletName.size() <= 60
+        && data.ewalletNumber is string && data.ewalletNumber.size() <= 40
+        && data.whatsappAdmin is string && data.whatsappAdmin.size() <= 24 && data.whatsappAdmin.matches('^[0-9+\\-\\s]+$')
+        && data.priceLabel is string && data.priceLabel.size() <= 80
+        && data.trialMinutes is number && data.trialMinutes >= 1 && data.trialMinutes <= 180
+        && data.post1HpBonusPct is number && data.post1HpBonusPct >= 0 && data.post1HpBonusPct <= 100
+        && data.playerHpMultiplier is number && data.playerHpMultiplier >= 0.5 && data.playerHpMultiplier <= 3.0
+        && data.playerDamageMultiplier is number && data.playerDamageMultiplier >= 0.5 && data.playerDamageMultiplier <= 3.0
+        && data.enemyHpMultiplier is number && data.enemyHpMultiplier >= 0.5 && data.enemyHpMultiplier <= 3.0
+        && data.enemyDamageMultiplier is number && data.enemyDamageMultiplier >= 0.5 && data.enemyDamageMultiplier <= 3.0
+        && data.bossShieldMultiplier is number && data.bossShieldMultiplier >= 0.0 && data.bossShieldMultiplier <= 3.0
+        && data.hadithStrictPercent is number && data.hadithStrictPercent >= 50 && data.hadithStrictPercent <= 100
+        && data.announcement is string && data.announcement.size() <= 240
+        && data.maintenanceMode is bool
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAccessCode(data) {
+      return data.keys().hasAll(['code', 'label', 'active', 'createdAt'])
+        && data.keys().hasOnly(['code', 'label', 'active', 'createdAt', 'usedAt'])
+        && data.code is string && data.code.size() >= 4 && data.code.size() <= 32 && data.code.matches('^[A-Z0-9\\-]+$')
+        && data.label is string && data.label.size() <= 80
+        && data.active is bool
+        && data.createdAt is timestamp
+        && (!('usedAt' in data) || data.usedAt is timestamp);
+    }
+
+    function isValidOrder(data) {
+      return data.keys().hasAll(['id', 'buyerName', 'whatsapp', 'note', 'amount', 'status', 'createdAt'])
+        && data.keys().hasOnly(['id', 'buyerName', 'whatsapp', 'note', 'amount', 'status', 'issuedCode', 'createdAt'])
+        && data.id is string && data.id.size() >= 4 && data.id.size() <= 40 && data.id.matches('^[A-Za-z0-9_\\-]+$')
+        && data.buyerName is string && data.buyerName.size() >= 1 && data.buyerName.size() <= 80
+        && data.whatsapp is string && data.whatsapp.size() >= 6 && data.whatsapp.size() <= 24
+        && data.note is string && data.note.size() <= 240
+        && data.amount is string && data.amount.size() <= 80
+        && data.status in ['menunggu', 'terverifikasi', 'ditolak']
+        && (!('issuedCode' in data) || (data.issuedCode is string && data.issuedCode.size() <= 32))
+        && data.createdAt is timestamp;
+    }
+
+    // Global game config: readable by all devices for live sync, writable strictly by Admin
+    match /appConfig/{configId} {
+      allow get: if isValidId(configId) && configId == 'global';
+      allow create: if isValidId(configId)
+        && configId == 'global'
+        && isValidGlobalConfig(incoming())
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow update: if isValidId(configId)
+        && configId == 'global'
+        && isValidGlobalConfig(incoming())
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow delete: if false;
+    }
+
+    // Access codes: exact-ID lookup for code redemption; list/write strictly Admin
+    match /accessCodes/{codeId} {
+      allow get: if isValidId(codeId);
+      allow list: if isAdmin();
+      allow create: if isValidId(codeId)
+        && isValidAccessCode(incoming())
+        && incoming().code == codeId
+        && incoming().createdAt == request.time
+        && isAdmin();
+      allow update: if isValidId(codeId)
+        && isValidAccessCode(incoming())
+        && incoming().code == existing().code
+        && incoming().createdAt == existing().createdAt
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['label', 'active', 'usedAt']))
+          || (
+            existing().active == true
+            && incoming().diff(existing()).affectedKeys().hasOnly(['usedAt'])
+            && incoming().usedAt == request.time
+          )
+        );
+      allow delete: if isValidId(codeId) && isAdmin();
+    }
+
+    // Orders contain buyer WhatsApp (PII): create allowed with status 'menunggu', read/list/update/delete strictly Admin
+    match /orders/{orderId} {
+      allow get: if isValidId(orderId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(orderId)
+        && isValidOrder(incoming())
+        && incoming().id == orderId
+        && incoming().status == 'menunggu'
+        && !('issuedCode' in incoming())
+        && incoming().createdAt == request.time;
+      allow update: if isValidId(orderId)
+        && isValidOrder(incoming())
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'issuedCode'])
+        && isAdmin();
+      allow delete: if isValidId(orderId) && isAdmin();
+    }
+
+    // Admins collection: read-only self check; managed via Firebase console
+    match /admins/{uid} {
+      allow get: if isSignedIn() && request.auth.uid == uid;
+      allow list, create, update, delete: if false;
+    }
+
+    // Health check document
+    match /test/connection {
+      allow get: if true;
+    }
+  }
+}

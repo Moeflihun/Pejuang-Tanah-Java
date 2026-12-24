@@ -2,15 +2,16 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { CHARACTERS, getCharacterById } from './data/characters';
 import { PejuangEngine } from './game/engine';
 import { sfx } from './lib/audio';
+import { getCachedGlobalConfig, subscribeGlobalConfig } from './lib/cloudSync';
 import { storage } from './lib/storage';
 import type {
   AppScreen,
   CharacterDefinition,
   EngineActionTriggers,
   GameProgress,
+  GlobalGameConfig,
   HudSnapshot,
   MissionDefinition,
-  PaymentSettings,
 } from './types/game';
 import { pickHadithForPost } from './data/hadith';
 import { AccessModal } from './components/AccessModal';
@@ -71,7 +72,8 @@ const EMPTY_HUD: HudSnapshot = {
 
 export default function App() {
   const [progress, setProgress] = useState<GameProgress>(() => storage.getProgress());
-  const [payment, setPayment] = useState<PaymentSettings>(() => storage.getPaymentSettings());
+  const [globalConfig, setGlobalConfig] = useState<GlobalGameConfig>(() => getCachedGlobalConfig());
+  const [maintenanceNotice, setMaintenanceNotice] = useState('');
   const [screen, setScreen] = useState<AppScreen>('title');
   const [selectedChar, setSelectedChar] = useState<CharacterDefinition>(() =>
     getCharacterById(storage.getProgress().lastCharacterId ?? 'raden-agni'),
@@ -105,11 +107,27 @@ export default function App() {
   const prefsRef = useRef({
     graphicsQuality: progress.graphicsQuality,
     cameraZoom: progress.cameraZoom,
+    globalConfig,
   });
   prefsRef.current = {
     graphicsQuality: progress.graphicsQuality,
     cameraZoom: progress.cameraZoom,
+    globalConfig,
   };
+
+  // Live real-time sync of ALL Admin game settings across every connected device
+  useEffect(() => {
+    const unsub = subscribeGlobalConfig((cfg) => {
+      setGlobalConfig(cfg);
+      if (!cfg.maintenanceMode) setMaintenanceNotice('');
+    });
+    return () => unsub();
+  }, []);
+
+  // Push live config updates into an active WebGL engine without recreating it
+  useEffect(() => {
+    engineRef.current?.setGlobalConfig(globalConfig);
+  }, [globalConfig]);
 
   const isTrial = storage.isTrialActive(progress);
   const canPlay = storage.canPlay(progress);
@@ -270,7 +288,11 @@ export default function App() {
 
   const handleStartTrial = () => {
     sfx.click();
-    const updated = storage.startTrial();
+    if (globalConfig.maintenanceMode && !progress.adminTestMode) {
+      setMaintenanceNotice('Game sedang dalam perawatan Admin. Silakan coba lagi sebentar.');
+      return;
+    }
+    const updated = storage.startTrial(globalConfig.trialMinutes);
     setProgress(updated);
     enterFullscreenIfTouch();
     if (storage.isTrialActive(updated)) {
@@ -282,6 +304,11 @@ export default function App() {
 
   const handleLaunchMission = (char: CharacterDefinition, mission: MissionDefinition) => {
     sfx.click();
+    if (globalConfig.maintenanceMode && !progress.adminTestMode) {
+      setMaintenanceNotice('Game sedang dalam perawatan Admin. Silakan coba lagi sebentar.');
+      setScreen('title');
+      return;
+    }
     if (!canPlay) {
       if (progress.trialExhausted) {
         setTrialExpiredOpen(true);
@@ -349,6 +376,9 @@ export default function App() {
           canPlay={canPlay}
           isTrial={isTrial}
           isFullscreen={isFullscreen}
+          trialMinutes={globalConfig.trialMinutes}
+          announcement={maintenanceNotice || globalConfig.announcement}
+          maintenanceMode={globalConfig.maintenanceMode && !progress.adminTestMode}
           onToggleFullscreen={toggleFullscreen}
           onStartTrial={handleStartTrial}
           onStartRoster={() => {
@@ -480,6 +510,7 @@ export default function App() {
               totalPosts={hud.totalPosts}
               stage={activeMission.stage}
               characterName={selectedChar.name}
+              strictPercent={globalConfig.hadithStrictPercent}
               hadith={pickHadithForPost(`${selectedChar.id}-${activeMission.stage}`, hadithGatePost)}
               onUnlockGate={() => {
                 const post = hadithGatePost;
@@ -547,7 +578,7 @@ export default function App() {
       {accessModal.open && (
         <AccessModal
           initialTab={accessModal.tab}
-          payment={payment}
+          payment={globalConfig}
           onClose={() => setAccessModal({ open: false, tab: 'buy' })}
           onUnlocked={(updated) => {
             setProgress(updated);
@@ -559,10 +590,10 @@ export default function App() {
       {adminOpen && (
         <AdminPanel
           progress={progress}
-          payment={payment}
+          globalConfig={globalConfig}
           onClose={() => setAdminOpen(false)}
           onProgressChange={setProgress}
-          onPaymentChange={setPayment}
+          onGlobalConfigChange={setGlobalConfig}
         />
       )}
     </div>

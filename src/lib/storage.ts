@@ -79,7 +79,7 @@ export const storage = {
     const saved = safeRead<Partial<GameProgress>>(KEYS.progress, {});
     const rawRem =
       typeof saved.trialRemainingSec === 'number' && Number.isFinite(saved.trialRemainingSec)
-        ? Math.max(0, Math.min(TRIAL_DURATION_SEC, Math.floor(saved.trialRemainingSec)))
+        ? Math.max(0, Math.min(180 * 60, Math.floor(saved.trialRemainingSec)))
         : TRIAL_DURATION_SEC;
     const trialExhausted = Boolean(saved.trialExhausted) || rawRem <= 0;
     const trialActive = !trialExhausted && Boolean(saved.trialActive);
@@ -277,11 +277,19 @@ export const storage = {
     );
   },
 
-  startTrial(): GameProgress {
+  startTrial(durationMinutes?: number): GameProgress {
     const p = this.getProgress();
-    if (!p.accessGranted && !p.adminTestMode && !p.trialExhausted && p.trialRemainingSec > 0) {
-      p.trialActive = true;
-      this.saveProgress(p);
+    if (!p.accessGranted && !p.adminTestMode && !p.trialExhausted) {
+      if (!p.trialActive && typeof durationMinutes === 'number' && Number.isFinite(durationMinutes)) {
+        const clampedSec = Math.max(60, Math.min(180 * 60, Math.round(durationMinutes * 60)));
+        if (p.trialRemainingSec === TRIAL_DURATION_SEC || p.trialRemainingSec <= 0) {
+          p.trialRemainingSec = clampedSec;
+        }
+      }
+      if (p.trialRemainingSec > 0) {
+        p.trialActive = true;
+        this.saveProgress(p);
+      }
     }
     return p;
   },
