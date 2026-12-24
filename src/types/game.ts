@@ -262,7 +262,6 @@ export interface EngineActionTriggers {
   jutsu: boolean;
   ultimate: boolean;
   dash: boolean;
-  smoke: boolean;
 }
 
 export interface HadithItem {

@@ -238,6 +238,7 @@ export class PejuangEngine {
   private giantScale = 1;
   private shieldFactor = 1;
   private speedFactor = 1;
+  private damageBoost = 1;
   private stealthTimer = 0;
 
   // Banner callout
@@ -279,7 +280,6 @@ export class PejuangEngine {
     jutsu: false,
     ultimate: false,
     dash: false,
-    smoke: false,
   };
 
   private camCurrentPos = new THREE.Vector3(0, 13.5, FIELD_SOUTH_Z + 12);
@@ -866,7 +866,6 @@ export class PejuangEngine {
     if (e.code === 'KeyL') this.triggers.jutsu = true;
     if (e.code === 'KeyU') this.triggers.ultimate = true;
     if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') this.triggers.dash = true;
-    if (e.code === 'KeyQ' || e.code === 'KeyB') this.triggers.smoke = true;
   };
 
   private handleKeyUp = (e: KeyboardEvent): void => {
@@ -978,7 +977,10 @@ export class PejuangEngine {
 
   private damageEnemy(e: EnemyEntity, dmg: number, knockback: number, fromPos: THREE.Vector3, heavy = false): void {
     if (e.postNumber > this.currentPost) return;
-    const scaledDmg = Math.max(1, Math.round(dmg * (this.globalConfig.playerDamageMultiplier ?? 1)));
+    const scaledDmg = Math.max(
+      1,
+      Math.round(dmg * this.damageBoost * (this.globalConfig.playerDamageMultiplier ?? 1)),
+    );
 
     const isBoss = e.kind === 'boss' || e.kind === 'mini_boss';
     let hitArmor = false;
@@ -1232,19 +1234,6 @@ export class PejuangEngine {
     sfx.dash();
   }
 
-  private doSmokeBomb(): void {
-    this.spawnParticles(this.pPos, 0xc7c2ba, 16, 6.5, 1.55, 0.8);
-    this.spawnRing(this.pPos, 0x99958d, 0.8, 5.5, 0.6);
-    this.invulnTimer = Math.max(this.invulnTimer, 0.7);
-    sfx.dash();
-    for (const e of this.enemies) {
-      if (e.postNumber <= this.currentPost && Math.hypot(e.pos.x - this.pPos.x, e.pos.z - this.pPos.z) < 8.0) {
-        e.state = 'stagger';
-        e.stateTimer = 1.7;
-      }
-    }
-  }
-
   private doJutsu(): void {
     if (this.cdJutsu > 0 || this.pChakra < 26) return;
     this.cdJutsu = 3.0;
@@ -1350,54 +1339,231 @@ export class PejuangEngine {
 
   private doUltimate(): void {
     if (this.cdUltimate > 0 || this.pChakra < 65) return;
-    this.cdUltimate = 9.5;
+    this.cdUltimate = 9.0;
     this.pChakra -= 65;
     this.hitstop = 0.095;
-    this.cameraZoomTimer = 0.85;
-    this.shakeAmp = 0.88;
+    this.cameraZoomTimer = 0.9;
+    this.shakeAmp = 0.92;
     sfx.ultimate(this.character.element);
+    this.showBanner(this.character.ultimateName, '', 1.6);
 
     const accent = this.character.colorAccent;
     const el = this.character.element;
-    this.spawnRing(this.pPos, accent, 1.0, 19, 0.85);
-    this.spawnRing(this.pPos, 0xf0c96f, 0.8, 15, 0.65);
-    this.spawnParticles(this.pPos, accent, 32, 16, 1.45);
+    const baseDmg = 135 + Math.round(this.character.stats.chakra * 1.1);
+    const unlocked = this.enemies.filter((e) => e.postNumber <= this.currentPost);
 
-    if (el === 'raksasa') {
-      this.giantScale = 1.98;
-      this.buffLabel = 'Wujud Raksasa';
-      this.buffTimer = 10.5;
-    } else if (el === 'kilat') {
-      this.speedFactor = 1.5;
-      this.buffLabel = 'Aura Halintar';
-      this.buffTimer = 9.5;
-    } else if (el === 'besi') {
-      this.shieldFactor = 0.26;
-      this.buffLabel = 'Zirah Emas';
-      this.buffTimer = 9.5;
-    } else if (el === 'air') {
-      this.pHp = Math.min(this.pMaxHp, this.pHp + 75);
-      this.buffLabel = 'Restorasi Samudra';
-      this.buffTimer = 4.5;
-    } else if (el === 'bayangan') {
-      this.stealthTimer = 3.5;
-      this.spawnShadowClone();
-      this.spawnShadowClone();
-      this.buffLabel = 'Gerhana Kembar';
-      this.buffTimer = 6.5;
-    }
+    switch (el) {
+      case 'api': {
+        // Raden Agni — Murka Gunung Merapi: spiral 12 flame pillars + blazing damage boost
+        this.damageBoost = 1.45;
+        this.buffLabel = 'Murka Merapi';
+        this.buffTimer = 8.5;
+        this.spawnRing(this.pPos, 0xff5722, 1.2, 22, 0.9);
+        this.spawnRing(this.pPos, 0xffc107, 0.8, 16, 0.65);
+        this.spawnParticles(this.pPos, 0xff6b2b, 42, 18, 1.5);
+        for (let i = 0; i < 12; i++) {
+          const a = (i / 12) * Math.PI * 2;
+          const r = i % 2 === 0 ? 5.5 : 10.5;
+          this.spawnPillar(this.pPos.x + Math.cos(a) * r, this.pPos.z + Math.sin(a) * r, 0xff5722, 8.2, 1.4);
+        }
+        for (const e of [...unlocked]) {
+          if (Math.hypot(e.pos.x - this.pPos.x, e.pos.z - this.pPos.z) < 22) {
+            this.damageEnemy(e, baseDmg + 35, 24, this.pPos, true);
+          }
+        }
+        break;
+      }
 
-    for (let i = 0; i < 8; i++) {
-      const a = (i / 8) * Math.PI * 2;
-      this.spawnPillar(this.pPos.x + Math.cos(a) * 7.2, this.pPos.z + Math.sin(a) * 7.2, accent, 6.4, 1.25);
-    }
+      case 'tanah': {
+        // Ki Bima Bhumi — Benteng Puncak Cadas: colossal monolith ring + heavy armor poise + seismic stun
+        this.shieldFactor = 0.42;
+        this.buffLabel = 'Puncak Cadas';
+        this.buffTimer = 9.0;
+        this.spawnRing(this.pPos, 0x9c7b56, 1.0, 21, 0.95);
+        this.spawnRing(this.pPos, 0xf0c96f, 0.6, 12, 0.7);
+        this.spawnParticles(this.pPos, 0xa38560, 38, 15, 1.7);
+        for (let i = 0; i < 10; i++) {
+          const a = (i / 10) * Math.PI * 2;
+          this.spawnPillar(this.pPos.x + Math.cos(a) * 8.2, this.pPos.z + Math.sin(a) * 8.2, 0x7c6244, 7.8, 1.9);
+        }
+        for (const e of [...unlocked]) {
+          if (Math.hypot(e.pos.x - this.pPos.x, e.pos.z - this.pPos.z) < 21) {
+            e.state = 'stagger';
+            e.stateTimer = Math.max(e.stateTimer, 2.2);
+            this.damageEnemy(e, baseDmg + 25, 28, this.pPos, true);
+          }
+        }
+        break;
+      }
 
-    const dmg = 135 + Math.round(this.character.stats.chakra * 1.05);
-    for (const e of [...this.enemies]) {
-      if (e.postNumber > this.currentPost) continue;
-      if (Math.hypot(e.pos.x - this.pPos.x, e.pos.z - this.pPos.z) < 19.5) {
-        this.damageEnemy(e, dmg, 22, this.pPos, true);
-        if (el === 'kayu' || el === 'daun') e.snareTimer = 3.6;
+      case 'air': {
+        // Sari Tirta — Tsunami Segara Kidul: ocean surge + +35% HP wave restore + pushback
+        const healAmt = Math.round(this.pMaxHp * 0.35);
+        this.pHp = Math.min(this.pMaxHp, this.pHp + healAmt);
+        this.buffLabel = 'Restorasi Samudra';
+        this.buffTimer = 5.5;
+        this.spawnRing(this.pPos, 0x00bcd4, 1.4, 24, 1.0);
+        this.spawnRing(this.pPos, 0x80deea, 0.8, 18, 0.75);
+        this.spawnParticles(this.pPos, 0x38bdf8, 40, 14, 1.35);
+        for (let i = 0; i < 8; i++) {
+          const a = (i / 8) * Math.PI * 2;
+          this.spawnPillar(this.pPos.x + Math.cos(a) * 7.5, this.pPos.z + Math.sin(a) * 7.5, 0x0284c7, 6.2, 1.5);
+        }
+        for (const e of [...unlocked]) {
+          if (Math.hypot(e.pos.x - this.pPos.x, e.pos.z - this.pPos.z) < 24) {
+            this.damageEnemy(e, baseDmg + 10, 34, this.pPos, true);
+          }
+        }
+        break;
+      }
+
+      case 'udara': {
+        // Arya Bayu — Topan Langit Jawa: cyclone vortex launch + high mobility wind speed
+        this.speedFactor = 1.42;
+        this.buffLabel = 'Topan Langit';
+        this.buffTimer = 9.0;
+        this.spawnRing(this.pPos, 0xc8f4ff, 0.9, 23, 0.8);
+        this.spawnRing(this.pPos, 0x67e8f9, 2.2, 14, 0.95);
+        this.spawnParticles(this.pPos, 0xe0f2fe, 44, 22, 1.2);
+        for (let i = 0; i < 10; i++) {
+          const a = (i / 10) * Math.PI * 2;
+          this.spawnPillar(this.pPos.x + Math.cos(a) * 6.8, this.pPos.z + Math.sin(a) * 6.8, 0xbde8f5, 9.5, 0.9);
+        }
+        for (const e of [...unlocked]) {
+          if (Math.hypot(e.pos.x - this.pPos.x, e.pos.z - this.pPos.z) < 23) {
+            e.vel.y = 10.5;
+            e.state = 'stagger';
+            e.stateTimer = Math.max(e.stateTimer, 1.8);
+            this.damageEnemy(e, baseDmg + 18, 26, this.pPos, true);
+          }
+        }
+        break;
+      }
+
+      case 'kilat': {
+        // Kilat Jaya — Seribu Petir Nusantara: electric lightning storm + hyper speed + flash strikes
+        this.speedFactor = 1.6;
+        this.damageBoost = 1.25;
+        this.buffLabel = 'Aura Halintar';
+        this.buffTimer = 9.5;
+        this.spawnRing(this.pPos, 0xffe066, 0.8, 24, 0.6);
+        this.spawnRing(this.pPos, 0x38bdf8, 1.4, 18, 0.7);
+        this.spawnParticles(this.pPos, 0xfff3a0, 40, 20, 1.3);
+        for (const e of [...unlocked]) {
+          if (Math.hypot(e.pos.x - this.pPos.x, e.pos.z - this.pPos.z) < 24) {
+            this.spawnPillar(e.pos.x, e.pos.z, 0xfef08a, 11.5, 0.65);
+            this.damageEnemy(e, baseDmg + 30, 18, this.pPos, true);
+          }
+        }
+        break;
+      }
+
+      case 'besi': {
+        // Gatot Loha — Palung Besi Abadi: 75% damage reduction steel dome + massive shockwave
+        this.shieldFactor = 0.25;
+        this.buffLabel = 'Zirah Emas';
+        this.buffTimer = 10.5;
+        this.spawnRing(this.pPos, 0xd4a243, 1.0, 20, 0.9);
+        this.spawnRing(this.pPos, 0x94a3b8, 0.6, 15, 0.75);
+        this.spawnParticles(this.pPos, 0xf0c96f, 36, 14, 1.4);
+        for (let i = 0; i < 8; i++) {
+          const a = (i / 8) * Math.PI * 2;
+          this.spawnPillar(this.pPos.x + Math.cos(a) * 6.5, this.pPos.z + Math.sin(a) * 6.5, 0x64748b, 6.8, 1.65);
+        }
+        for (const e of [...unlocked]) {
+          if (Math.hypot(e.pos.x - this.pPos.x, e.pos.z - this.pPos.z) < 20) {
+            e.state = 'stagger';
+            e.stateTimer = Math.max(e.stateTimer, 2.0);
+            this.damageEnemy(e, baseDmg + 28, 30, this.pPos, true);
+          }
+        }
+        break;
+      }
+
+      case 'daun': {
+        // Dewi Daun — Tarian Rimba Seribu Bilah: razor leaf cyclone + long snare + 18% nature heal
+        this.pHp = Math.min(this.pMaxHp, this.pHp + Math.round(this.pMaxHp * 0.18));
+        this.speedFactor = 1.25;
+        this.buffLabel = 'Lilitan Alam';
+        this.buffTimer = 7.5;
+        this.spawnRing(this.pPos, 0x4ade80, 1.1, 22, 0.9);
+        this.spawnRing(this.pPos, 0xf0c96f, 0.7, 15, 0.7);
+        this.spawnParticles(this.pPos, 0x86efac, 48, 16, 1.25);
+        for (let i = 0; i < 10; i++) {
+          const a = (i / 10) * Math.PI * 2;
+          this.spawnPillar(this.pPos.x + Math.cos(a) * 7.2, this.pPos.z + Math.sin(a) * 7.2, 0x22c55e, 6.5, 1.15);
+        }
+        for (const e of [...unlocked]) {
+          if (Math.hypot(e.pos.x - this.pPos.x, e.pos.z - this.pPos.z) < 22) {
+            e.snareTimer = 4.6;
+            this.damageEnemy(e, baseDmg + 16, 16, this.pPos, true);
+          }
+        }
+        break;
+      }
+
+      case 'bayangan': {
+        // Karsa Bayangan — Gerhana Nusantara: vanish stealth + 3 shadow clones + dark ambush slash
+        this.stealthTimer = 3.8;
+        this.damageBoost = 1.3;
+        this.spawnShadowClone();
+        this.spawnShadowClone();
+        this.spawnShadowClone();
+        this.buffLabel = 'Gerhana Kembar';
+        this.buffTimer = 8.0;
+        this.spawnRing(this.pPos, 0x7c3aed, 1.0, 20, 0.8);
+        this.spawnRing(this.pPos, 0x1e1b4b, 0.8, 16, 0.95);
+        this.spawnParticles(this.pPos, 0xa78bfa, 38, 15, 1.3);
+        for (const e of [...unlocked]) {
+          if (Math.hypot(e.pos.x - this.pPos.x, e.pos.z - this.pPos.z) < 20) {
+            this.damageEnemy(e, baseDmg + 24, 20, this.pPos, true);
+          }
+        }
+        break;
+      }
+
+      case 'raksasa': {
+        // Raksa Agung — Wujud Raksasa Majapahit: colossal 2.05x titan transformation
+        this.giantScale = 2.05;
+        this.shieldFactor = 0.6;
+        this.buffLabel = 'Wujud Raksasa';
+        this.buffTimer = 11.0;
+        this.spawnRing(this.pPos, accent, 1.4, 24, 1.0);
+        this.spawnRing(this.pPos, 0xf0c96f, 1.0, 18, 0.8);
+        this.spawnParticles(this.pPos, accent, 42, 18, 1.85);
+        for (let i = 0; i < 8; i++) {
+          const a = (i / 8) * Math.PI * 2;
+          this.spawnPillar(this.pPos.x + Math.cos(a) * 8.0, this.pPos.z + Math.sin(a) * 8.0, accent, 8.8, 1.75);
+        }
+        for (const e of [...unlocked]) {
+          if (Math.hypot(e.pos.x - this.pPos.x, e.pos.z - this.pPos.z) < 22) {
+            this.damageEnemy(e, baseDmg + 40, 32, this.pPos, true);
+          }
+        }
+        break;
+      }
+
+      case 'kayu':
+      default: {
+        // Wira Rimba — Hutan Purba Bangkit: 12 giant timber pillars + massive root bind + wood shield
+        this.shieldFactor = 0.52;
+        this.buffLabel = 'Benteng Rimba';
+        this.buffTimer = 8.5;
+        this.spawnRing(this.pPos, 0x4f7836, 1.1, 22, 0.95);
+        this.spawnRing(this.pPos, 0xa3e635, 0.7, 15, 0.75);
+        this.spawnParticles(this.pPos, 0x65a30d, 40, 14, 1.55);
+        for (let i = 0; i < 12; i++) {
+          const a = (i / 12) * Math.PI * 2;
+          const r = i % 2 === 0 ? 6.2 : 9.8;
+          this.spawnPillar(this.pPos.x + Math.cos(a) * r, this.pPos.z + Math.sin(a) * r, 0x5c3d28, 7.6, 1.5);
+        }
+        for (const e of [...unlocked]) {
+          if (Math.hypot(e.pos.x - this.pPos.x, e.pos.z - this.pPos.z) < 22) {
+            e.snareTimer = 4.4;
+            this.damageEnemy(e, baseDmg + 20, 16, this.pPos, true);
+          }
+        }
+        break;
       }
     }
   }
@@ -1655,6 +1821,7 @@ export class PejuangEngine {
         this.giantScale = 1;
         this.shieldFactor = 1;
         this.speedFactor = 1;
+        this.damageBoost = 1;
       }
     }
 
@@ -1663,10 +1830,6 @@ export class PejuangEngine {
     if (this.triggers.dash) {
       this.triggers.dash = false;
       this.doDash();
-    }
-    if (this.triggers.smoke) {
-      this.triggers.smoke = false;
-      this.doSmokeBomb();
     }
     if (this.triggers.ultimate) {
       this.triggers.ultimate = false;

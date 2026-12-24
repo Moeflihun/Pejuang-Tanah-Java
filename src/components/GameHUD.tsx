@@ -276,9 +276,9 @@ export function GameHUD({
         )}
       </div>
 
-      {/* Bottom Row: Desktop-only ultra-compact controls + Combo badge */}
+      {/* Bottom Row: Desktop-only ultra-compact controls + unique Ultimate badge + Combo badge */}
       <div className="flex items-end justify-between gap-2 pb-1">
-        <div className="hidden xl:flex items-center gap-3 bg-[#0F0D0C]/70 border border-white/10 rounded-lg px-3 py-1.5 text-[11px] text-[#C9BFA9]">
+        <div className="hidden xl:flex items-center gap-2.5 bg-[#0F0D0C]/72 border border-white/10 rounded-lg px-3 py-1.5 text-[11px] text-[#C9BFA9]">
           <span>
             <strong className="font-mono-tab text-[#F0C96F]">{hud.score}</strong> pts
           </span>
@@ -287,8 +287,22 @@ export function GameHUD({
             Pos <strong className="font-mono-tab text-[#F0C96F]">{hud.currentPost}/{hud.totalPosts}</strong>
           </span>
           <span aria-hidden="true">·</span>
-          <span>J · K · L · U · Q · Shift · Space</span>
+          <span>J · K · L · U · Shift · Space</span>
+          <span aria-hidden="true">·</span>
+          <span
+            className="font-semibold"
+            style={{ color: hud.cooldowns.ultimate <= 0 && hud.chakra >= 65 ? character.accentHex : '#9E927B' }}
+          >
+            U: {character.ultimateName}
+            {hud.cooldowns.ultimate > 0 ? ` (${Math.ceil(hud.cooldowns.ultimate)}d)` : ''}
+          </span>
         </div>
+
+        {hud.activeBuff && hud.activeBuffTime > 0 && (
+          <div className="mx-auto mb-[162px] sm:mb-[176px] md:mb-0 px-2.5 py-0.5 rounded-full bg-[#0F0D0C]/78 border border-[#F0C96F]/55 text-[10px] font-semibold text-[#F0C96F]">
+            {hud.activeBuff} · {Math.ceil(hud.activeBuffTime)}d
+          </div>
+        )}
 
         {hud.combo >= 2 && (
           <div className="ml-auto mb-[162px] sm:mb-[176px] md:mb-0 bg-[#781720]/82 border border-[#F0C96F]/60 rounded-lg px-2.5 py-1 text-right">

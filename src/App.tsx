@@ -504,6 +504,7 @@ export default function App() {
           {isTouch && hud.phase === 'playing' && (
             <TouchControls
               hud={hud}
+              character={selectedChar}
               onMove={handleTouchMove}
               onAction={handleTouchAction}
             />

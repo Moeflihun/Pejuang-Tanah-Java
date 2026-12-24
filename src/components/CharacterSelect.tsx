@@ -554,7 +554,7 @@ export function CharacterSelect({
                   <span className="truncate">{selectedChar.weaponName}</span>
                 </div>
                 <p className="text-[#B8AC96] leading-snug line-clamp-2">
-                  Kombo jarak dekat, Serbu, asap, dash & 10 pos penjagaan.
+                  Kombo jarak dekat, Serbu, dash & 10 pos penjagaan.
                 </p>
               </div>
               <div className="min-w-0 overflow-hidden">

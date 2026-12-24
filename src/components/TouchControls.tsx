@@ -1,13 +1,15 @@
 import { useRef, useState, type PointerEvent } from 'react';
-import type { EngineActionTriggers, HudSnapshot } from '../types/game';
+import type { CharacterDefinition, EngineActionTriggers, HudSnapshot } from '../types/game';
 
 interface TouchControlsProps {
   hud: HudSnapshot;
+  character: CharacterDefinition;
   onMove: (x: number, y: number) => void;
   onAction: (action: keyof EngineActionTriggers) => void;
 }
 
-export function TouchControls({ hud, onMove, onAction }: TouchControlsProps) {
+export function TouchControls({ hud, character, onMove, onAction }: TouchControlsProps) {
+  const ultShort = character.ultimateName.split(' ')[0];
   const padRef = useRef<HTMLDivElement>(null);
   const activePointer = useRef<number | null>(null);
   const [knob, setKnob] = useState({ x: 0, y: 0 });
@@ -124,25 +126,24 @@ export function TouchControls({ hud, onMove, onAction }: TouchControlsProps) {
           )}
         </button>
 
-        {/* Ultimate */}
+        {/* Unique Character Ultimate (replaces unused Smoke button) */}
         <button
           onPointerDown={() => onAction('ultimate')}
-          className={`${btnBase} absolute bg-[#4A1C59]/88 border-[#F0C96F] text-[#F0C96F] portrait:right-[66px] portrait:bottom-[100px] portrait:w-[42px] portrait:h-[42px] landscape:right-[66px] landscape:bottom-[104px] landscape:w-[42px] landscape:h-[42px] text-[9px] ${
-            !canUlt ? 'opacity-40' : ''
+          style={{
+            backgroundColor: canUlt ? character.colorHex : '#231C20',
+            borderColor: canUlt ? character.accentHex : 'rgba(255,255,255,0.25)',
+          }}
+          className={`${btnBase} absolute text-[#F5EFE2] portrait:right-[62px] portrait:bottom-[100px] portrait:w-[50px] portrait:h-[50px] landscape:right-[64px] landscape:bottom-[102px] landscape:w-[52px] landscape:h-[52px] text-[8px] leading-tight px-1 shadow-lg ${
+            !canUlt ? 'opacity-45' : 'ring-1 ring-[#F0C96F]/70'
           }`}
+          title={character.ultimateName}
         >
-          <span>Ulti</span>
-          {hud.cooldowns.ultimate > 0 && (
-            <span className="font-mono-tab text-[8px]">{Math.ceil(hud.cooldowns.ultimate)}</span>
+          <span className="truncate max-w-full font-bold">{ultShort}</span>
+          {hud.cooldowns.ultimate > 0 ? (
+            <span className="font-mono-tab text-[8px] text-[#F0C96F]">{Math.ceil(hud.cooldowns.ultimate)}</span>
+          ) : (
+            <span className="text-[7px] opacity-80">ULTI</span>
           )}
-        </button>
-
-        {/* Smoke Bomb */}
-        <button
-          onPointerDown={() => onAction('smoke')}
-          className={`${btnBase} absolute bg-[#2C2826]/82 border-white/25 text-[#DDD2BD] portrait:right-[112px] portrait:bottom-[64px] portrait:w-[38px] portrait:h-[38px] landscape:right-[120px] landscape:bottom-[66px] landscape:w-[40px] landscape:h-[40px] text-[8px]`}
-        >
-          Asap
         </button>
       </div>
     </div>
