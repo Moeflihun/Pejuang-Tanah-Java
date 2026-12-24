@@ -264,8 +264,9 @@ export interface HadithRecording {
   characterName: string;
   postNumber: number;
   stage: number;
-  durationSec: number;
+  durationSec?: number;
+  accuracy?: number;
   createdAt: string;
-  /** Offline Base64 audio data URL saved in localStorage (may be omitted if quota pruned) */
+  /** Legacy field ignored for new recitation-only logs */
   audioDataUrl?: string;
 }

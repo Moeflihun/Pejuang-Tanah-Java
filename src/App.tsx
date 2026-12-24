@@ -147,17 +147,28 @@ export default function App() {
     }
   }, []);
 
-  const toggleFullscreen = useCallback(async () => {
+  const enterFullscreenIfTouch = useCallback(() => {
+    if (!isTouch) return;
     try {
-      if (document.fullscreenElement && document.exitFullscreen) {
-        await document.exitFullscreen();
-      } else {
-        await requestLandscapeFullscreen();
+      if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
+        document.documentElement.requestFullscreen().catch(() => {});
       }
     } catch {
       // ignore
     }
-  }, [requestLandscapeFullscreen]);
+  }, [isTouch]);
+
+  const toggleFullscreen = useCallback(async () => {
+    try {
+      if (document.fullscreenElement && document.exitFullscreen) {
+        await document.exitFullscreen();
+      } else if (document.documentElement.requestFullscreen) {
+        await document.documentElement.requestFullscreen();
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
 
   const toggleMute = useCallback(() => {
     setProgress((prev) => {
@@ -302,11 +313,17 @@ export default function App() {
         <TitleScreen
           progress={progress}
           canPlay={canPlay}
+          isFullscreen={isFullscreen}
+          onToggleFullscreen={toggleFullscreen}
           onStartRoster={() => {
             sfx.click();
+            enterFullscreenIfTouch();
             setScreen('roster');
           }}
-          onQuickPlay={handleQuickPlay}
+          onQuickPlay={() => {
+            enterFullscreenIfTouch();
+            handleQuickPlay();
+          }}
           onOpenAccess={(tab) => {
             sfx.click();
             setAccessModal({ open: true, tab });
@@ -328,6 +345,8 @@ export default function App() {
           selectedStage={selectedStage}
           progress={progress}
           canPlay={canPlay}
+          isFullscreen={isFullscreen}
+          onToggleFullscreen={toggleFullscreen}
           onSelectChar={(c) => {
             sfx.click();
             setSelectedChar(c);

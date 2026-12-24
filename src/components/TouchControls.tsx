@@ -73,12 +73,12 @@ export function TouchControls({ hud, onMove, onAction }: TouchControlsProps) {
         />
       </div>
 
-      {/* Circular Action Buttons (Right) — scaled cleanly for portrait & landscape */}
-      <div className="pointer-events-auto touch-none-strict relative shrink-0 portrait:w-[164px] portrait:h-[152px] landscape:w-[200px] landscape:h-[168px]">
+      {/* Circular Action Buttons (Right) — scaled cleanly for portrait & short landscape */}
+      <div className="pointer-events-auto touch-none-strict relative shrink-0 portrait:w-[164px] portrait:h-[148px] landscape:w-[196px] landscape:h-[148px]">
         {/* Main Attack */}
         <button
           onPointerDown={() => onAction('attack')}
-          className={`${btnBase} absolute right-0 bottom-0 bg-[#8F1D26]/88 border-[#F0C96F] text-[#F5EFE2] portrait:w-[58px] portrait:h-[58px] landscape:w-[68px] landscape:h-[68px] text-[11px]`}
+          className={`${btnBase} absolute right-0 bottom-0 bg-[#8F1D26]/88 border-[#F0C96F] text-[#F5EFE2] portrait:w-[58px] portrait:h-[58px] landscape:w-[64px] landscape:h-[64px] text-[11px]`}
         >
           Serang
         </button>
@@ -86,7 +86,7 @@ export function TouchControls({ hud, onMove, onAction }: TouchControlsProps) {
         {/* Close-range Rush */}
         <button
           onPointerDown={() => onAction('shuriken')}
-          className={`${btnBase} absolute bg-[#1F1917]/82 border-[#D4A243]/65 text-[#F5EFE2] portrait:right-[66px] portrait:bottom-0 portrait:w-[44px] portrait:h-[44px] landscape:right-[78px] landscape:bottom-1 landscape:w-[50px] landscape:h-[50px] text-[9px] ${
+          className={`${btnBase} absolute bg-[#1F1917]/82 border-[#D4A243]/65 text-[#F5EFE2] portrait:right-[66px] portrait:bottom-0 portrait:w-[44px] portrait:h-[44px] landscape:right-[74px] landscape:bottom-0.5 landscape:w-[46px] landscape:h-[46px] text-[9px] ${
             hud.cooldowns.shuriken > 0 ? 'opacity-45' : ''
           }`}
         >
@@ -96,7 +96,7 @@ export function TouchControls({ hud, onMove, onAction }: TouchControlsProps) {
         {/* Jump */}
         <button
           onPointerDown={() => onAction('jump')}
-          className={`${btnBase} absolute bg-[#2E5A3C]/82 border-[#9CE070]/75 text-[#F5EFE2] portrait:right-1 portrait:bottom-[66px] portrait:w-[44px] portrait:h-[44px] landscape:right-1 landscape:bottom-[76px] landscape:w-[50px] landscape:h-[50px] text-[9px]`}
+          className={`${btnBase} absolute bg-[#2E5A3C]/82 border-[#9CE070]/75 text-[#F5EFE2] portrait:right-1 portrait:bottom-[64px] portrait:w-[44px] portrait:h-[44px] landscape:right-1 landscape:bottom-[70px] landscape:w-[46px] landscape:h-[46px] text-[9px]`}
         >
           Lompat
         </button>
@@ -104,7 +104,7 @@ export function TouchControls({ hud, onMove, onAction }: TouchControlsProps) {
         {/* Dash */}
         <button
           onPointerDown={() => onAction('dash')}
-          className={`${btnBase} absolute bg-[#1A1614]/82 border-white/35 text-[#E7DDC7] portrait:right-[114px] portrait:bottom-[14px] portrait:w-[40px] portrait:h-[40px] landscape:right-[136px] landscape:bottom-[20px] landscape:w-[44px] landscape:h-[44px] text-[9px] ${
+          className={`${btnBase} absolute bg-[#1A1614]/82 border-white/35 text-[#E7DDC7] portrait:right-[114px] portrait:bottom-[12px] portrait:w-[40px] portrait:h-[40px] landscape:right-[128px] landscape:bottom-[14px] landscape:w-[42px] landscape:h-[42px] text-[9px] ${
             hud.cooldowns.dash > 0 ? 'opacity-45' : ''
           }`}
         >
@@ -114,7 +114,7 @@ export function TouchControls({ hud, onMove, onAction }: TouchControlsProps) {
         {/* Elemental Jutsu */}
         <button
           onPointerDown={() => onAction('jutsu')}
-          className={`${btnBase} absolute bg-[#7A4B16]/88 border-[#F0C96F] text-[#F5EFE2] portrait:right-[54px] portrait:bottom-[52px] portrait:w-[48px] portrait:h-[48px] landscape:right-[64px] landscape:bottom-[60px] landscape:w-[56px] landscape:h-[56px] text-[9px] ${
+          className={`${btnBase} absolute bg-[#7A4B16]/88 border-[#F0C96F] text-[#F5EFE2] portrait:right-[54px] portrait:bottom-[50px] portrait:w-[46px] portrait:h-[46px] landscape:right-[60px] landscape:bottom-[54px] landscape:w-[50px] landscape:h-[50px] text-[9px] ${
             !canJutsu ? 'opacity-40' : ''
           }`}
         >
@@ -127,7 +127,7 @@ export function TouchControls({ hud, onMove, onAction }: TouchControlsProps) {
         {/* Ultimate */}
         <button
           onPointerDown={() => onAction('ultimate')}
-          className={`${btnBase} absolute bg-[#4A1C59]/88 border-[#F0C96F] text-[#F0C96F] portrait:right-[66px] portrait:bottom-[104px] portrait:w-[42px] portrait:h-[42px] landscape:right-[76px] landscape:bottom-[120px] landscape:w-[46px] landscape:h-[46px] text-[9px] ${
+          className={`${btnBase} absolute bg-[#4A1C59]/88 border-[#F0C96F] text-[#F0C96F] portrait:right-[66px] portrait:bottom-[100px] portrait:w-[42px] portrait:h-[42px] landscape:right-[66px] landscape:bottom-[104px] landscape:w-[42px] landscape:h-[42px] text-[9px] ${
             !canUlt ? 'opacity-40' : ''
           }`}
         >
@@ -140,7 +140,7 @@ export function TouchControls({ hud, onMove, onAction }: TouchControlsProps) {
         {/* Smoke Bomb */}
         <button
           onPointerDown={() => onAction('smoke')}
-          className={`${btnBase} absolute bg-[#2C2826]/82 border-white/25 text-[#DDD2BD] portrait:right-[112px] portrait:bottom-[66px] portrait:w-[38px] portrait:h-[38px] landscape:right-[130px] landscape:bottom-[78px] landscape:w-[42px] landscape:h-[42px] text-[8px]`}
+          className={`${btnBase} absolute bg-[#2C2826]/82 border-white/25 text-[#DDD2BD] portrait:right-[112px] portrait:bottom-[64px] portrait:w-[38px] portrait:h-[38px] landscape:right-[120px] landscape:bottom-[66px] landscape:w-[40px] landscape:h-[40px] text-[8px]`}
         >
           Asap
         </button>

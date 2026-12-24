@@ -1,4 +1,4 @@
-import { Lock, Mic, Play, Shield, ShoppingBag, Users, KeyRound, CheckCircle2 } from 'lucide-react';
+import { BookOpen, CheckCircle2, KeyRound, Lock, Maximize2, Minimize2, Play, Shield, ShoppingBag, Users } from 'lucide-react';
 import { TITLE_HERO_IMAGE } from '../data/characters';
 import type { GameProgress } from '../types/game';
 import { TitleLockup } from './Icons';
@@ -6,6 +6,8 @@ import { TitleLockup } from './Icons';
 interface TitleScreenProps {
   progress: GameProgress;
   canPlay: boolean;
+  isFullscreen: boolean;
+  onToggleFullscreen: () => void;
   onStartRoster: () => void;
   onOpenAccess: (tab: 'buy' | 'code') => void;
   onOpenAdmin: () => void;
@@ -16,6 +18,8 @@ interface TitleScreenProps {
 export function TitleScreen({
   progress,
   canPlay,
+  isFullscreen,
+  onToggleFullscreen,
   onStartRoster,
   onOpenAccess,
   onOpenAdmin,
@@ -41,50 +45,58 @@ export function TitleScreen({
       <div className="absolute inset-0 bg-gradient-to-r from-[#0F0D0C]/92 via-[#0F0D0C]/58 to-[#0F0D0C]/18" />
       <div className="absolute inset-0 bg-gradient-to-t from-[#0F0D0C]/90 via-transparent to-[#0F0D0C]/45" />
 
-      {/* Minimal top-right access status text (zero pills) */}
-      <div className="absolute top-4 right-5 z-20 flex items-center gap-4 text-xs sm:text-sm text-[#E7DDC7]">
+      {/* Compact top-right access status + fullscreen button */}
+      <div className="absolute top-2.5 right-3 sm:top-4 sm:right-5 z-20 flex items-center gap-2 sm:gap-3 text-[11px] sm:text-sm text-[#E7DDC7] safe-pad-top safe-pad-x">
         {canPlay ? (
-          <span className="inline-flex items-center gap-1.5 text-[#7DD196] font-medium whitespace-nowrap">
-            <CheckCircle2 className="w-4 h-4 shrink-0" />
-            {progress.adminTestMode ? 'Mode Uji Coba Admin' : 'Akses Penuh Aktif'}
+          <span className="inline-flex items-center gap-1 text-[#7DD196] font-medium whitespace-nowrap">
+            <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+            <span className="hidden sm:inline">{progress.adminTestMode ? 'Mode Admin' : 'Akses Penuh'}</span>
           </span>
         ) : (
-          <span className="inline-flex items-center gap-1.5 text-[#F0C96F] font-medium whitespace-nowrap">
-            <Lock className="w-3.5 h-3.5 shrink-0" />
-            Mode Pratinjau
+          <span className="inline-flex items-center gap-1 text-[#F0C96F] font-medium whitespace-nowrap">
+            <Lock className="w-3 h-3 shrink-0" />
+            <span>Pratinjau</span>
           </span>
         )}
         <span aria-hidden="true" className="text-[#8C6A2B]">·</span>
         <span className="font-mono-tab text-[#C9BFA9] whitespace-nowrap">
-          {totalScrolls}/50 Gulungan
+          {totalScrolls}/50
         </span>
+        <button
+          onClick={onToggleFullscreen}
+          className="p-1.5 rounded-lg bg-[#0F0D0C]/70 border border-white/15 text-[#E7DDC7] hover:text-[#F0C96F]"
+          aria-label="Layar Penuh"
+          title="Layar Penuh"
+        >
+          {isFullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
+        </button>
       </div>
 
-      {/* Main focal cluster anchored in calm left space */}
-      <main className="relative z-10 flex flex-col justify-center h-full px-6 sm:px-12 lg:px-20 max-w-2xl">
-        <TitleLockup className="mb-3 -ml-1 sm:-ml-2" />
+      {/* Main focal cluster scaled cleanly for portrait AND short landscape fullscreen */}
+      <main className="relative z-10 flex flex-col justify-center h-full px-5 sm:px-10 lg:px-20 max-w-2xl safe-pad-x safe-pad-y">
+        <TitleLockup className="mb-2 sm:mb-3 -ml-1 max-w-[270px] sm:max-w-[360px] lg:max-w-[460px] landscape:max-w-[250px] lg:landscape:max-w-[460px]" />
 
-        <p className="text-sm sm:text-base text-[#DDD2BD] max-w-md leading-relaxed mb-7">
+        <p className="text-xs sm:text-sm lg:text-base text-[#DDD2BD] max-w-md leading-relaxed mb-4 sm:mb-6 landscape:mb-3 landscape:text-xs landscape:max-w-sm lg:landscape:mb-6 lg:landscape:text-base">
           Sepuluh pendekar elemen Nusantara bangkit merebut lima gulungan pusaka
-          di setiap wilayah sebelum tanah Jawa kembali merdeka.
+          di setiap wilayah.
         </p>
 
         {/* Primary CTA */}
-        <div className="flex flex-wrap items-center gap-3 mb-4">
+        <div className="flex flex-wrap items-center gap-2 sm:gap-3 mb-2.5 sm:mb-4 landscape:mb-2 lg:landscape:mb-4">
           <button
             onClick={canPlay ? onQuickPlay : onStartRoster}
-            className="inline-flex items-center justify-center gap-2.5 px-7 py-3.5 bg-gradient-to-b from-[#9E222D] to-[#6B121B] hover:from-[#B52A36] hover:to-[#7D1721] text-[#F5EFE2] font-semibold tracking-wide rounded-lg border border-[#D4A243]/80 shadow-[0_8px_28px_rgba(120,23,32,0.5)] transition-transform duration-150 active:scale-[0.98] whitespace-nowrap"
+            className="inline-flex items-center justify-center gap-2 px-5 py-2.5 sm:px-7 sm:py-3.5 landscape:px-5 landscape:py-2 lg:landscape:px-7 lg:landscape:py-3.5 bg-gradient-to-b from-[#9E222D] to-[#6B121B] hover:from-[#B52A36] hover:to-[#7D1721] text-[#F5EFE2] text-sm sm:text-base landscape:text-xs lg:landscape:text-base font-semibold tracking-wide rounded-lg border border-[#D4A243]/80 shadow-[0_8px_28px_rgba(120,23,32,0.5)] transition-transform duration-150 active:scale-[0.98] whitespace-nowrap"
           >
-            <Play className="w-4 h-4 fill-current shrink-0" />
+            <Play className="w-3.5 h-3.5 sm:w-4 sm:h-4 fill-current shrink-0" />
             <span>{canPlay ? 'Lanjutkan Misi' : 'Lihat 10 Pejuang'}</span>
           </button>
 
           {canPlay && (
             <button
               onClick={onStartRoster}
-              className="inline-flex items-center justify-center gap-2 px-5 py-3.5 bg-[#1A1614]/88 hover:bg-[#27201C] text-[#F0C96F] font-medium rounded-lg border border-[#D4A243]/45 transition-colors whitespace-nowrap"
+              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 sm:px-5 sm:py-3.5 landscape:px-4 landscape:py-2 lg:landscape:px-5 lg:landscape:py-3.5 bg-[#1A1614]/88 hover:bg-[#27201C] text-[#F0C96F] text-sm landscape:text-xs lg:landscape:text-sm font-medium rounded-lg border border-[#D4A243]/45 transition-colors whitespace-nowrap"
             >
-              <Users className="w-4 h-4 shrink-0" />
+              <Users className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
               <span>Pilih Pejuang</span>
             </button>
           )}
@@ -92,52 +104,52 @@ export function TitleScreen({
 
         {/* Access purchase & redeem links when locked */}
         {!canPlay && (
-          <div className="flex flex-wrap items-center gap-3 mb-6">
+          <div className="flex flex-wrap items-center gap-2 sm:gap-3 mb-2 lg:mb-5">
             <button
               onClick={() => onOpenAccess('buy')}
-              className="inline-flex items-center gap-2 px-4 py-2.5 bg-[#1A1614]/90 hover:bg-[#27201C] text-[#F0C96F] text-sm font-medium rounded-lg border border-[#D4A243]/55 transition-colors whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 sm:px-4 sm:py-2.5 landscape:py-1.5 lg:landscape:py-2.5 bg-[#1A1614]/90 hover:bg-[#27201C] text-[#F0C96F] text-xs sm:text-sm font-medium rounded-lg border border-[#D4A243]/55 transition-colors whitespace-nowrap"
             >
-              <ShoppingBag className="w-4 h-4 shrink-0" />
-              <span>Beli Akses Game</span>
+              <ShoppingBag className="w-3.5 h-3.5 shrink-0" />
+              <span>Beli Akses</span>
             </button>
             <button
               onClick={() => onOpenAccess('code')}
-              className="inline-flex items-center gap-2 px-4 py-2.5 bg-[#1A1614]/85 hover:bg-[#27201C] text-[#E7DDC7] text-sm font-medium rounded-lg border border-white/15 transition-colors whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 sm:px-4 sm:py-2.5 landscape:py-1.5 lg:landscape:py-2.5 bg-[#1A1614]/85 hover:bg-[#27201C] text-[#E7DDC7] text-xs sm:text-sm font-medium rounded-lg border border-white/15 transition-colors whitespace-nowrap"
             >
-              <KeyRound className="w-4 h-4 shrink-0" />
-              <span>Masukkan Kode Akses</span>
+              <KeyRound className="w-3.5 h-3.5 shrink-0" />
+              <span>Kode Akses</span>
             </button>
           </div>
         )}
 
-        {/* Single flat control hint line */}
-        <p className="text-xs text-[#B7AB93] tracking-wide">
+        {/* Desktop-only control hint */}
+        <p className="hidden lg:block text-xs text-[#B7AB93] tracking-wide">
           WASD Gerak · J Serang · K Serbu · L Jurus · U Ultimate · Shift Dash · Space Lompat
         </p>
       </main>
 
-      {/* Subtle corner admin & offline hadith buttons */}
-      <div className="absolute bottom-3 right-4 z-20 flex items-center gap-2 safe-pad-bottom safe-pad-x">
+      {/* Compact corner buttons */}
+      <div className="absolute bottom-2.5 right-3 sm:bottom-3 sm:right-4 z-20 flex items-center gap-2 safe-pad-bottom safe-pad-x">
         <button
           onClick={onOpenHadithHistory}
-          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] text-[#C9BFA9] hover:text-[#F0C96F] transition-colors rounded whitespace-nowrap"
-          aria-label="Rekaman Hadis"
+          className="inline-flex items-center gap-1 px-2 py-1 text-[11px] text-[#C9BFA9] hover:text-[#F0C96F] transition-colors rounded whitespace-nowrap bg-[#0F0D0C]/55"
+          aria-label="Riwayat Hadis"
         >
-          <Mic className="w-3.5 h-3.5 shrink-0" />
-          <span>Rekaman Hadis</span>
+          <BookOpen className="w-3.5 h-3.5 shrink-0" />
+          <span>Riwayat Hadis</span>
         </button>
         <button
           onClick={onOpenAdmin}
-          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] text-[#9E927B] hover:text-[#F0C96F] transition-colors rounded whitespace-nowrap"
+          className="inline-flex items-center gap-1 px-2 py-1 text-[11px] text-[#9E927B] hover:text-[#F0C96F] transition-colors rounded whitespace-nowrap bg-[#0F0D0C]/55"
           aria-label="Login Admin"
         >
           <Shield className="w-3.5 h-3.5 shrink-0" />
-          <span>Login Admin</span>
+          <span>Admin</span>
         </button>
       </div>
 
-      {/* Subtle bottom-left credit line */}
-      <div className="hidden sm:block absolute bottom-3 left-6 z-10 text-[11px] text-[#8A7F6B]">
+      {/* Subtle bottom-left credit line on desktop */}
+      <div className="hidden lg:block absolute bottom-3 left-6 z-10 text-[11px] text-[#8A7F6B]">
         Edisi Nusantara · 10 Karakter · 50 Misi
       </div>
     </div>
