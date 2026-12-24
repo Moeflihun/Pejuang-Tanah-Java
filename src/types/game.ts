@@ -55,10 +55,13 @@ export interface BiomeDefinition {
   ambientTint: string;
 }
 
+export type BossElementKind = 'air' | 'duri' | 'api' | 'tanah' | 'angin';
+
 export interface BossDefinition {
   id: string;
   name: string;
   title: string;
+  element?: BossElementKind;
   colorPrimary: number;
   colorAccent: number;
   colorGlow: number;
@@ -254,6 +257,8 @@ export interface GameProgress {
 export type AppScreen =
   | 'title'
   | 'roster'
+  | 'branch_map'
+  | 'branch_play'
   | 'story_intro'
   | 'playing';
 

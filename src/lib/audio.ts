@@ -227,6 +227,53 @@ class SoundEngine {
     this.tone('sawtooth', 146, 110, 0.28, 0.1);
   }
 
+  bossUltimate(element: 'air' | 'duri' | 'api' | 'tanah' | 'angin'): void {
+    this.unlock();
+    switch (element) {
+      case 'air':
+        // Gelombang Samudra: crashing surf sweep + resonant aqua chord
+        this.noise(0.85, 0.24, 620, 0.02);
+        this.noise(0.65, 0.18, 1650, 0.14);
+        this.tone('sine', 240, 92, 0.72, 0.2);
+        this.tone('triangle', 392, 523, 0.48, 0.11, 0.08);
+        this.tone('triangle', 587, 349, 0.56, 0.09, 0.22);
+        break;
+      case 'duri':
+        // Hujan Duri Rimba: rapid razor sting snaps + low bramble crack
+        this.tone('sawtooth', 180, 68, 0.52, 0.18);
+        this.noise(0.22, 0.22, 2800, 0.02);
+        this.noise(0.22, 0.2, 3400, 0.14);
+        this.noise(0.24, 0.22, 2400, 0.26);
+        this.tone('square', 620, 190, 0.18, 0.09, 0.08);
+        this.tone('square', 740, 210, 0.18, 0.09, 0.2);
+        break;
+      case 'api':
+        // Kobaran Api Purba: volcanic roar + blazing rising sawtooth brass
+        this.tone('sine', 98, 42, 0.85, 0.28);
+        this.noise(0.9, 0.26, 460, 0.04);
+        this.noise(0.6, 0.18, 1150, 0.2);
+        this.tone('sawtooth', 196, 440, 0.42, 0.13, 0.04);
+        this.tone('sawtooth', 294, 587, 0.48, 0.1, 0.12);
+        break;
+      case 'tanah':
+        // Gempa Golem Tanah: seismic double-slam + crumbling granite rubble
+        this.tone('sine', 88, 28, 0.92, 0.32);
+        this.tone('sine', 74, 24, 0.65, 0.26, 0.28);
+        this.noise(0.6, 0.24, 260, 0.02);
+        this.noise(0.55, 0.2, 420, 0.28);
+        this.tone('triangle', 140, 56, 0.4, 0.14, 0.06);
+        break;
+      case 'angin':
+        // Badai Topan Langit: howling high-velocity cyclone sweep + whistling gale
+        this.noise(0.92, 0.22, 2900, 0.02);
+        this.noise(0.7, 0.18, 1750, 0.18);
+        this.tone('triangle', 320, 920, 0.44, 0.11, 0.04);
+        this.tone('sine', 880, 410, 0.54, 0.09, 0.22);
+        this.tone('triangle', 520, 1080, 0.36, 0.08, 0.32);
+        break;
+    }
+  }
+
   victory(): void {
     this.unlock();
     const notes = [293.66, 392, 440, 587.33, 783.99];

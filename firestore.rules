@@ -262,6 +262,52 @@ service cloud.firestore {
           && incoming().updatedAt == request.time;
         allow delete: if isValidRoomCode(roomCode) && role in ['host', 'guest'];
       }
+
+      match /messages/{msgId} {
+        allow get: if isValidRoomCode(roomCode) && isValidId(msgId);
+        allow list: if isValidRoomCode(roomCode);
+        allow create: if isValidRoomCode(roomCode)
+          && isValidId(msgId)
+          && isValidCoopMessage(incoming())
+          && incoming().createdAt == request.time;
+        allow update: if false;
+        allow delete: if isValidRoomCode(roomCode) && isAdmin();
+      }
+
+      match /voice/{signalId} {
+        allow get: if isValidRoomCode(roomCode) && signalId in ['offer', 'answer', 'hostIce', 'guestIce'];
+        allow list: if false;
+        allow create: if isValidRoomCode(roomCode)
+          && signalId in ['offer', 'answer', 'hostIce', 'guestIce']
+          && isValidCoopVoiceSignal(incoming())
+          && incoming().updatedAt == request.time;
+        allow update: if isValidRoomCode(roomCode)
+          && signalId in ['offer', 'answer', 'hostIce', 'guestIce']
+          && isValidCoopVoiceSignal(incoming())
+          && incoming().updatedAt == request.time;
+        allow delete: if isValidRoomCode(roomCode) && signalId in ['offer', 'answer', 'hostIce', 'guestIce'];
+      }
+    }
+
+    function isValidCoopMessage(data) {
+      return data.keys().hasAll(['senderId', 'senderName', 'senderRole', 'text', 'createdAt'])
+        && data.keys().hasOnly(['senderId', 'senderName', 'senderRole', 'text', 'createdAt'])
+        && data.senderId is string && data.senderId.size() >= 4 && data.senderId.size() <= 64
+        && data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 32
+        && data.senderRole in ['host', 'guest']
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 200
+        && data.createdAt is timestamp;
+    }
+
+    function isValidCoopVoiceSignal(data) {
+      return data.keys().hasAll(['fromRole', 'fromId', 'kind', 'payload', 'callId', 'updatedAt'])
+        && data.keys().hasOnly(['fromRole', 'fromId', 'kind', 'payload', 'callId', 'updatedAt'])
+        && data.fromRole in ['host', 'guest']
+        && data.fromId is string && data.fromId.size() >= 4 && data.fromId.size() <= 64
+        && data.kind in ['offer', 'answer', 'ice', 'ended']
+        && data.payload is string && data.payload.size() <= 24000
+        && data.callId is string && data.callId.size() >= 1 && data.callId.size() <= 64
+        && data.updatedAt is timestamp;
     }
 
     // Health check document

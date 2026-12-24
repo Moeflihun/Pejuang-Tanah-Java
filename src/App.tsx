@@ -9,6 +9,8 @@ import { PejuangEngine } from './game/engine';
 import { sfx } from './lib/audio';
 import { getCachedGlobalConfig, subscribeGlobalConfig } from './lib/cloudSync';
 import {
+  clearCoopCache,
+  deleteCoopPlayerState,
   leaveCoopRoom,
   pushCoopPlayerState,
   subscribeCoopPartner,
@@ -16,6 +18,7 @@ import {
   type ActiveCoopSession,
   type CoopRoom,
 } from './lib/coop';
+import { useCoopComms, type CoopCommsIdentity } from './lib/coopComms';
 import { storage } from './lib/storage';
 import type {
   AppScreen,
@@ -27,9 +30,18 @@ import type {
   MissionDefinition,
 } from './types/game';
 import { pickHadithForPost } from './data/hadith';
+import { BRANCH_NODE_BY_ID, type BranchNodeDef } from './data/branchMap';
+import {
+  loadBranchProgress,
+  markBranchNodeComplete,
+  type BranchMapProgress,
+} from './lib/branchProgress';
 import { AccessModal } from './components/AccessModal';
 import { AdminPanel } from './components/AdminPanel';
+import { BranchMapScreen } from './components/BranchMapScreen';
+import { BranchMissionPlayer } from './components/BranchMissionPlayer';
 import { CharacterSelect } from './components/CharacterSelect';
+import { CoopInGameComms } from './components/CoopCommsPanel';
 import { CoopModal } from './components/CoopModal';
 import { GameHUD } from './components/GameHUD';
 import { HadithGateModal } from './components/HadithGateModal';
@@ -98,6 +110,8 @@ export default function App() {
   const [activeMission, setActiveMission] = useState<MissionDefinition>(
     () => CHARACTERS[0].missions[0],
   );
+  const [branchProgress, setBranchProgress] = useState<BranchMapProgress>(() => loadBranchProgress());
+  const [activeBranchNode, setActiveBranchNode] = useState<BranchNodeDef | null>(null);
   const [runKey, setRunKey] = useState(0);
 
   const [hud, setHud] = useState<HudSnapshot>(EMPTY_HUD);
@@ -114,6 +128,8 @@ export default function App() {
   const [adminOpen, setAdminOpen] = useState(false);
   const [coopModalOpen, setCoopModalOpen] = useState(false);
   const [activeCoop, setActiveCoop] = useState<ActiveCoopSession | null>(null);
+  const [lobbyCommsIdentity, setLobbyCommsIdentity] = useState<CoopCommsIdentity | null>(null);
+  const [inGameChatOpen, setInGameChatOpen] = useState(false);
   const [hadithHistoryOpen, setHadithHistoryOpen] = useState(false);
   const [hadithGatePost, setHadithGatePost] = useState<number | null>(null);
   const [trialExpiredOpen, setTrialExpiredOpen] = useState(false);
@@ -125,8 +141,22 @@ export default function App() {
   const activeCoopRef = useRef<ActiveCoopSession | null>(null);
   const coopRoomRef = useRef<CoopRoom | null>(null);
   const selectedCharIdRef = useRef<string>(selectedChar.id);
+  const activeBranchNodeRef = useRef<BranchNodeDef | null>(activeBranchNode);
   activeCoopRef.current = activeCoop;
   selectedCharIdRef.current = selectedChar.id;
+  activeBranchNodeRef.current = activeBranchNode;
+
+  const activeCommsIdentity: CoopCommsIdentity | null = activeCoop
+    ? {
+        roomCode: activeCoop.roomCode,
+        role: activeCoop.role,
+        playerId: activeCoop.playerId,
+        playerName: activeCoop.playerName,
+        partnerName: activeCoop.partnerName,
+      }
+    : lobbyCommsIdentity;
+
+  const coopComms = useCoopComms(activeCommsIdentity, coopModalOpen || inGameChatOpen);
   const prefsRef = useRef({
     graphicsQuality: progress.graphicsQuality,
     cameraZoom: progress.cameraZoom,
@@ -259,6 +289,14 @@ export default function App() {
             isFinalStage ? elapsed : undefined,
           );
           setProgress(updated);
+          const branchNode = activeBranchNodeRef.current;
+          if (branchNode && branchNode.pathId === 'pemburu') {
+            const stars = score >= 1400 ? 3 : score >= 850 ? 2 : 1;
+            const nextBranch = markBranchNodeComplete(branchNode.id, stars, score, {
+              note: `Menang 3D Misi ${activeMission.stage} (${selectedChar.name})`,
+            });
+            setBranchProgress(nextBranch);
+          }
         },
         onGameOver: ({ score, elapsed }) => {
           setEndStats({ score, elapsed });
@@ -299,7 +337,7 @@ export default function App() {
     };
   }, [screen, selectedChar, activeMission, runKey]);
 
-  // Real-time online 2-player partner sync during active co-op match
+  // Real-time online 2-player partner sync + automatic stale/ghost cleanup
   useEffect(() => {
     if (screen !== 'playing' || !activeCoop) {
       engineRef.current?.setPartnerState(null);
@@ -313,11 +351,30 @@ export default function App() {
       if (!live || live.status === 'ended') {
         coopRoomRef.current = null;
         engineRef.current?.setPartnerState(null);
+        setActiveCoop(null);
+        setInGameChatOpen(false);
+        clearCoopCache();
         return;
+      }
+      if (activeCoop.role === 'host' && !live.guestId) {
+        engineRef.current?.setPartnerState(null);
       }
       coopRoomRef.current = live;
     });
+
+    const handleUnload = () => {
+      const session = activeCoopRef.current;
+      if (session) {
+        void deleteCoopPlayerState(session.roomCode, session.role);
+        clearCoopCache();
+      }
+    };
+    window.addEventListener('pagehide', handleUnload);
+    window.addEventListener('beforeunload', handleUnload);
+
     return () => {
+      window.removeEventListener('pagehide', handleUnload);
+      window.removeEventListener('beforeunload', handleUnload);
       unsubPartner();
       unsubRoom();
     };
@@ -402,6 +459,7 @@ export default function App() {
 
   const handleQuickPlay = () => {
     sfx.click();
+    setActiveBranchNode(null);
     const hero = isCharacterUnlocked(selectedChar.id, progress) ? selectedChar : CHARACTERS[0];
     const completed = progress.completedStages[hero.id] ?? [];
     const nextStage = Math.min(5, completed.length + 1);
@@ -417,6 +475,10 @@ export default function App() {
     const nextStage = Math.min(5, activeMission.stage + 1);
     const mission =
       selectedChar.missions.find((m) => m.stage === nextStage) ?? selectedChar.missions[0];
+    if (activeBranchNodeRef.current?.pathId === 'pemburu') {
+      const nextNode = BRANCH_NODE_BY_ID[`buru-${nextStage}`];
+      if (nextNode) setActiveBranchNode(nextNode);
+    }
     setSelectedStage(mission.stage);
     setActiveMission(mission);
     setScreen('story_intro');
@@ -425,11 +487,17 @@ export default function App() {
   const leaveCoopIfActive = useCallback(() => {
     const session = activeCoopRef.current;
     const room = coopRoomRef.current;
-    if (session && room) {
-      void leaveCoopRoom(room, session.role);
+    if (session) {
+      void deleteCoopPlayerState(session.roomCode, session.role);
+      if (room) {
+        void leaveCoopRoom(room, session.role);
+      }
     }
+    clearCoopCache();
     coopRoomRef.current = null;
     setActiveCoop(null);
+    setLobbyCommsIdentity(null);
+    setInGameChatOpen(false);
     engineRef.current?.setPartnerState(null);
   }, []);
 
@@ -450,6 +518,26 @@ export default function App() {
     setCoopModalOpen(true);
   };
 
+  const handleOpenBranchMap = () => {
+    sfx.click();
+    enterFullscreenIfTouch();
+    setBranchProgress(loadBranchProgress());
+    setScreen('branch_map');
+  };
+
+  const handleSelectBranchNode = (node: BranchNodeDef) => {
+    sfx.click();
+    setActiveBranchNode(node);
+    if (node.pathId === 'pemburu' && node.combatStage) {
+      const hero = isCharacterUnlocked(selectedChar.id, progress) ? selectedChar : CHARACTERS[0];
+      const mission =
+        hero.missions.find((m) => m.stage === node.combatStage) ?? hero.missions[0];
+      handleLaunchMission(hero, mission);
+      return;
+    }
+    setScreen('branch_play');
+  };
+
   const handleStartCoopMatch = (session: ActiveCoopSession, room: CoopRoom) => {
     const missionHero = getCharacterById(room.characterId);
     const mission = missionHero.missions.find((m) => m.stage === room.stage) ?? missionHero.missions[0];
@@ -457,6 +545,8 @@ export default function App() {
     const myHero = getCharacterById(myHeroId || room.characterId);
 
     setCoopModalOpen(false);
+    setInGameChatOpen(false);
+    setActiveBranchNode(null);
     setActiveCoop(session);
     coopRoomRef.current = room;
     setSelectedChar(myHero);
@@ -511,6 +601,7 @@ export default function App() {
             enterFullscreenIfTouch();
             handleQuickPlay();
           }}
+          onOpenBranchMap={handleOpenBranchMap}
           onOpenCoop={handleOpenCoop}
           onOpenAccess={(tab) => {
             sfx.click();
@@ -550,10 +641,57 @@ export default function App() {
             sfx.click();
             setScreen('title');
           }}
-          onLaunchMission={handleLaunchMission}
+          onLaunchMission={(char, mission) => {
+            setActiveBranchNode(null);
+            handleLaunchMission(char, mission);
+          }}
           onOpenAccess={(tab) => {
             sfx.click();
             setAccessModal({ open: true, tab });
+          }}
+        />
+      )}
+
+      {screen === 'branch_map' && (
+        <BranchMapScreen
+          selectedChar={selectedChar}
+          progress={progress}
+          branchProgress={branchProgress}
+          canPlay={canPlay}
+          isFullscreen={isFullscreen}
+          onToggleFullscreen={toggleFullscreen}
+          onBackHome={() => {
+            sfx.click();
+            setScreen('title');
+          }}
+          onOpenRoster={() => {
+            sfx.click();
+            setScreen('roster');
+          }}
+          onOpenCoop={handleOpenCoop}
+          onSelectBranchNode={handleSelectBranchNode}
+          onOpenAccess={(tab) => {
+            sfx.click();
+            setAccessModal({ open: true, tab });
+          }}
+        />
+      )}
+
+      {screen === 'branch_play' && activeBranchNode && (
+        <BranchMissionPlayer
+          node={activeBranchNode}
+          factions={branchProgress.factions}
+          onComplete={({ stars, score, factionDelta, note, endingTitle }) => {
+            const next = markBranchNodeComplete(activeBranchNode.id, stars, score, {
+              factionDelta,
+              note,
+              endingTitle,
+            });
+            setBranchProgress(next);
+          }}
+          onBackToMap={() => {
+            sfx.click();
+            setScreen('branch_map');
           }}
         />
       )}
@@ -607,6 +745,16 @@ export default function App() {
             onZoomOut={() => engineRef.current?.adjustCameraZoom(0.14)}
           />
 
+          {activeCoop && hud.phase === 'playing' && (
+            <CoopInGameComms
+              comms={coopComms}
+              myPlayerId={activeCoop.playerId}
+              partnerName={activeCoop.partnerName || hud.partnerName || 'Rekan'}
+              chatOpen={inGameChatOpen}
+              onToggleChat={setInGameChatOpen}
+            />
+          )}
+
           {isTouch && hud.phase === 'playing' && (
             <TouchControls
               hud={hud}
@@ -630,6 +778,10 @@ export default function App() {
               onHome={() => {
                 leaveCoopIfActive();
                 setScreen('title');
+              }}
+              onOpenMap={() => {
+                leaveCoopIfActive();
+                setScreen('branch_map');
               }}
             />
           )}
@@ -661,6 +813,10 @@ export default function App() {
                 leaveCoopIfActive();
                 setScreen('roster');
               }}
+              onOpenMap={() => {
+                leaveCoopIfActive();
+                setScreen('branch_map');
+              }}
             />
           )}
 
@@ -675,6 +831,10 @@ export default function App() {
                 leaveCoopIfActive();
                 setScreen('roster');
               }}
+              onOpenMap={() => {
+                leaveCoopIfActive();
+                setScreen('branch_map');
+              }}
             />
           )}
 
@@ -686,6 +846,10 @@ export default function App() {
               onRoster={() => {
                 leaveCoopIfActive();
                 setScreen('roster');
+              }}
+              onOpenMap={() => {
+                leaveCoopIfActive();
+                setScreen('branch_map');
               }}
             />
           )}
@@ -742,10 +906,18 @@ export default function App() {
           progress={progress}
           defaultCharId={selectedChar.id}
           defaultStage={selectedStage}
-          onClose={() => setCoopModalOpen(false)}
+          comms={coopComms}
+          onLobbyIdentityChange={setLobbyCommsIdentity}
+          onClose={() => {
+            setLobbyCommsIdentity(null);
+            setCoopModalOpen(false);
+          }}
           onStartCoopMatch={handleStartCoopMatch}
         />
       )}
+
+      {/* Persistent hidden audio output for WebRTC 2-player voice calls */}
+      <audio ref={coopComms.remoteAudioRef} autoPlay playsInline className="hidden" />
     </div>
   );
 }

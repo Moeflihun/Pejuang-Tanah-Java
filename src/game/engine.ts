@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import type {
+  BossDefinition,
+  BossElementKind,
   CharacterDefinition,
   EngineActionTriggers,
   GlobalGameConfig,
@@ -12,7 +14,7 @@ import type {
 import { sfx } from '../lib/audio';
 import { DEFAULT_GLOBAL_CONFIG } from '../lib/cloudSync';
 import { getCharacterById } from '../data/characters';
-import type { CoopActionKind, CoopPlayerState } from '../lib/coop';
+import { STALE_PARTNER_MS, type CoopActionKind, type CoopPlayerState } from '../lib/coop';
 import {
   buildArenaEnvironment,
   FIELD_NORTH_Z,
@@ -89,7 +91,117 @@ interface EnemyEntity {
   name: string;
   title: string;
   attackName: string;
+  element?: BossElementKind;
+  ultCooldown?: number;
+  ultInterval?: number;
+  buffTimer?: number;
+  buffLabel?: string;
+  buffColor?: number;
+  dmgBoost?: number;
+  baseSpeed?: number;
 }
+
+interface BossElementConfig {
+  label: string;
+  ultimateName: string;
+  buffLabel: string;
+  colorPrimary: number;
+  colorAccent: number;
+  colorGlow: number;
+  weaponType: BossDefinition['weaponType'];
+  buffDuration: number;
+  speedMult: number;
+  dmgMult: number;
+  shieldRestorePct: number;
+  ultRadius: number;
+  ultDamageMult: number;
+  shotSpeedBonus: number;
+}
+
+const BOSS_ELEMENT_ORDER: BossElementKind[] = ['air', 'duri', 'api', 'tanah', 'angin'];
+
+const BOSS_ELEMENT_CONFIG: Record<BossElementKind, BossElementConfig> = {
+  air: {
+    label: 'Raja Samudra',
+    ultimateName: 'Gelombang Samudra',
+    buffLabel: 'Perisai Arus',
+    colorPrimary: 0x0369a1,
+    colorAccent: 0xa5f3fc,
+    colorGlow: 0x38bdf8,
+    weaponType: 'halberd',
+    buffDuration: 7.5,
+    speedMult: 1.12,
+    dmgMult: 1.12,
+    shieldRestorePct: 0.35,
+    ultRadius: 11.5,
+    ultDamageMult: 0.9,
+    shotSpeedBonus: 1.5,
+  },
+  duri: {
+    label: 'Raja Duri',
+    ultimateName: 'Hujan Duri Rimba',
+    buffLabel: 'Kulit Berduri',
+    colorPrimary: 0x1e3a2a,
+    colorAccent: 0xc084fc,
+    colorGlow: 0x4ade80,
+    weaponType: 'greatsword',
+    buffDuration: 7.0,
+    speedMult: 1.08,
+    dmgMult: 1.3,
+    shieldRestorePct: 0.2,
+    ultRadius: 10.5,
+    ultDamageMult: 1.05,
+    shotSpeedBonus: 2.0,
+  },
+  api: {
+    label: 'Raja Api',
+    ultimateName: 'Kobaran Api Purba',
+    buffLabel: 'Murka Api',
+    colorPrimary: 0x2d1110,
+    colorAccent: 0xfacc15,
+    colorGlow: 0xff5722,
+    weaponType: 'greatsword',
+    buffDuration: 6.8,
+    speedMult: 1.22,
+    dmgMult: 1.35,
+    shieldRestorePct: 0.12,
+    ultRadius: 11.0,
+    ultDamageMult: 1.15,
+    shotSpeedBonus: 2.5,
+  },
+  tanah: {
+    label: 'Golem Tanah',
+    ultimateName: 'Gempa Golem Tanah',
+    buffLabel: 'Tubuh Cadas',
+    colorPrimary: 0x5c4a3a,
+    colorAccent: 0x9c7b56,
+    colorGlow: 0xd4a243,
+    weaponType: 'war_hammer',
+    buffDuration: 8.2,
+    speedMult: 1.0,
+    dmgMult: 1.15,
+    shieldRestorePct: 0.45,
+    ultRadius: 12.2,
+    ultDamageMult: 1.1,
+    shotSpeedBonus: 0,
+  },
+  angin: {
+    label: 'Raja Badai',
+    ultimateName: 'Badai Topan Langit',
+    buffLabel: 'Sayap Badai',
+    colorPrimary: 0x1e3242,
+    colorAccent: 0xe0f2fe,
+    colorGlow: 0x9cebff,
+    weaponType: 'twin_blades',
+    buffDuration: 7.2,
+    speedMult: 1.45,
+    dmgMult: 1.15,
+    shieldRestorePct: 0.15,
+    ultRadius: 12.8,
+    ultDamageMult: 0.95,
+    shotSpeedBonus: 4.0,
+  },
+};
 
 interface Projectile {
   mesh: THREE.Mesh;
@@ -197,6 +309,13 @@ export class PejuangEngine {
   private bossShotMat = new THREE.MeshBasicMaterial({ color: 0xff453a });
   private miniBossShotMat = new THREE.MeshBasicMaterial({ color: 0xff9f29 });
   private guardShotMat = new THREE.MeshBasicMaterial({ color: 0xf5c84c });
+  private bossElementShotMats: Record<BossElementKind, THREE.MeshBasicMaterial> = {
+    air: new THREE.MeshBasicMaterial({ color: 0x38bdf8 }),
+    duri: new THREE.MeshBasicMaterial({ color: 0x4ade80 }),
+    api: new THREE.MeshBasicMaterial({ color: 0xff5722 }),
+    tanah: new THREE.MeshBasicMaterial({ color: 0xd4a243 }),
+    angin: new THREE.MeshBasicMaterial({ color: 0x9cebff }),
+  };
 
   // Game phase
   private phase: HudSnapshot['phase'] = 'playing';
@@ -279,6 +398,7 @@ export class PejuangEngine {
   private partnerPrevPos = new THREE.Vector3();
   private partnerYaw = Math.PI;
   private partnerLastActionSeq = -1;
+  private partnerLastSeenMs = 0;
   private partnerActionTimer = 0;
   private partnerLabelSprite: THREE.Sprite | null = null;
   private partnerLabelName = '';
@@ -566,15 +686,27 @@ export class PejuangEngine {
 
     const isFinal = postNumber === POST_COUNT;
     const b = this.character.boss;
+    const el: BossElementKind =
+      BOSS_ELEMENT_ORDER[
+        (postNumber - 1 + (this.mission.stage - 1) + Math.max(0, this.character.order - 1)) %
+          BOSS_ELEMENT_ORDER.length
+      ];
+    const cfg = BOSS_ELEMENT_CONFIG[el];
     const stageMult = 0.82 + (this.mission.stage - 1) * 0.14;
     const postScale = isFinal ? 1.0 : 0.52 + postNumber * 0.045;
-    const modelDef = isFinal
-      ? { ...b, scale: this.mission.stage === 5 ? b.scale : b.scale * 0.94 }
-      : {
-          ...b,
-          scale: Math.max(1.18, b.scale * (0.68 + postNumber * 0.025)),
-          colorPrimary: postNumber % 2 === 0 ? 0x3b2220 : 0x262938,
-        };
+    const modelDef: BossDefinition = {
+      ...b,
+      element: el,
+      colorPrimary: cfg.colorPrimary,
+      colorAccent: cfg.colorAccent,
+      colorGlow: cfg.colorGlow,
+      weaponType: cfg.weaponType,
+      scale: isFinal
+        ? this.mission.stage === 5
+          ? b.scale
+          : b.scale * 0.94
+        : Math.max(1.2, b.scale * (0.68 + postNumber * 0.025)),
+    };
     const model = createBossModel(modelDef);
     const bz = getPostCenterZ(postNumber) - 6.5;
     const bx = getPathCenterX(bz);
@@ -586,7 +718,7 @@ export class PejuangEngine {
     const telegraphRing = new THREE.Mesh(
       new THREE.RingGeometry(0.4, isFinal ? 5.6 : 4.0, 28),
       new THREE.MeshBasicMaterial({
-        color: 0xff2d20,
+        color: cfg.colorGlow,
         transparent: true,
         opacity: 0,
         side: THREE.DoubleSide,
@@ -611,6 +743,8 @@ export class PejuangEngine {
     // Escalating ranged power shots exclusively stronger on Raja Pos / Boss!
     const shotCount = isFinal ? 7 : postNumber >= 7 ? 5 : postNumber >= 4 ? 3 : 1;
     const shotInterval = isFinal ? 2.5 : Math.max(2.8, 4.3 - postNumber * 0.14);
+    const baseSpeed = (isFinal ? 5.6 : 4.8 + postNumber * 0.08) * (0.95 + this.mission.stage * 0.03);
+    const ultInterval = isFinal ? 9.5 : Math.max(10.5, 13.5 - postNumber * 0.25);
 
     this.enemies.push({
       id: this.nextEnemyId++,
@@ -627,7 +761,8 @@ export class PejuangEngine {
       shieldRegenTimer: 0,
       shieldFlash: 0,
       damage: Math.round(b.damage * (isFinal ? 0.95 : 0.58 + postNumber * 0.04) * stageMult),
-      speed: (isFinal ? 5.6 : 4.8 + postNumber * 0.08) * (0.95 + this.mission.stage * 0.03),
+      speed: baseSpeed,
+      baseSpeed,
       radius: isFinal ? 1.72 : 1.32,
       attackCooldown: 1.0,
       attackInterval: isFinal ? 1.25 : Math.max(1.45, 2.0 - postNumber * 0.05),
@@ -642,12 +777,17 @@ export class PejuangEngine {
       telegraphRing,
       telegraphTarget: pos.clone(),
       name: isFinal
-        ? this.mission.stage === 5
-          ? b.name
-          : `Bos Terakhir: ${b.name}`
-        : `Raja Pos ${postNumber}`,
-      title: isFinal ? b.title : `Penguasa ${this.getPostLabel(postNumber)}`,
-      attackName: isFinal ? b.attackName : 'Tembakan & Hantaman Raja',
+        ? `${b.name} (${cfg.label})`
+        : `${cfg.label} Pos ${postNumber}`,
+      title: isFinal ? `${b.title} • ${cfg.buffLabel}` : `${cfg.buffLabel} • ${this.getPostLabel(postNumber)}`,
+      attackName: cfg.ultimateName,
+      element: el,
+      ultCooldown: isFinal ? 4.8 : 6.2,
+      ultInterval,
+      buffTimer: 0,
+      buffLabel: cfg.buffLabel,
+      buffColor: cfg.colorGlow,
+      dmgBoost: 1,
     });
   }
 
@@ -919,6 +1059,7 @@ export class PejuangEngine {
     if (this.disposed) return;
     if (!state) {
       this.partnerState = null;
+      this.partnerLastSeenMs = 0;
       this.partnerLastActionSeq = -1;
       this.removePartnerModel();
       return;
@@ -926,6 +1067,7 @@ export class PejuangEngine {
 
     const isFirst = !this.partnerModel || this.partnerCharId !== state.charId;
     this.partnerState = state;
+    this.partnerLastSeenMs = state.updatedAtMs ?? Date.now();
     const charDef = getCharacterById(state.charId);
 
     if (isFirst) {
@@ -1712,18 +1854,125 @@ export class PejuangEngine {
     this.clones.push({ model, pos, yaw: this.pYaw, life: 9.0, attackTimer: 0.4 });
   }
 
+  private triggerBossUltimate(boss: EnemyEntity): void {
+    const el: BossElementKind = boss.element ?? 'api';
+    const cfg = BOSS_ELEMENT_CONFIG[el];
+    boss.ultCooldown = boss.ultInterval ?? 11.5;
+    boss.buffTimer = cfg.buffDuration;
+    boss.buffLabel = cfg.buffLabel;
+    boss.buffColor = cfg.colorGlow;
+    boss.dmgBoost = cfg.dmgMult;
+    boss.speed = (boss.baseSpeed ?? boss.speed) * cfg.speedMult;
+
+    if (boss.maxShield > 0) {
+      boss.shield = Math.min(boss.maxShield, boss.shield + Math.round(boss.maxShield * cfg.shieldRestorePct));
+      boss.shieldFlash = 0.65;
+    }
+
+    sfx.bossUltimate(el);
+    this.showBanner(`${boss.name}: ${cfg.ultimateName}!`, `Buff: ${cfg.buffLabel}`, 2.0);
+    this.shakeAmp = Math.max(this.shakeAmp, el === 'tanah' ? 0.92 : el === 'api' ? 0.72 : 0.56);
+
+    const origin = boss.pos;
+    if (el === 'air') {
+      this.spawnRing(origin, cfg.colorGlow, 0.8, cfg.ultRadius, 0.78);
+      this.spawnRing(origin, cfg.colorAccent, 0.5, cfg.ultRadius * 0.68, 0.56);
+      this.spawnParticles(origin, cfg.colorGlow, 24, 13, 1.25, 8);
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * Math.PI * 2 + this.clockTime * 0.4;
+        this.spawnPillar(origin.x + Math.cos(a) * 5.2, origin.z + Math.sin(a) * 5.2, cfg.colorGlow, 6.0, 0.95);
+      }
+    } else if (el === 'duri') {
+      this.spawnRing(origin, cfg.colorGlow, 0.6, cfg.ultRadius, 0.65);
+      this.spawnRing(origin, cfg.colorAccent, 0.4, cfg.ultRadius * 0.82, 0.52);
+      this.spawnParticles(origin, cfg.colorAccent, 22, 12, 1.05, 11);
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * Math.PI * 2;
+        this.spawnPillar(origin.x + Math.cos(a) * 4.4, origin.z + Math.sin(a) * 4.4, i % 2 === 0 ? cfg.colorGlow : cfg.colorAccent, 4.8, 0.85);
+      }
+    } else if (el === 'api') {
+      this.spawnRing(origin, cfg.colorGlow, 0.9, cfg.ultRadius, 0.72);
+      this.spawnRing(origin, cfg.colorAccent, 0.6, cfg.ultRadius * 0.62, 0.48);
+      this.spawnParticles(origin, cfg.colorGlow, 28, 16, 1.3, 5);
+      this.spawnParticles(origin, cfg.colorAccent, 14, 12, 0.95, 4);
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * Math.PI * 2;
+        this.spawnPillar(origin.x + Math.cos(a) * 5.0, origin.z + Math.sin(a) * 5.0, i % 2 === 0 ? cfg.colorGlow : cfg.colorAccent, 7.2, 1.0);
+      }
+    } else if (el === 'tanah') {
+      this.spawnRing(origin, cfg.colorGlow, 1.0, cfg.ultRadius, 0.88);
+      this.spawnRing(origin, cfg.colorAccent, 0.7, cfg.ultRadius * 0.55, 0.6);
+      this.spawnParticles(origin, cfg.colorAccent, 26, 11, 1.45, 18);
+      for (let i = 0; i < 5; i++) {
+        const a = (i / 5) * Math.PI * 2;
+        this.spawnPillar(origin.x + Math.cos(a) * 5.8, origin.z + Math.sin(a) * 5.8, cfg.colorPrimary, 5.2, 1.15);
+      }
+    } else {
+      // angin
+      this.spawnRing(origin, cfg.colorGlow, 0.7, cfg.ultRadius, 0.62);
+      this.spawnRing(origin, cfg.colorAccent, 1.2, cfg.ultRadius * 0.9, 0.46);
+      this.spawnParticles(origin, cfg.colorAccent, 24, 19, 1.05, -2);
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * Math.PI * 2 + this.clockTime;
+        this.spawnPillar(origin.x + Math.cos(a) * 5.6, origin.z + Math.sin(a) * 5.6, cfg.colorGlow, 8.2, 0.78);
+      }
+    }
+
+    // Immediate elemental barrage ring (dodgeable projectiles)
+    const ultShotCount = boss.kind === 'boss' ? 8 : 5;
+    const baseYaw = Math.atan2(this.pPos.x - origin.x, this.pPos.z - origin.z);
+    const mat = this.bossElementShotMats[el];
+    const ultShotSpeed = 12.5 + boss.postNumber * 0.45 + cfg.shotSpeedBonus * 0.6;
+    for (let i = 0; i < ultShotCount; i++) {
+      const yaw = baseYaw + (i / ultShotCount) * Math.PI * 2;
+      const mesh = new THREE.Mesh(this.bossShotGeo, mat);
+      mesh.scale.setScalar(1.08);
+      mesh.position.set(origin.x, origin.y + 1.55, origin.z);
+      this.scene.add(mesh);
+      this.projectiles.push({
+        mesh,
+        pos: mesh.position.clone(),
+        vel: new THREE.Vector3(Math.sin(yaw) * ultShotSpeed, 0, Math.cos(yaw) * ultShotSpeed),
+        life: 3.1,
+        damage: Math.max(9, Math.round(boss.damage * 0.72)),
+        radius: 0.66,
+        spin: el === 'angin' ? 16 : 9,
+      });
+    }
+
+    // Direct area burst damage & knockback if player is inside ultimate zone
+    const dx = this.pPos.x - origin.x;
+    const dz = this.pPos.z - origin.z;
+    const dist = Math.hypot(dx, dz);
+    const pGround = getGroundHeightAt(this.pPos.x, this.pPos.z);
+    if (dist <= cfg.ultRadius && this.pPos.y - pGround < (el === 'tanah' ? 2.4 : 3.2)) {
+      this.damagePlayer(Math.round(boss.damage * cfg.ultDamageMult), origin);
+      if (dist > 0.1) {
+        const push = el === 'angin' ? 16 : el === 'air' ? 13 : 10;
+        this.pVel.x += (dx / dist) * push;
+        this.pVel.z += (dz / dist) * push;
+      }
+    }
+  }
+
   private fireBossShotBarrage(boss: EnemyEntity): void {
+    const el: BossElementKind = boss.element ?? 'api';
+    const cfg = BOSS_ELEMENT_CONFIG[el];
     const dx = this.pPos.x - boss.pos.x;
     const dz = this.pPos.z - boss.pos.z;
     const baseYaw = Math.atan2(dx, dz);
     const count = boss.shotCount;
     const spread = count === 1 ? 0 : Math.min(0.24, 1.15 / Math.max(1, count));
-    const shotSpeed = 14 + boss.postNumber * 0.7 + this.mission.stage * 0.7;
+    const shotSpeed = 14 + boss.postNumber * 0.7 + this.mission.stage * 0.7 + cfg.shotSpeedBonus;
 
     sfx.bossTelegraph();
-    this.spawnRing(boss.pos, 0xff453a, 0.7, 3.8, 0.35);
+    this.spawnRing(boss.pos, cfg.colorGlow, 0.7, 3.8, 0.35);
 
-    const mat = boss.kind === 'boss' ? this.bossShotMat : this.miniBossShotMat;
+    const mat = boss.element
+      ? this.bossElementShotMats[boss.element]
+      : boss.kind === 'boss'
+        ? this.bossShotMat
+        : this.miniBossShotMat;
     for (let i = 0; i < count; i++) {
       const yaw = baseYaw + (i - (count - 1) / 2) * spread;
       const mesh = new THREE.Mesh(this.bossShotGeo, mat);
@@ -1734,9 +1983,9 @@ export class PejuangEngine {
         pos: mesh.position.clone(),
         vel: new THREE.Vector3(Math.sin(yaw) * shotSpeed, 0, Math.cos(yaw) * shotSpeed),
         life: 3.2,
-        damage: Math.max(10, Math.round(boss.damage * 0.78)),
+        damage: Math.max(10, Math.round(boss.damage * 0.78 * (boss.dmgBoost ?? 1))),
         radius: 0.62,
-        spin: 9,
+        spin: el === 'angin' ? 15 : 9,
       });
     }
   }
@@ -2167,6 +2416,16 @@ export class PejuangEngine {
     const model = this.partnerModel;
     if (!st || !model) return;
 
+    // Auto-evict stale/ghost online 2P partner if no heartbeat arrives within STALE_PARTNER_MS
+    if (this.partnerLastSeenMs > 0 && Date.now() - this.partnerLastSeenMs > STALE_PARTNER_MS) {
+      this.partnerState = null;
+      this.partnerLastSeenMs = 0;
+      this.partnerLastActionSeq = -1;
+      this.removePartnerModel();
+      this.emitHud();
+      return;
+    }
+
     this.partnerPrevPos.copy(this.partnerPos);
     const jumpDist = Math.hypot(st.x - this.partnerPos.x, st.z - this.partnerPos.z);
     if (jumpDist > 24) {
@@ -2265,8 +2524,9 @@ export class PejuangEngine {
     const hpChanged = Math.abs(Math.round(this.pHp) - this.lastEmitHp) >= 2;
     const urgent = this.coopEmitDirty && this.coopEmitTimer >= 0.18;
     const periodic = (moved || hpChanged) && this.coopEmitTimer >= 0.68;
+    const heartbeat = this.coopEmitTimer >= 4.2;
 
-    if (!urgent && !periodic) return;
+    if (!urgent && !periodic && !heartbeat) return;
 
     const action: CoopActionKind = this.coopEmitDirty
       ? this.lastEmitAction
@@ -2310,27 +2570,47 @@ export class PejuangEngine {
 
       const isBoss = e.kind === 'boss' || e.kind === 'mini_boss';
 
+      if (isBoss) {
+        e.ultCooldown = Math.max(0, (e.ultCooldown ?? 10) - dt);
+        if ((e.buffTimer ?? 0) > 0) {
+          e.buffTimer = Math.max(0, (e.buffTimer ?? 0) - dt);
+          if (e.buffTimer <= 0) {
+            e.dmgBoost = 1;
+            e.speed = e.baseSpeed ?? e.speed;
+          }
+        }
+      }
+
       // Partial boss armor shield regeneration if unpressured for 15s
       if (isBoss && e.shield <= 0 && e.maxShield > 0) {
         e.shieldRegenTimer -= dt;
         if (e.shieldRegenTimer <= 0) {
           e.shield = Math.round(e.maxShield * 0.55);
-          this.spawnRing(e.pos, 0x5ce1ff, 0.7, 5.2, 0.65);
+          this.spawnRing(e.pos, e.buffColor ?? 0x5ce1ff, 0.7, 5.2, 0.65);
           this.showBanner('Perisai Aktif', '', 1.1);
         }
       }
 
-      // Animate visible 3D Armor Shield Dome on Raja / Boss
+      // Animate visible 3D Armor Shield Dome & Elemental Buff Aura Ring on Raja / Boss
       if (isBoss) {
+        const elColor = e.buffColor ?? (e.element ? BOSS_ELEMENT_CONFIG[e.element].colorGlow : 0x5ce1ff);
+        const buffed = (e.buffTimer ?? 0) > 0;
         const domeMat = e.model.shieldDome.material as THREE.MeshBasicMaterial;
         const activeShield = e.shield > 0;
         e.model.shieldDome.visible = activeShield;
         if (activeShield) {
-          e.model.shieldDome.rotation.y += dt * 0.85;
-          const pulse = 0.24 + (e.shield / Math.max(1, e.maxShield)) * 0.14 + Math.sin(this.clockTime * 5 + e.id) * 0.05;
+          e.model.shieldDome.rotation.y += dt * (buffed ? 1.5 : 0.85);
+          const pulse = 0.22 + (e.shield / Math.max(1, e.maxShield)) * 0.14 + Math.sin(this.clockTime * 5 + e.id) * 0.05;
           domeMat.opacity = e.shieldFlash > 0 ? 0.68 : pulse;
-          domeMat.color.setHex(e.shieldFlash > 0 ? 0xffffff : 0x5ce1ff);
+          domeMat.color.setHex(e.shieldFlash > 0 ? 0xffffff : elColor);
         }
+        const auraMat = e.model.auraRing.material as THREE.MeshBasicMaterial;
+        auraMat.color.setHex(elColor);
+        auraMat.opacity = buffed
+          ? 0.68 + Math.sin(this.clockTime * 11 + e.id) * 0.24
+          : 0.34 + Math.sin(this.clockTime * 4 + e.id) * 0.1;
+        const auraScale = buffed ? 1.38 + Math.sin(this.clockTime * 9 + e.id) * 0.1 : 1.05;
+        e.model.auraRing.scale.setScalar(auraScale);
       }
 
       // Future still-locked posts stand guard menacingly behind their closed barrier
@@ -2365,8 +2645,9 @@ export class PejuangEngine {
         if (e.stateTimer <= 0) {
           if (e.telegraphRing) (e.telegraphRing.material as THREE.MeshBasicMaterial).opacity = 0;
           const strikeRadius = e.kind === 'boss' ? 5.6 : e.kind === 'mini_boss' ? 4.2 : 2.55;
-          this.spawnRing(e.telegraphTarget, 0xff453a, 0.5, strikeRadius, 0.42);
-          this.spawnParticles(e.telegraphTarget, 0xff6b35, isBoss ? 14 : 6, 9, 1.1);
+          const strikeColor = isBoss ? (e.buffColor ?? 0xff453a) : 0xff453a;
+          this.spawnRing(e.telegraphTarget, strikeColor, 0.5, strikeRadius, 0.42);
+          this.spawnParticles(e.telegraphTarget, strikeColor, isBoss ? 14 : 6, 9, 1.1);
           if (isBoss) this.shakeAmp = Math.max(this.shakeAmp, 0.48);
 
           const pGround = getGroundHeightAt(this.pPos.x, this.pPos.z);
@@ -2374,7 +2655,7 @@ export class PejuangEngine {
             Math.hypot(this.pPos.x - e.telegraphTarget.x, this.pPos.z - e.telegraphTarget.z) <= strikeRadius &&
             this.pPos.y - pGround < 1.7
           ) {
-            this.damagePlayer(e.damage, e.telegraphTarget);
+            this.damagePlayer(Math.round(e.damage * (e.dmgBoost ?? 1)), e.telegraphTarget);
           }
           e.state = 'recover';
           e.stateTimer = isBoss ? 0.52 : 0.28;
@@ -2424,9 +2705,16 @@ export class PejuangEngine {
           }
         }
 
+        // Boss/Raja unique elemental Ultimate with VFX, SFX, and colored Boss Buff!
+        if (isBoss && (e.ultCooldown ?? 99) <= 0 && dist < 24 && e.state === 'chase') {
+          this.triggerBossUltimate(e);
+        }
+
         // Boss/Raja unique ranged energy barrage attack!
         if (isBoss && e.shotCooldown <= 0 && dist > 4.5 && dist < 34) {
-          e.shotCooldown = e.shotInterval;
+          e.shotCooldown = (e.buffTimer ?? 0) > 0 && e.element === 'angin'
+            ? e.shotInterval * 0.68
+            : e.shotInterval;
           this.fireBossShotBarrage(e);
         }
 
@@ -2478,14 +2766,19 @@ export class PejuangEngine {
       e.model.legR.rotation.x = -walk;
       if (e.state !== 'windup') e.model.armR.rotation.x = -walk * 0.45;
 
+      const buffActive = isBoss && (e.buffTimer ?? 0) > 0;
+      const buffPulse = buffActive ? 0.22 + Math.sin(this.clockTime * 10 + e.id) * 0.14 : 0;
       e.model.hitMeshes.forEach((m) => {
         const mat = m.material as THREE.MeshStandardMaterial;
         if (e.hitFlash > 0) {
-          mat.emissive.setHex(e.shield > 0 && isBoss ? 0x5ce1ff : 0xffffff);
+          mat.emissive.setHex(e.shield > 0 && isBoss ? (e.buffColor ?? 0x5ce1ff) : 0xffffff);
           mat.emissiveIntensity = 0.78;
         } else if (e.snareTimer > 0) {
           mat.emissive.setHex(0x4f9e3d);
           mat.emissiveIntensity = 0.35;
+        } else if (buffActive) {
+          mat.emissive.setHex(e.buffColor ?? 0xff5722);
+          mat.emissiveIntensity = buffPulse;
         } else {
           mat.emissive.setHex(0x000000);
           mat.emissiveIntensity = 0;
@@ -2753,11 +3046,14 @@ export class PejuangEngine {
     this.weather?.dispose(this.scene);
     this.env?.dispose();
     this.enemies.forEach((e) => this.disposeEnemyVisuals(e.model.root));
+    this.partnerState = null;
+    this.partnerLastSeenMs = 0;
     this.removePartnerModel();
     this.disposeEnemyVisuals(this.playerModel.root);
     this.bossShotMat.dispose();
     this.miniBossShotMat.dispose();
     this.guardShotMat.dispose();
+    Object.values(this.bossElementShotMats).forEach((m) => m.dispose());
     this.particleGeo.dispose();
     this.bossShotGeo.dispose();
     this.pillarGeo.dispose();

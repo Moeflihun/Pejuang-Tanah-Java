@@ -139,6 +139,33 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["playerId", "name", "charId", "x", "y", "z", "yaw", "hp", "maxHp", "action", "actionSeq", "updatedAt"]
+    },
+    "CoopMessage": {
+      "title": "CoopMessage",
+      "description": "Pesan obrolan teks real-time antara 2 pemain dalam satu ruangan co-op.",
+      "type": "object",
+      "properties": {
+        "senderId": { "type": "string", "maxLength": 64 },
+        "senderName": { "type": "string", "maxLength": 32 },
+        "senderRole": { "type": "string", "enum": ["host", "guest"] },
+        "text": { "type": "string", "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["senderId", "senderName", "senderRole", "text", "createdAt"]
+    },
+    "CoopVoiceSignal": {
+      "title": "CoopVoiceSignal",
+      "description": "Sinyal WebRTC (SDP offer/answer & ICE candidates) untuk panggilan suara langsung antar 2 pemain.",
+      "type": "object",
+      "properties": {
+        "fromRole": { "type": "string", "enum": ["host", "guest"] },
+        "fromId": { "type": "string", "maxLength": 64 },
+        "kind": { "type": "string", "enum": ["offer", "answer", "ice", "ended"] },
+        "payload": { "type": "string", "maxLength": 24000 },
+        "callId": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["fromRole", "fromId", "kind", "payload", "callId", "updatedAt"]
     }
   },
   "firestore": {
@@ -165,6 +192,14 @@
     "/coopRooms/{roomCode}/players/{role}": {
       "schema": { "$ref": "#/entities/CoopPlayerState" },
       "description": "Sinkronisasi posisi dan jurus real-time pasangan co-op (role: host atau guest)."
+    },
+    "/coopRooms/{roomCode}/messages/{msgId}": {
+      "schema": { "$ref": "#/entities/CoopMessage" },
+      "description": "Pesan chat real-time 2 pemain dalam ruangan co-op."
+    },
+    "/coopRooms/{roomCode}/voice/{signalId}": {
+      "schema": { "$ref": "#/entities/CoopVoiceSignal" },
+      "description": "Dokumen pensinyalan WebRTC panggilan suara (offer, answer, hostIce, guestIce)."
     }
   }
 }

@@ -28,12 +28,16 @@ import {
   type CoopRoom,
 } from '../lib/coop';
 import type { GameProgress } from '../types/game';
+import type { CoopCommsIdentity } from '../lib/coopComms';
+import { CoopLobbyComms, type CoopCommsController } from './CoopCommsPanel';
 import { ElementCrest } from './Icons';
 
 interface CoopModalProps {
   progress: GameProgress;
   defaultCharId: string;
   defaultStage: number;
+  comms?: CoopCommsController;
+  onLobbyIdentityChange?: (id: CoopCommsIdentity | null) => void;
   onClose: () => void;
   onStartCoopMatch: (session: ActiveCoopSession, room: CoopRoom) => void;
 }
@@ -42,6 +46,8 @@ export function CoopModal({
   progress,
   defaultCharId,
   defaultStage,
+  comms,
+  onLobbyIdentityChange,
   onClose,
   onStartCoopMatch,
 }: CoopModalProps) {
@@ -95,6 +101,22 @@ export function CoopModal({
       void syncGuestUnlockStatus(room.code, localOk);
     }
   }, [room, role, progress]);
+
+  // Share active waiting-room identity with App.tsx so WebRTC voice call stays alive into the match
+  useEffect(() => {
+    if (!onLobbyIdentityChange) return;
+    if (room && role) {
+      onLobbyIdentityChange({
+        roomCode: room.code,
+        role,
+        playerId,
+        playerName: role === 'host' ? room.hostName : room.guestName,
+        partnerName: role === 'host' ? room.guestName || 'Teman' : room.hostName,
+      });
+    } else {
+      onLobbyIdentityChange(null);
+    }
+  }, [room, role, playerId, onLobbyIdentityChange]);
 
   // Launch BOTH devices simultaneously when Host starts and BOTH have mission unlocked
   useEffect(() => {
@@ -559,6 +581,15 @@ export function CoopModal({
                     ? `Misi ${activeChar.name} – Misi ${room.stage} masih terkunci di akun Anda. Minta Host memilih misi yang sama-sama terbuka.`
                     : `Teman Anda belum membuka misi ${activeChar.name} – Misi ${room.stage}. Keduanya wajib sama-sama terbuka agar dapat bermain bersama.`}
                 </div>
+              )}
+
+              {/* Live Voice Call & Chat inside Waiting Lobby */}
+              {comms && (
+                <CoopLobbyComms
+                  comms={comms}
+                  myPlayerId={playerId}
+                  partnerName={role === 'host' ? room.guestName || 'Teman' : room.hostName}
+                />
               )}
 
               {error && (

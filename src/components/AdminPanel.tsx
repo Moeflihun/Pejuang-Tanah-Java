@@ -8,6 +8,7 @@ import {
   Copy,
   KeyRound,
   LogOut,
+  MessageCircle,
   Plus,
   RefreshCw,
   Settings,
@@ -43,6 +44,38 @@ interface AdminPanelProps {
   onClose: () => void;
   onProgressChange: (next: GameProgress) => void;
   onGlobalConfigChange: (next: GlobalGameConfig) => void;
+}
+
+function normalizeBuyerWa(raw: string): string {
+  const digits = raw.replace(/\D/g, '');
+  if (!digits) return '';
+  if (digits.startsWith('0')) return `62${digits.slice(1)}`;
+  if (digits.startsWith('8')) return `62${digits}`;
+  return digits;
+}
+
+function buildOrderReplyText(order: PurchaseOrder): string {
+  return [
+    `Assalamu'alaikum ${order.buyerName},`,
+    '',
+    `Terima kasih! Pesanan akses penuh *Pejuang Tanah Java* Anda telah *TERVERIFIKASI*.`,
+    `• ID Pesanan: ${order.id}`,
+    `• Nominal: ${order.amount}`,
+    `• Kode Akses: *${order.issuedCode ?? ''}*`,
+    '',
+    `Cara mengaktifkan:`,
+    `1. Buka game *Pejuang Tanah Java*.`,
+    `2. Masuk ke menu *Kode Akses*.`,
+    `3. Masukkan kode *${order.issuedCode ?? ''}* lalu tekan *Aktifkan*.`,
+    '',
+    `Selamat bermain & semoga bermanfaat!`,
+  ].join('\n');
+}
+
+function buildOrderWaUrl(order: PurchaseOrder): string {
+  const phone = normalizeBuyerWa(order.whatsapp);
+  if (phone.length < 8) return '';
+  return `https://wa.me/${phone}?text=${encodeURIComponent(buildOrderReplyText(order))}`;
 }
 
 export function AdminPanel({
@@ -205,7 +238,7 @@ export function AdminPanel({
         await updateCloudOrderStatus(order.id, 'terverifikasi', newCode);
         setCodes(await listCloudCodes());
         setOrders(await listCloudOrders());
-        flash(`Terverifikasi di cloud! Kode: ${newCode}`);
+        flash(`Terverifikasi! Klik "Kirim WA" untuk mengirim kode ${newCode} ke pembeli.`);
         return;
       } catch {
         flash('Gagal update cloud, menyimpan lokal.');
@@ -214,7 +247,7 @@ export function AdminPanel({
     const res = storage.addCode(newCode, `Pembeli: ${order.buyerName}`);
     setCodes(res.codes);
     setOrders(storage.updateOrderStatus(order.id, 'terverifikasi', newCode));
-    flash(`Pesanan terverifikasi! Kode: ${newCode}`);
+    flash(`Terverifikasi! Klik "Kirim WA" untuk mengirim kode ${newCode} ke pembeli.`);
   };
 
   const handleRejectOrder = async (orderId: string) => {
@@ -864,7 +897,43 @@ export function AdminPanel({
                             </div>
                           )}
                         </div>
-                        <div className="flex items-center gap-1.5 shrink-0">
+                        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                          {o.status === 'terverifikasi' && o.issuedCode && (() => {
+                            const waUrl = buildOrderWaUrl(o);
+                            const msgText = buildOrderReplyText(o);
+                            return (
+                              <>
+                                {waUrl && (
+                                  <a
+                                    href={waUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold bg-[#2E7D4A] hover:bg-[#359457] text-white rounded border border-[#7DD196]/50 whitespace-nowrap"
+                                    aria-label={`Kirim kode ke WhatsApp ${o.buyerName}`}
+                                  >
+                                    <MessageCircle className="w-3.5 h-3.5 shrink-0" />
+                                    <span>Kirim WA</span>
+                                  </a>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    handleCopy(msgText);
+                                    flash('Pesan balasan WA disalin.');
+                                  }}
+                                  className="inline-flex items-center gap-1 px-2 py-1.5 text-xs bg-white/5 hover:bg-white/10 text-[#F0C96F] rounded border border-white/10 whitespace-nowrap"
+                                  title="Salin pesan balasan WhatsApp"
+                                >
+                                  {copied === msgText ? (
+                                    <Check className="w-3.5 h-3.5 text-[#7DD196]" />
+                                  ) : (
+                                    <Copy className="w-3.5 h-3.5" />
+                                  )}
+                                  <span>Salin Pesan</span>
+                                </button>
+                              </>
+                            );
+                          })()}
                           {o.status !== 'terverifikasi' && (
                             <button
                               onClick={() => handleApproveOrder(o)}

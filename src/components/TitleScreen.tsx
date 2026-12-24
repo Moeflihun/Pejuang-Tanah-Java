@@ -1,4 +1,4 @@
-import { BookOpen, CheckCircle2, Clock, KeyRound, Lock, Maximize2, Minimize2, Play, Shield, ShoppingBag, Users, Wifi } from 'lucide-react';
+import { BookOpen, CheckCircle2, Clock, Compass, KeyRound, Lock, Maximize2, Minimize2, Play, Shield, ShoppingBag, Users, Wifi } from 'lucide-react';
 import { TITLE_HERO_IMAGE } from '../data/characters';
 import type { GameProgress } from '../types/game';
 import { TitleLockup } from './Icons';
@@ -17,6 +17,7 @@ interface TitleScreenProps {
   onOpenAccess: (tab: 'buy' | 'code') => void;
   onOpenAdmin: () => void;
   onQuickPlay: () => void;
+  onOpenBranchMap?: () => void;
   onOpenCoop?: () => void;
   onOpenHadithHistory: () => void;
 }
@@ -41,6 +42,7 @@ export function TitleScreen({
   onOpenAccess,
   onOpenAdmin,
   onQuickPlay,
+  onOpenBranchMap,
   onOpenCoop,
   onOpenHadithHistory,
 }: TitleScreenProps) {
@@ -140,6 +142,16 @@ export function TitleScreen({
             >
               <Users className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
               <span>Pilih Pejuang</span>
+            </button>
+          )}
+
+          {onOpenBranchMap && (
+            <button
+              onClick={onOpenBranchMap}
+              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 sm:px-5 sm:py-3.5 landscape:px-4 landscape:py-2 lg:landscape:px-5 lg:landscape:py-3.5 bg-[#1C2A21]/90 hover:bg-[#25382C] text-[#9AE6B4] text-sm landscape:text-xs lg:landscape:text-sm font-medium rounded-lg border border-[#63C282]/55 transition-colors whitespace-nowrap"
+            >
+              <Compass className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+              <span>Peta 5 Jalur</span>
             </button>
           )}
 

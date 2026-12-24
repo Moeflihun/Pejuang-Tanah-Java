@@ -44,6 +44,28 @@ export interface CoopPlayerState {
   maxHp: number;
   action: CoopActionKind;
   actionSeq: number;
+  updatedAtMs?: number;
+}
+
+export const STALE_PARTNER_MS = 12000;
+
+export function clearCoopCache(): void {
+  try {
+    const removeKeys: string[] = [];
+    for (let i = 0; i < window.sessionStorage.length; i++) {
+      const k = window.sessionStorage.key(i);
+      if (k && k.startsWith('ptj_coop_')) removeKeys.push(k);
+    }
+    removeKeys.forEach((k) => window.sessionStorage.removeItem(k));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export async function deleteCoopPlayerState(roomCode: string, role: CoopRole): Promise<void> {
+  const code = normalizeRoomCode(roomCode);
+  if (code.length !== 6) return;
+  await deleteDoc(doc(db, 'coopRooms', code, 'players', role)).catch(() => {});
 }
 
 export interface ActiveCoopSession {
@@ -162,6 +184,10 @@ export async function createCoopRoom(params: {
         ...room,
         updatedAt: serverTimestamp(),
       });
+      // Ensure no stale ghost player states linger in a fresh room
+      await deleteDoc(doc(db, 'coopRooms', code, 'players', 'host')).catch(() => {});
+      await deleteDoc(doc(db, 'coopRooms', code, 'players', 'guest')).catch(() => {});
+      clearCoopCache();
       return { ok: true, room };
     } catch {
       return {
@@ -247,6 +273,13 @@ export async function joinCoopRoom(params: {
       return { ok: true as const, room: updated };
     });
 
+    if (result.ok) {
+      // Remove any old cached guest coordinates before entering lobby/match
+      if (result.room.hostId !== params.playerId) {
+        await deleteDoc(doc(db, 'coopRooms', code, 'players', 'guest')).catch(() => {});
+      }
+      clearCoopCache();
+    }
     return result;
   } catch {
     return {
@@ -312,6 +345,8 @@ export async function startCoopMatch(room: CoopRoom): Promise<{ ok: boolean; mes
 export async function leaveCoopRoom(room: CoopRoom, role: CoopRole): Promise<void> {
   const ref = doc(db, 'coopRooms', room.code);
   try {
+    // Always delete our own player doc so we never remain as a ghost in partner's game
+    await deleteDoc(doc(db, 'coopRooms', room.code, 'players', role)).catch(() => {});
     if (role === 'guest') {
       await updateDoc(ref, {
         guestId: '',
@@ -321,15 +356,21 @@ export async function leaveCoopRoom(room: CoopRoom, role: CoopRole): Promise<voi
         status: room.status === 'playing' ? 'ended' : 'waiting',
         updatedAt: serverTimestamp(),
       });
-      await deleteDoc(doc(db, 'coopRooms', room.code, 'players', 'guest')).catch(() => {});
     } else {
+      await deleteDoc(doc(db, 'coopRooms', room.code, 'players', 'guest')).catch(() => {});
       await updateDoc(ref, {
         status: 'ended',
+        guestId: '',
+        guestName: '',
+        guestCharId: '',
+        guestUnlocked: false,
         updatedAt: serverTimestamp(),
       });
     }
   } catch {
     // ignore cleanup failures
+  } finally {
+    clearCoopCache();
   }
 }
 
@@ -402,7 +443,14 @@ export function subscribeCoopPartner(
         onPartner(null);
         return;
       }
-      const d = snap.data() as Partial<CoopPlayerState>;
+      const d = snap.data() as Partial<CoopPlayerState> & { updatedAt?: { toMillis?: () => number } };
+      const updatedAtMs =
+        typeof d.updatedAt?.toMillis === 'function' ? d.updatedAt.toMillis() : Date.now();
+      // Reject stale/cached ghost documents left behind by a disconnected partner
+      if (Date.now() - updatedAtMs > STALE_PARTNER_MS) {
+        onPartner(null);
+        return;
+      }
       onPartner({
         playerId: String(d.playerId ?? ''),
         name: String(d.name ?? 'Rekan'),
@@ -415,6 +463,7 @@ export function subscribeCoopPartner(
         maxHp: Math.max(1, Number(d.maxHp ?? 100)),
         action: (d.action as CoopActionKind) ?? 'idle',
         actionSeq: Number(d.actionSeq ?? 0),
+        updatedAtMs,
       });
     },
     () => {
