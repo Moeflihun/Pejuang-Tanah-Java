@@ -16,7 +16,12 @@ import {
   Swords,
   X,
 } from 'lucide-react';
-import { CHARACTERS } from '../data/characters';
+import {
+  CHARACTERS,
+  getPreviousCharacter,
+  getUnlockedCount,
+  isCharacterUnlocked,
+} from '../data/characters';
 import type { CharacterDefinition, GameProgress, MissionDefinition } from '../types/game';
 import { CharacterPreview3D } from './CharacterPreview3D';
 import { ElementCrest } from './Icons';
@@ -87,9 +92,13 @@ export function CharacterSelect({
   const completed = progress.completedStages[selectedChar.id] ?? [];
   const activeMission =
     selectedChar.missions.find((m) => m.stage === selectedStage) ?? selectedChar.missions[0];
+  const charUnlocked = isCharacterUnlocked(selectedChar.id, progress);
+  const prevChar = getPreviousCharacter(selectedChar.id);
+  const unlockedCount = getUnlockedCount(progress);
 
   const isStageUnlocked = (stage: number) => {
     if (progress.adminTestMode) return true;
+    if (!charUnlocked) return false;
     if (stage === 1) return true;
     return completed.includes(stage - 1);
   };
@@ -146,16 +155,24 @@ export function CharacterSelect({
     canPlay ? (
       <button
         onClick={() => onLaunchMission(selectedChar, activeMission)}
-        disabled={!isStageUnlocked(activeMission.stage)}
-        className={`inline-flex items-center justify-center gap-1.5 bg-gradient-to-b from-[#9E222D] to-[#6B121B] hover:from-[#B52A36] hover:to-[#7D1721] disabled:opacity-45 disabled:cursor-not-allowed text-[#F5EFE2] font-semibold rounded-lg border border-[#D4A243]/80 transition-colors whitespace-nowrap ${
+        disabled={!charUnlocked || !isStageUnlocked(activeMission.stage)}
+        className={`inline-flex items-center justify-center gap-1.5 bg-gradient-to-b from-[#9E222D] to-[#6B121B] hover:from-[#B52A36] hover:to-[#7D1721] disabled:opacity-50 disabled:cursor-not-allowed text-[#F5EFE2] font-semibold rounded-lg border border-[#D4A243]/80 transition-colors whitespace-nowrap ${
           compact ? 'w-full px-3 py-1.5 text-[11px]' : 'px-5 py-2.5 text-sm'
         }`}
       >
-        <Play className="w-3.5 h-3.5 fill-current shrink-0" />
+        {charUnlocked ? (
+          <Play className="w-3.5 h-3.5 fill-current shrink-0" />
+        ) : (
+          <Lock className="w-3.5 h-3.5 shrink-0 text-[#F0C96F]" />
+        )}
         <span className="truncate">
-          {isStageUnlocked(activeMission.stage)
-            ? `Mulai Misi ${activeMission.stage}`
-            : `Selesaikan Misi ${activeMission.stage - 1}`}
+          {!charUnlocked && prevChar
+            ? compact
+              ? `Tamatkan ${prevChar.name.split(' ')[0]} (5/5)`
+              : `Selesaikan 5 Misi ${prevChar.name}`
+            : isStageUnlocked(activeMission.stage)
+              ? `Mulai Misi ${activeMission.stage}`
+              : `Selesaikan Misi ${activeMission.stage - 1}`}
         </span>
       </button>
     ) : (
@@ -194,6 +211,7 @@ export function CharacterSelect({
   const renderHeroGridCell = (char: CharacterDefinition, layout: LayoutMode) => {
     const active = char.id === selectedChar.id;
     const charDone = (progress.completedStages[char.id] ?? []).length;
+    const unlocked = isCharacterUnlocked(char.id, progress);
 
     if (layout === 'portrait') {
       return (
@@ -203,14 +221,23 @@ export function CharacterSelect({
             onSelectChar(char);
             onSelectStage(Math.min(5, charDone + 1));
           }}
-          className={`flex flex-col items-center justify-center gap-0.5 rounded-lg border min-w-0 min-h-0 h-full px-1 py-0.5 transition-colors overflow-hidden ${
+          className={`relative flex flex-col items-center justify-center gap-0.5 rounded-lg border min-w-0 min-h-0 h-full px-1 py-0.5 transition-colors overflow-hidden ${
             active
-              ? 'bg-[#781720]/90 border-[#F0C96F]'
-              : 'bg-[#1B1614] border-white/10 hover:border-[#D4A243]/50'
+              ? unlocked
+                ? 'bg-[#781720]/90 border-[#F0C96F]'
+                : 'bg-[#25201D] border-[#D4A243]/70'
+              : unlocked
+                ? 'bg-[#1B1614] border-white/15 hover:border-[#D4A243]/50'
+                : 'bg-[#12100F] border-white/5 opacity-60'
           }`}
         >
+          {!unlocked && (
+            <Lock className="absolute top-1 right-1 w-2.5 h-2.5 text-[#D4A243]" />
+          )}
           <div
-            className="w-5 h-5 sm:w-6 sm:h-6 rounded flex items-center justify-center border border-white/20 shrink-0"
+            className={`w-5 h-5 sm:w-6 sm:h-6 rounded flex items-center justify-center border border-white/20 shrink-0 ${
+              unlocked ? '' : 'grayscale'
+            }`}
             style={{ backgroundColor: char.colorHex }}
           >
             <ElementCrest element={char.element} color={char.accentHex} size={13} />
@@ -229,16 +256,20 @@ export function CharacterSelect({
           onSelectChar(char);
           onSelectStage(Math.min(5, charDone + 1));
         }}
-        className={`flex items-center gap-1.5 rounded-lg border text-left transition-colors min-w-0 min-h-0 h-full px-1.5 py-1 overflow-hidden ${
+        className={`relative flex items-center gap-1.5 rounded-lg border text-left transition-colors min-w-0 min-h-0 h-full px-1.5 py-1 overflow-hidden ${
           active
-            ? 'bg-[#781720]/85 border-[#F0C96F]'
-            : 'bg-[#1B1614] border-white/10 hover:border-[#D4A243]/50'
+            ? unlocked
+              ? 'bg-[#781720]/85 border-[#F0C96F]'
+              : 'bg-[#25201D] border-[#D4A243]/70'
+            : unlocked
+              ? 'bg-[#1B1614] border-white/15 hover:border-[#D4A243]/50'
+              : 'bg-[#12100F] border-white/5 opacity-60'
         }`}
       >
         <div
           className={`rounded-md flex items-center justify-center shrink-0 border border-white/15 ${
             layout === 'landscape' ? 'w-5 h-5' : 'w-7 h-7 xl:w-8 xl:h-8'
-          }`}
+          } ${unlocked ? '' : 'grayscale'}`}
           style={{ backgroundColor: char.colorHex }}
         >
           <ElementCrest
@@ -256,13 +287,22 @@ export function CharacterSelect({
             {layout === 'landscape' ? char.name.split(' ')[0] : char.name}
           </div>
           <div
-            className={`text-[#C9BFA9] font-mono-tab truncate leading-tight ${
-              layout === 'landscape' ? 'text-[8px]' : 'text-[9px] xl:text-[10px]'
-            }`}
+            className={`font-mono-tab truncate leading-tight ${
+              unlocked ? 'text-[#C9BFA9]' : 'text-[#D4A243]'
+            } ${layout === 'landscape' ? 'text-[8px]' : 'text-[9px] xl:text-[10px]'}`}
           >
-            {charDone}/5{layout === 'desktop' ? ` · ${char.elementLabel}` : ''}
+            {unlocked
+              ? `${charDone}/5${layout === 'desktop' ? ` · ${char.elementLabel}` : ''}`
+              : 'Terkunci'}
           </div>
         </div>
+        {!unlocked && (
+          <Lock
+            className={`text-[#D4A243] shrink-0 ${
+              layout === 'landscape' ? 'w-2.5 h-2.5' : 'w-3.5 h-3.5'
+            }`}
+          />
+        )}
       </button>
     );
   };
@@ -282,6 +322,9 @@ export function CharacterSelect({
           <h1 className="font-display text-xs sm:text-base font-bold text-[#F0C96F] truncate">
             Pilih Pejuang
           </h1>
+          <span className="font-mono-tab text-[10px] sm:text-xs text-[#C9BFA9] whitespace-nowrap">
+            {unlockedCount}/10
+          </span>
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0 text-[11px]">

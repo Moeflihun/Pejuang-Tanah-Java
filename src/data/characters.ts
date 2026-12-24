@@ -2,6 +2,7 @@ import type {
   BiomeDefinition,
   BiomeId,
   CharacterDefinition,
+  GameProgress,
   MissionDefinition,
 } from '../types/game';
 
@@ -712,4 +713,35 @@ export const CHARACTERS: CharacterDefinition[] = [
 
 export function getCharacterById(id: string): CharacterDefinition {
   return CHARACTERS.find((c) => c.id === id) ?? CHARACTERS[0];
+}
+
+export function isCharacterComplete(charId: string, progress: GameProgress): boolean {
+  const done = progress.completedStages[charId] ?? [];
+  return [1, 2, 3, 4, 5].every((s) => done.includes(s));
+}
+
+/**
+ * Only the 1st character (Raden Agni) is unlocked initially for BOTH paid & trial players.
+ * Each subsequent character unlocks only after completing all 5 missions of the previous character.
+ * Admin Test Mode unlocks all 10 characters for testing.
+ */
+export function isCharacterUnlocked(charId: string, progress: GameProgress): boolean {
+  if (progress.adminTestMode) return true;
+  const idx = CHARACTERS.findIndex((c) => c.id === charId);
+  if (idx <= 0) return true;
+  return isCharacterComplete(CHARACTERS[idx - 1].id, progress);
+}
+
+export function getPreviousCharacter(charId: string): CharacterDefinition | null {
+  const idx = CHARACTERS.findIndex((c) => c.id === charId);
+  return idx > 0 ? CHARACTERS[idx - 1] : null;
+}
+
+export function getNextCharacter(charId: string): CharacterDefinition | null {
+  const idx = CHARACTERS.findIndex((c) => c.id === charId);
+  return idx >= 0 && idx < CHARACTERS.length - 1 ? CHARACTERS[idx + 1] : null;
+}
+
+export function getUnlockedCount(progress: GameProgress): number {
+  return CHARACTERS.filter((c) => isCharacterUnlocked(c.id, progress)).length;
 }

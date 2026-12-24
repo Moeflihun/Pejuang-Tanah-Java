@@ -1,5 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { CHARACTERS, getCharacterById } from './data/characters';
+import {
+  CHARACTERS,
+  getCharacterById,
+  getNextCharacter,
+  isCharacterUnlocked,
+} from './data/characters';
 import { PejuangEngine } from './game/engine';
 import { sfx } from './lib/audio';
 import { getCachedGlobalConfig, subscribeGlobalConfig } from './lib/cloudSync';
@@ -75,9 +80,11 @@ export default function App() {
   const [globalConfig, setGlobalConfig] = useState<GlobalGameConfig>(() => getCachedGlobalConfig());
   const [maintenanceNotice, setMaintenanceNotice] = useState('');
   const [screen, setScreen] = useState<AppScreen>('title');
-  const [selectedChar, setSelectedChar] = useState<CharacterDefinition>(() =>
-    getCharacterById(storage.getProgress().lastCharacterId ?? 'raden-agni'),
-  );
+  const [selectedChar, setSelectedChar] = useState<CharacterDefinition>(() => {
+    const p = storage.getProgress();
+    const candidate = getCharacterById(p.lastCharacterId ?? 'raden-agni');
+    return isCharacterUnlocked(candidate.id, p) ? candidate : CHARACTERS[0];
+  });
   const [selectedStage, setSelectedStage] = useState<number>(1);
   const [activeMission, setActiveMission] = useState<MissionDefinition>(
     () => CHARACTERS[0].missions[0],
@@ -270,10 +277,12 @@ export default function App() {
         e.preventDefault();
         sfx.click();
         if (canPlay) {
-          const completed = progress.completedStages[selectedChar.id] ?? [];
+          const hero = isCharacterUnlocked(selectedChar.id, progress) ? selectedChar : CHARACTERS[0];
+          const completed = progress.completedStages[hero.id] ?? [];
           const nextStage = Math.min(5, completed.length + 1);
           const mission =
-            selectedChar.missions.find((m) => m.stage === nextStage) ?? selectedChar.missions[0];
+            hero.missions.find((m) => m.stage === nextStage) ?? hero.missions[0];
+          setSelectedChar(hero);
           setSelectedStage(mission.stage);
           setActiveMission(mission);
           setScreen('story_intro');
@@ -317,6 +326,9 @@ export default function App() {
       }
       return;
     }
+    if (!isCharacterUnlocked(char.id, progress)) {
+      return;
+    }
     setSelectedChar(char);
     setSelectedStage(mission.stage);
     setActiveMission(mission);
@@ -333,10 +345,12 @@ export default function App() {
 
   const handleQuickPlay = () => {
     sfx.click();
-    const completed = progress.completedStages[selectedChar.id] ?? [];
+    const hero = isCharacterUnlocked(selectedChar.id, progress) ? selectedChar : CHARACTERS[0];
+    const completed = progress.completedStages[hero.id] ?? [];
     const nextStage = Math.min(5, completed.length + 1);
     const mission =
-      selectedChar.missions.find((m) => m.stage === nextStage) ?? selectedChar.missions[0];
+      hero.missions.find((m) => m.stage === nextStage) ?? hero.missions[0];
+    setSelectedChar(hero);
     setSelectedStage(mission.stage);
     setActiveMission(mission);
     setScreen('story_intro');
@@ -352,10 +366,11 @@ export default function App() {
   };
 
   const handleNextHero = () => {
-    const idx = CHARACTERS.findIndex((c) => c.id === selectedChar.id);
-    const nextChar = CHARACTERS[(idx + 1) % CHARACTERS.length];
-    setSelectedChar(nextChar);
-    setSelectedStage(1);
+    const nextChar = getNextCharacter(selectedChar.id);
+    if (nextChar && isCharacterUnlocked(nextChar.id, progress)) {
+      setSelectedChar(nextChar);
+      setSelectedStage(1);
+    }
     setScreen('roster');
   };
 
@@ -538,6 +553,7 @@ export default function App() {
               character={selectedChar}
               score={endStats.score}
               elapsed={endStats.elapsed}
+              unlockedNextHeroName={getNextCharacter(selectedChar.id)?.name}
               onNextHero={handleNextHero}
               onRoster={() => setScreen('roster')}
             />

@@ -174,12 +174,14 @@ export function VictoryModal({
   character,
   score,
   elapsed,
+  unlockedNextHeroName,
   onNextHero,
   onRoster,
 }: {
   character: CharacterDefinition;
   score: number;
   elapsed: number;
+  unlockedNextHeroName?: string;
   onNextHero: () => void;
   onRoster: () => void;
 }) {
@@ -196,6 +198,12 @@ export function VictoryModal({
           </p>
         </div>
         <div className="p-4 sm:p-5 overflow-y-auto custom-scroll">
+          {unlockedNextHeroName && (
+            <div className="mb-3 px-3 py-2 rounded-lg bg-[#1B3325] border border-[#7DD196]/60 text-xs sm:text-sm text-[#9FE8B5] font-semibold">
+              Pejuang Baru Terbuka: {unlockedNextHeroName}
+            </div>
+          )}
+
           <div className="grid grid-cols-3 gap-2 mb-4">
             <div className="p-2.5 rounded-lg bg-[#201A17] border border-[#D4A243]/30">
               <div className="text-[10px] text-[#C9BFA9]">Gulungan</div>
@@ -218,7 +226,7 @@ export function VictoryModal({
               onClick={onNextHero}
               className="flex-1 inline-flex items-center justify-center gap-2 py-2.5 px-4 bg-gradient-to-b from-[#9E222D] to-[#6B121B] hover:from-[#B52A36] hover:to-[#7D1721] text-[#F5EFE2] text-sm font-semibold rounded-lg border border-[#F0C96F]/80"
             >
-              <span>Pejuang Lain</span>
+              <span>{unlockedNextHeroName ? `Mainkan ${unlockedNextHeroName}` : 'Pejuang Lain'}</span>
               <ArrowRight className="w-4 h-4" />
             </button>
             <button
