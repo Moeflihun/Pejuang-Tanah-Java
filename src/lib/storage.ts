@@ -30,6 +30,8 @@ export const DEFAULT_PAYMENT: PaymentSettings = {
   priceLabel: 'Rp 35.000 (Akses Penuh Permanen)',
 };
 
+export const TRIAL_DURATION_SEC = 15 * 60;
+
 export const DEFAULT_PROGRESS: GameProgress = {
   accessGranted: false,
   adminTestMode: false,
@@ -40,6 +42,9 @@ export const DEFAULT_PROGRESS: GameProgress = {
   muted: false,
   graphicsQuality: 'seimbang',
   cameraZoom: 1.0,
+  trialActive: false,
+  trialRemainingSec: TRIAL_DURATION_SEC,
+  trialExhausted: false,
 };
 
 const SEED_CODES: AccessCodeRecord[] = [
@@ -72,6 +77,12 @@ function safeWrite(key: string, value: unknown): void {
 export const storage = {
   getProgress(): GameProgress {
     const saved = safeRead<Partial<GameProgress>>(KEYS.progress, {});
+    const rawRem =
+      typeof saved.trialRemainingSec === 'number' && Number.isFinite(saved.trialRemainingSec)
+        ? Math.max(0, Math.min(TRIAL_DURATION_SEC, Math.floor(saved.trialRemainingSec)))
+        : TRIAL_DURATION_SEC;
+    const trialExhausted = Boolean(saved.trialExhausted) || rawRem <= 0;
+    const trialActive = !trialExhausted && Boolean(saved.trialActive);
     return {
       ...DEFAULT_PROGRESS,
       ...saved,
@@ -80,6 +91,9 @@ export const storage = {
       bestTimes: saved.bestTimes ?? {},
       graphicsQuality: saved.graphicsQuality ?? 'seimbang',
       cameraZoom: typeof saved.cameraZoom === 'number' ? Math.max(0.58, Math.min(1.65, saved.cameraZoom)) : 1.0,
+      trialRemainingSec: trialExhausted ? 0 : rawRem,
+      trialActive,
+      trialExhausted,
     };
   },
 
@@ -253,8 +267,40 @@ export const storage = {
     };
   },
 
+  isTrialActive(progress: GameProgress): boolean {
+    return (
+      !progress.accessGranted &&
+      !progress.adminTestMode &&
+      progress.trialActive &&
+      !progress.trialExhausted &&
+      progress.trialRemainingSec > 0
+    );
+  },
+
+  startTrial(): GameProgress {
+    const p = this.getProgress();
+    if (!p.accessGranted && !p.adminTestMode && !p.trialExhausted && p.trialRemainingSec > 0) {
+      p.trialActive = true;
+      this.saveProgress(p);
+    }
+    return p;
+  },
+
+  tickTrial(seconds: number): GameProgress {
+    const p = this.getProgress();
+    if (!this.isTrialActive(p)) return p;
+    const next = Math.max(0, p.trialRemainingSec - seconds);
+    p.trialRemainingSec = next;
+    if (next <= 0) {
+      p.trialActive = false;
+      p.trialExhausted = true;
+    }
+    this.saveProgress(p);
+    return p;
+  },
+
   canPlay(progress: GameProgress): boolean {
-    return progress.accessGranted || progress.adminTestMode;
+    return progress.accessGranted || progress.adminTestMode || this.isTrialActive(progress);
   },
 
   getHadithRecordings(): HadithRecording[] {

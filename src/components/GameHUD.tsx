@@ -1,4 +1,4 @@
-import { CloudRain, Leaf, Maximize2, Minimize2, Pause, ScrollText, Shield, Sun, Volume2, VolumeX, Wind, ZoomIn, ZoomOut } from 'lucide-react';
+import { Clock, CloudRain, Leaf, Maximize2, Minimize2, Pause, ScrollText, Shield, Sun, Volume2, VolumeX, Wind, ZoomIn, ZoomOut } from 'lucide-react';
 import type { CharacterDefinition, HudSnapshot, MissionDefinition, WeatherKind } from '../types/game';
 import { ElementCrest } from './Icons';
 
@@ -17,11 +17,18 @@ interface GameHUDProps {
   collectedCount: number;
   muted: boolean;
   isFullscreen: boolean;
+  trialRemainingSec?: number | null;
   onPause: () => void;
   onToggleMute: () => void;
   onToggleFullscreen: () => void;
   onZoomIn: () => void;
   onZoomOut: () => void;
+}
+
+function fmtTrial(sec: number): string {
+  const m = Math.floor(Math.max(0, sec) / 60);
+  const s = Math.floor(Math.max(0, sec) % 60);
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 }
 
 export function GameHUD({
@@ -30,6 +37,7 @@ export function GameHUD({
   collectedCount,
   muted,
   isFullscreen,
+  trialRemainingSec = null,
   onPause,
   onToggleMute,
   onToggleFullscreen,
@@ -134,6 +142,16 @@ export function GameHUD({
         {/* Top-right: Compact Icon Controls & Mini Radar */}
         <div className="flex flex-col items-end gap-1.5">
           <div className="pointer-events-auto flex items-center gap-0.5 sm:gap-1 bg-[#0F0D0C]/72 border border-[#D4A243]/35 rounded-lg px-1.5 py-1 text-[11px]">
+            {trialRemainingSec !== null && (
+              <span
+                className={`inline-flex items-center gap-0.5 font-mono-tab font-semibold mr-1 ${
+                  trialRemainingSec <= 120 ? 'text-[#FFABA3]' : 'text-[#7DD196]'
+                }`}
+              >
+                <Clock className="w-3 h-3 shrink-0" />
+                {fmtTrial(trialRemainingSec)}
+              </span>
+            )}
             <ScrollText className="w-3 h-3 text-[#F0C96F] shrink-0 ml-0.5" />
             <span className="font-mono-tab text-[#F5EFE2] font-semibold mr-1">
               {collectedCount}/5

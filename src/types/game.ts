@@ -228,6 +228,10 @@ export interface GameProgress {
   /** Offline localStorage graphics & camera preferences */
   graphicsQuality: GraphicsQuality;
   cameraZoom: number;
+  /** Offline 15-minute free play trial */
+  trialActive: boolean;
+  trialRemainingSec: number;
+  trialExhausted: boolean;
 }
 
 export type AppScreen =

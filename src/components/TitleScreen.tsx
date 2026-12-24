@@ -1,4 +1,4 @@
-import { BookOpen, CheckCircle2, KeyRound, Lock, Maximize2, Minimize2, Play, Shield, ShoppingBag, Users } from 'lucide-react';
+import { BookOpen, CheckCircle2, Clock, KeyRound, Lock, Maximize2, Minimize2, Play, Shield, ShoppingBag, Users } from 'lucide-react';
 import { TITLE_HERO_IMAGE } from '../data/characters';
 import type { GameProgress } from '../types/game';
 import { TitleLockup } from './Icons';
@@ -6,8 +6,10 @@ import { TitleLockup } from './Icons';
 interface TitleScreenProps {
   progress: GameProgress;
   canPlay: boolean;
+  isTrial: boolean;
   isFullscreen: boolean;
   onToggleFullscreen: () => void;
+  onStartTrial: () => void;
   onStartRoster: () => void;
   onOpenAccess: (tab: 'buy' | 'code') => void;
   onOpenAdmin: () => void;
@@ -15,11 +17,19 @@ interface TitleScreenProps {
   onOpenHadithHistory: () => void;
 }
 
+function fmtTrial(sec: number): string {
+  const m = Math.floor(Math.max(0, sec) / 60);
+  const s = Math.floor(Math.max(0, sec) % 60);
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
 export function TitleScreen({
   progress,
   canPlay,
+  isTrial,
   isFullscreen,
   onToggleFullscreen,
+  onStartTrial,
   onStartRoster,
   onOpenAccess,
   onOpenAdmin,
@@ -47,7 +57,12 @@ export function TitleScreen({
 
       {/* Compact top-right access status + fullscreen button */}
       <div className="absolute top-2.5 right-3 sm:top-4 sm:right-5 z-20 flex items-center gap-2 sm:gap-3 text-[11px] sm:text-sm text-[#E7DDC7] safe-pad-top safe-pad-x">
-        {canPlay ? (
+        {isTrial ? (
+          <span className="inline-flex items-center gap-1 text-[#7DD196] font-medium whitespace-nowrap font-mono-tab">
+            <Clock className="w-3.5 h-3.5 shrink-0" />
+            <span>{fmtTrial(progress.trialRemainingSec)}</span>
+          </span>
+        ) : canPlay ? (
           <span className="inline-flex items-center gap-1 text-[#7DD196] font-medium whitespace-nowrap">
             <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
             <span className="hidden sm:inline">{progress.adminTestMode ? 'Mode Admin' : 'Akses Penuh'}</span>
@@ -55,7 +70,7 @@ export function TitleScreen({
         ) : (
           <span className="inline-flex items-center gap-1 text-[#F0C96F] font-medium whitespace-nowrap">
             <Lock className="w-3 h-3 shrink-0" />
-            <span>Pratinjau</span>
+            <span>{progress.trialExhausted ? 'Uji Coba Habis' : 'Pratinjau'}</span>
           </span>
         )}
         <span aria-hidden="true" className="text-[#8C6A2B]">·</span>
@@ -83,15 +98,25 @@ export function TitleScreen({
 
         {/* Primary CTA */}
         <div className="flex flex-wrap items-center gap-2 sm:gap-3 mb-2.5 sm:mb-4 landscape:mb-2 lg:landscape:mb-4">
-          <button
-            onClick={canPlay ? onQuickPlay : onStartRoster}
-            className="inline-flex items-center justify-center gap-2 px-5 py-2.5 sm:px-7 sm:py-3.5 landscape:px-5 landscape:py-2 lg:landscape:px-7 lg:landscape:py-3.5 bg-gradient-to-b from-[#9E222D] to-[#6B121B] hover:from-[#B52A36] hover:to-[#7D1721] text-[#F5EFE2] text-sm sm:text-base landscape:text-xs lg:landscape:text-base font-semibold tracking-wide rounded-lg border border-[#D4A243]/80 shadow-[0_8px_28px_rgba(120,23,32,0.5)] transition-transform duration-150 active:scale-[0.98] whitespace-nowrap"
-          >
-            <Play className="w-3.5 h-3.5 sm:w-4 sm:h-4 fill-current shrink-0" />
-            <span>{canPlay ? 'Lanjutkan Misi' : 'Lihat 10 Pejuang'}</span>
-          </button>
+          {!canPlay && !progress.trialExhausted ? (
+            <button
+              onClick={onStartTrial}
+              className="inline-flex items-center justify-center gap-2 px-5 py-2.5 sm:px-7 sm:py-3.5 landscape:px-5 landscape:py-2 lg:landscape:px-7 lg:landscape:py-3.5 bg-gradient-to-b from-[#2E7D4F] to-[#1D5434] hover:from-[#37945E] hover:to-[#246941] text-[#F5EFE2] text-sm sm:text-base landscape:text-xs lg:landscape:text-base font-semibold tracking-wide rounded-lg border border-[#7DD196]/80 shadow-[0_8px_24px_rgba(46,125,79,0.45)] transition-transform duration-150 active:scale-[0.98] whitespace-nowrap"
+            >
+              <Clock className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+              <span>Uji Coba 15 Menit</span>
+            </button>
+          ) : (
+            <button
+              onClick={canPlay ? onQuickPlay : onStartRoster}
+              className="inline-flex items-center justify-center gap-2 px-5 py-2.5 sm:px-7 sm:py-3.5 landscape:px-5 landscape:py-2 lg:landscape:px-7 lg:landscape:py-3.5 bg-gradient-to-b from-[#9E222D] to-[#6B121B] hover:from-[#B52A36] hover:to-[#7D1721] text-[#F5EFE2] text-sm sm:text-base landscape:text-xs lg:landscape:text-base font-semibold tracking-wide rounded-lg border border-[#D4A243]/80 shadow-[0_8px_28px_rgba(120,23,32,0.5)] transition-transform duration-150 active:scale-[0.98] whitespace-nowrap"
+            >
+              <Play className="w-3.5 h-3.5 sm:w-4 sm:h-4 fill-current shrink-0" />
+              <span>{canPlay ? 'Lanjutkan Misi' : 'Lihat 10 Pejuang'}</span>
+            </button>
+          )}
 
-          {canPlay && (
+          {(canPlay || !progress.trialExhausted) && (
             <button
               onClick={onStartRoster}
               className="inline-flex items-center justify-center gap-2 px-4 py-2.5 sm:px-5 sm:py-3.5 landscape:px-4 landscape:py-2 lg:landscape:px-5 lg:landscape:py-3.5 bg-[#1A1614]/88 hover:bg-[#27201C] text-[#F0C96F] text-sm landscape:text-xs lg:landscape:text-sm font-medium rounded-lg border border-[#D4A243]/45 transition-colors whitespace-nowrap"

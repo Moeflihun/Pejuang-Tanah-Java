@@ -2,6 +2,7 @@ import { useState } from 'react';
 import {
   ArrowLeft,
   CheckCircle2,
+  Clock,
   Info,
   Lock,
   Maximize2,
@@ -25,8 +26,10 @@ interface CharacterSelectProps {
   selectedStage: number;
   progress: GameProgress;
   canPlay: boolean;
+  isTrial: boolean;
   isFullscreen: boolean;
   onToggleFullscreen: () => void;
+  onStartTrial: () => void;
   onSelectChar: (char: CharacterDefinition) => void;
   onSelectStage: (stage: number) => void;
   onBack: () => void;
@@ -34,13 +37,21 @@ interface CharacterSelectProps {
   onOpenAccess: (tab: 'buy' | 'code') => void;
 }
 
+function fmtTrial(sec: number): string {
+  const m = Math.floor(Math.max(0, sec) / 60);
+  const s = Math.floor(Math.max(0, sec) % 60);
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
 export function CharacterSelect({
   selectedChar,
   selectedStage,
   progress,
   canPlay,
+  isTrial,
   isFullscreen,
   onToggleFullscreen,
+  onStartTrial,
   onSelectChar,
   onSelectStage,
   onBack,
@@ -125,6 +136,17 @@ export function CharacterSelect({
       </button>
     ) : (
       <div className={`flex items-center gap-2 ${compact ? 'w-full' : 'flex-wrap'}`}>
+        {!progress.trialExhausted && (
+          <button
+            onClick={onStartTrial}
+            className={`flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 bg-gradient-to-b from-[#2E7D4F] to-[#1D5434] hover:from-[#37945E] hover:to-[#246941] text-[#F5EFE2] font-semibold rounded-lg border border-[#7DD196]/80 whitespace-nowrap ${
+              compact ? 'px-3 py-2 text-xs' : 'px-5 py-3 text-sm'
+            }`}
+          >
+            <Clock className="w-3.5 h-3.5 shrink-0" />
+            <span>{compact ? 'Coba 15m' : 'Uji Coba 15 Menit'}</span>
+          </button>
+        )}
         <button
           onClick={() => onOpenAccess('buy')}
           className={`flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 bg-gradient-to-b from-[#9E222D] to-[#6B121B] hover:from-[#B52A36] hover:to-[#7D1721] text-[#F5EFE2] font-semibold rounded-lg border border-[#D4A243]/80 whitespace-nowrap ${
@@ -132,12 +154,12 @@ export function CharacterSelect({
           }`}
         >
           <Lock className="w-3.5 h-3.5 shrink-0" />
-          <span>{compact ? 'Buka Akses' : 'Buka Akses Penuh untuk Bermain'}</span>
+          <span>{compact ? 'Beli' : 'Buka Akses'}</span>
         </button>
         <button
           onClick={() => onOpenAccess('code')}
           className={`inline-flex items-center justify-center gap-1.5 bg-[#1A1614] hover:bg-[#26201D] text-[#F0C96F] font-medium rounded-lg border border-[#D4A243]/40 whitespace-nowrap ${
-            compact ? 'px-3 py-2 text-xs' : 'px-4 py-3 text-sm'
+            compact ? 'px-2.5 py-2 text-xs' : 'px-4 py-3 text-sm'
           }`}
         >
           <span>Kode</span>
@@ -179,7 +201,12 @@ export function CharacterSelect({
           >
             {isFullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
           </button>
-          {!canPlay ? (
+          {isTrial ? (
+            <span className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#1B2B22] border border-[#7DD196]/40 text-[#7DD196] font-mono-tab font-medium whitespace-nowrap">
+              <Clock className="w-3 h-3 shrink-0" />
+              <span>{fmtTrial(progress.trialRemainingSec)}</span>
+            </span>
+          ) : !canPlay ? (
             <button
               onClick={() => onOpenAccess('buy')}
               className="inline-flex items-center gap-1 px-2.5 py-1 bg-[#8F1D26] hover:bg-[#A6232E] text-[#F5EFE2] font-semibold rounded-lg border border-[#D4A243]/60 whitespace-nowrap"

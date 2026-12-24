@@ -1,4 +1,4 @@
-import { ArrowRight, BookOpen, Home, Play, RotateCcw, ScrollText, Trophy, Users } from 'lucide-react';
+import { ArrowRight, BookOpen, Clock, Home, KeyRound, Play, RotateCcw, ScrollText, ShoppingBag, Trophy, Users } from 'lucide-react';
 import type { CharacterDefinition, GraphicsQuality, MissionDefinition } from '../types/game';
 
 function formatTime(sec: number): string {
@@ -281,6 +281,54 @@ export function GameOverModal({
               Pilih Pejuang Lain
             </button>
           </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function TrialExpiredModal({
+  onBuy,
+  onRedeemCode,
+  onHome,
+}: {
+  onBuy: () => void;
+  onRedeemCode: () => void;
+  onHome: () => void;
+}) {
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/84 p-2.5 sm:p-4 safe-pad-y safe-pad-x">
+      <div className="w-full max-w-sm max-h-[92dvh] flex flex-col rounded-2xl bg-[#161210] border border-[#F0C96F]/70 overflow-hidden text-center">
+        <div className="batik-band px-5 py-3.5 border-b border-[#D4A243]/30 shrink-0">
+          <Clock className="w-8 h-8 text-[#F0C96F] mx-auto mb-1" />
+          <h2 className="font-display text-lg sm:text-2xl font-bold text-[#F0C96F]">
+            Uji Coba 15 Menit Habis
+          </h2>
+        </div>
+        <div className="p-4 sm:p-5 overflow-y-auto custom-scroll flex flex-col gap-2.5">
+          <p className="text-xs sm:text-sm text-[#DDD2BD] leading-relaxed">
+            Terima kasih sudah mencoba Pejuang Tanah Java! Buka akses penuh permanen untuk melanjutkan semua misi dan 10 pejuang.
+          </p>
+          <button
+            onClick={onBuy}
+            className="inline-flex items-center justify-center gap-2 py-2.5 bg-gradient-to-b from-[#9E222D] to-[#6B121B] hover:from-[#B52A36] hover:to-[#7D1721] text-[#F5EFE2] text-sm font-semibold rounded-lg border border-[#F0C96F]/80"
+          >
+            <ShoppingBag className="w-4 h-4 shrink-0" />
+            <span>Beli Akses Penuh</span>
+          </button>
+          <button
+            onClick={onRedeemCode}
+            className="inline-flex items-center justify-center gap-2 py-2.5 bg-[#221C19] hover:bg-[#2E2622] text-[#F0C96F] text-sm font-medium rounded-lg border border-[#D4A243]/40"
+          >
+            <KeyRound className="w-4 h-4 shrink-0" />
+            <span>Masukkan Kode Akses</span>
+          </button>
+          <button
+            onClick={onHome}
+            className="py-1.5 text-xs text-[#C9BFA9] hover:text-[#F5EFE2]"
+          >
+            Kembali ke Halaman Utama
+          </button>
         </div>
       </div>
     </div>

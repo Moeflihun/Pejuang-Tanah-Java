@@ -19,7 +19,7 @@ import { CharacterSelect } from './components/CharacterSelect';
 import { GameHUD } from './components/GameHUD';
 import { HadithGateModal } from './components/HadithGateModal';
 import { HadithHistoryModal } from './components/HadithHistoryModal';
-import { GameOverModal, PauseModal, StageClearModal, VictoryModal } from './components/Modals';
+import { GameOverModal, PauseModal, StageClearModal, TrialExpiredModal, VictoryModal } from './components/Modals';
 import { StoryIntro } from './components/StoryIntro';
 import { TitleScreen } from './components/TitleScreen';
 import { TouchControls } from './components/TouchControls';
@@ -96,6 +96,7 @@ export default function App() {
   const [adminOpen, setAdminOpen] = useState(false);
   const [hadithHistoryOpen, setHadithHistoryOpen] = useState(false);
   const [hadithGatePost, setHadithGatePost] = useState<number | null>(null);
+  const [trialExpiredOpen, setTrialExpiredOpen] = useState(false);
   const [isTouch, setIsTouch] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
 
@@ -110,7 +111,24 @@ export default function App() {
     cameraZoom: progress.cameraZoom,
   };
 
+  const isTrial = storage.isTrialActive(progress);
   const canPlay = storage.canPlay(progress);
+
+  // 15-minute offline trial countdown (ticks only while actively playing so pausing/reading hadith is fair)
+  useEffect(() => {
+    if (!isTrial || screen !== 'playing' || hud.phase !== 'playing' || hadithGatePost !== null) {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      const updated = storage.tickTrial(1);
+      setProgress(updated);
+      if (updated.trialExhausted) {
+        engineRef.current?.setPaused(true);
+        setTrialExpiredOpen(true);
+      }
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [isTrial, screen, hud.phase, hadithGatePost]);
 
   // Sync mute state
   useEffect(() => {
@@ -250,10 +268,26 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKey);
   }, [screen, hud.phase, adminOpen, accessModal.open, hadithHistoryOpen, hadithGatePost, canPlay, progress.completedStages, selectedChar]);
 
+  const handleStartTrial = () => {
+    sfx.click();
+    const updated = storage.startTrial();
+    setProgress(updated);
+    enterFullscreenIfTouch();
+    if (storage.isTrialActive(updated)) {
+      setScreen('roster');
+    } else if (updated.trialExhausted) {
+      setTrialExpiredOpen(true);
+    }
+  };
+
   const handleLaunchMission = (char: CharacterDefinition, mission: MissionDefinition) => {
     sfx.click();
     if (!canPlay) {
-      setAccessModal({ open: true, tab: 'buy' });
+      if (progress.trialExhausted) {
+        setTrialExpiredOpen(true);
+      } else {
+        setAccessModal({ open: true, tab: 'buy' });
+      }
       return;
     }
     setSelectedChar(char);
@@ -313,8 +347,10 @@ export default function App() {
         <TitleScreen
           progress={progress}
           canPlay={canPlay}
+          isTrial={isTrial}
           isFullscreen={isFullscreen}
           onToggleFullscreen={toggleFullscreen}
+          onStartTrial={handleStartTrial}
           onStartRoster={() => {
             sfx.click();
             enterFullscreenIfTouch();
@@ -345,8 +381,10 @@ export default function App() {
           selectedStage={selectedStage}
           progress={progress}
           canPlay={canPlay}
+          isTrial={isTrial}
           isFullscreen={isFullscreen}
           onToggleFullscreen={toggleFullscreen}
+          onStartTrial={handleStartTrial}
           onSelectChar={(c) => {
             sfx.click();
             setSelectedChar(c);
@@ -408,6 +446,7 @@ export default function App() {
             collectedCount={collectedCount}
             muted={progress.muted}
             isFullscreen={isFullscreen}
+            trialRemainingSec={isTrial ? progress.trialRemainingSec : null}
             onPause={() => engineRef.current?.setPaused(true)}
             onToggleMute={toggleMute}
             onToggleFullscreen={toggleFullscreen}
@@ -484,6 +523,25 @@ export default function App() {
 
       {hadithHistoryOpen && (
         <HadithHistoryModal onClose={() => setHadithHistoryOpen(false)} />
+      )}
+
+      {trialExpiredOpen && (
+        <TrialExpiredModal
+          onBuy={() => {
+            setTrialExpiredOpen(false);
+            setScreen('title');
+            setAccessModal({ open: true, tab: 'buy' });
+          }}
+          onRedeemCode={() => {
+            setTrialExpiredOpen(false);
+            setScreen('title');
+            setAccessModal({ open: true, tab: 'code' });
+          }}
+          onHome={() => {
+            setTrialExpiredOpen(false);
+            setScreen('title');
+          }}
+        />
       )}
 
       {accessModal.open && (
