@@ -325,6 +325,7 @@ export default function App() {
 
   const handleStartBattle = () => {
     sfx.click();
+    sfx.startHeroMusic(selectedChar.id, 'battle');
     setHadithGatePost(null);
     setRunKey((k) => k + 1);
     setScreen('playing');

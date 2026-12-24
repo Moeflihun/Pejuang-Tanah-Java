@@ -410,6 +410,7 @@ export class PejuangEngine {
     }
 
     this.lastTime = performance.now();
+    sfx.startHeroMusic(this.character.id, 'battle');
     this.emitHud();
     this.scheduleNextFrame();
   }
@@ -664,6 +665,7 @@ export class PejuangEngine {
     this.keys.clear();
     this.touchMove.x = 0;
     this.touchMove.y = 0;
+    sfx.setMusicIntensity('ducked');
     sfx.scrollPickup();
     this.callbacks.onHadithGate?.(postNumber);
     this.emitHud();
@@ -705,6 +707,7 @@ export class PejuangEngine {
     }
 
     this.phase = 'playing';
+    sfx.setMusicIntensity(this.currentPost === POST_COUNT ? 'boss' : 'battle');
     this.lastTime = performance.now();
     this.emitHud();
   }
@@ -875,9 +878,11 @@ export class PejuangEngine {
     if (this.phase === 'playing' && paused) {
       this.phase = 'paused';
       this.keys.clear();
+      sfx.setMusicIntensity('ducked');
       this.emitHud();
     } else if (this.phase === 'paused' && !paused) {
       this.phase = 'playing';
+      sfx.setMusicIntensity(this.currentPost === POST_COUNT ? 'boss' : 'battle');
       this.lastTime = performance.now();
       this.emitHud();
     }
@@ -1114,6 +1119,7 @@ export class PejuangEngine {
 
     if (this.pHp <= 0) {
       this.phase = 'game_over';
+      sfx.stopHeroMusic();
       sfx.defeat();
       this.emitHud();
       this.callbacks.onGameOver({ score: this.score, elapsed: this.elapsed });
@@ -1243,7 +1249,7 @@ export class PejuangEngine {
     if (this.cdJutsu > 0 || this.pChakra < 26) return;
     this.cdJutsu = 3.0;
     this.pChakra -= 26;
-    sfx.jutsu();
+    sfx.jutsu(this.character.element);
     this.shakeAmp = Math.max(this.shakeAmp, 0.5);
 
     const el = this.character.element;
@@ -1349,7 +1355,7 @@ export class PejuangEngine {
     this.hitstop = 0.095;
     this.cameraZoomTimer = 0.85;
     this.shakeAmp = 0.88;
-    sfx.ultimate();
+    sfx.ultimate(this.character.element);
 
     const accent = this.character.colorAccent;
     const el = this.character.element;
@@ -1846,6 +1852,7 @@ export class PejuangEngine {
         this.scrollCollected = true;
         this.scene.remove(this.scrollMesh);
         this.scrollMesh = null;
+        sfx.stopHeroMusic();
         sfx.victory();
         this.spawnParticles(this.scrollPos, 0xf0c96f, 26, 12, 1.3);
         const isFinalStage = this.mission.stage >= 5;
@@ -2292,6 +2299,7 @@ export class PejuangEngine {
 
   dispose(): void {
     this.disposed = true;
+    sfx.stopHeroMusic();
     cancelAnimationFrame(this.frameId);
     clearTimeout(this.frameId);
     window.removeEventListener('resize', this.handleResize);

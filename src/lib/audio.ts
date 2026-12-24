@@ -1,13 +1,24 @@
+import { HeroBgmEngine, type BgmIntensity } from './heroBgm';
+
 /**
  * Lightweight procedural Web Audio synthesizer for Pejuang Tanah Java.
- * Zero external audio files — works offline and unlocks cleanly on first gesture.
+ * Zero external audio files — works identically online & offline and unlocks cleanly on first gesture.
  */
 class SoundEngine {
   private ctx: AudioContext | null = null;
   private muted = false;
+  private bgm: HeroBgmEngine;
+
+  constructor() {
+    this.bgm = new HeroBgmEngine(
+      () => this.ctx,
+      () => this.muted,
+    );
+  }
 
   setMuted(muted: boolean): void {
     this.muted = muted;
+    this.bgm.syncMute();
   }
 
   isMuted(): boolean {
@@ -25,6 +36,20 @@ class SoundEngine {
     if (this.ctx.state === 'suspended') {
       this.ctx.resume().catch(() => {});
     }
+    this.bgm.syncMute();
+  }
+
+  startHeroMusic(characterId: string, intensity: BgmIntensity = 'battle'): void {
+    this.unlock();
+    this.bgm.start(characterId, intensity);
+  }
+
+  setMusicIntensity(intensity: BgmIntensity): void {
+    this.bgm.setIntensity(intensity);
+  }
+
+  stopHeroMusic(): void {
+    this.bgm.stop();
   }
 
   private tone(
@@ -116,20 +141,76 @@ class SoundEngine {
     this.tone('sine', 190, 420, 0.12, 0.06);
   }
 
-  jutsu(): void {
+  jutsu(element?: string): void {
     this.unlock();
-    this.noise(0.32, 0.18, 1200);
-    this.tone('sawtooth', 220, 620, 0.22, 0.09);
-    this.tone('triangle', 440, 260, 0.28, 0.08, 0.08);
+    switch (element) {
+      case 'api':
+        this.noise(0.38, 0.2, 680);
+        this.tone('sawtooth', 190, 560, 0.26, 0.1);
+        this.tone('triangle', 320, 140, 0.3, 0.08, 0.06);
+        break;
+      case 'tanah':
+        this.tone('sine', 120, 38, 0.42, 0.24);
+        this.noise(0.34, 0.19, 340);
+        break;
+      case 'air':
+        this.noise(0.36, 0.16, 1400);
+        this.tone('sine', 280, 620, 0.24, 0.09);
+        this.tone('triangle', 520, 260, 0.26, 0.07, 0.08);
+        break;
+      case 'udara':
+        this.noise(0.32, 0.18, 2600);
+        this.tone('triangle', 380, 780, 0.2, 0.08);
+        break;
+      case 'kilat':
+        this.noise(0.18, 0.2, 4200);
+        this.tone('sawtooth', 920, 160, 0.18, 0.12);
+        this.tone('square', 1320, 340, 0.14, 0.07, 0.05);
+        break;
+      case 'besi':
+        this.tone('square', 540, 480, 0.28, 0.11);
+        this.tone('triangle', 810, 720, 0.34, 0.09, 0.02);
+        this.noise(0.12, 0.14, 2400);
+        break;
+      case 'daun':
+        this.noise(0.28, 0.15, 2900);
+        this.tone('triangle', 640, 960, 0.16, 0.07);
+        this.tone('triangle', 880, 480, 0.2, 0.06, 0.08);
+        break;
+      case 'bayangan':
+        this.tone('sawtooth', 260, 95, 0.3, 0.09);
+        this.noise(0.22, 0.12, 950, 0.04);
+        break;
+      case 'raksasa':
+        this.tone('sine', 95, 32, 0.5, 0.26);
+        this.tone('sawtooth', 140, 58, 0.38, 0.12);
+        break;
+      case 'kayu':
+        this.tone('triangle', 240, 130, 0.24, 0.14);
+        this.noise(0.24, 0.14, 880);
+        this.tone('triangle', 390, 260, 0.18, 0.08, 0.09);
+        break;
+      default:
+        this.noise(0.32, 0.18, 1200);
+        this.tone('sawtooth', 220, 620, 0.22, 0.09);
+        this.tone('triangle', 440, 260, 0.28, 0.08, 0.08);
+    }
   }
 
-  ultimate(): void {
+  ultimate(element?: string): void {
     this.unlock();
-    // Deep gong + resonant explosion
-    this.tone('sine', 110, 52, 0.85, 0.22);
-    this.tone('triangle', 220, 108, 0.65, 0.14);
-    this.tone('sawtooth', 330, 660, 0.35, 0.09, 0.05);
-    this.noise(0.55, 0.22, 900, 0.12);
+    // Deep gong + heroic rising power chord tailored to each hero
+    this.tone('sine', element === 'raksasa' ? 82 : 110, 46, 0.92, 0.24);
+    this.tone('triangle', element === 'kilat' ? 440 : 220, element === 'kilat' ? 110 : 108, 0.68, 0.14);
+    this.tone('sawtooth', 330, 660, 0.38, 0.09, 0.05);
+    this.noise(0.55, 0.22, element === 'kilat' ? 3200 : element === 'air' ? 1600 : 900, 0.12);
+    if (element === 'besi') {
+      this.tone('square', 660, 620, 0.55, 0.09, 0.04);
+    } else if (element === 'api') {
+      this.noise(0.65, 0.2, 520, 0.08);
+    } else if (element === 'udara' || element === 'daun') {
+      this.noise(0.5, 0.18, 2800, 0.06);
+    }
   }
 
   scrollPickup(): void {
