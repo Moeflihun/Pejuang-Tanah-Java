@@ -164,20 +164,29 @@ export function CharacterPreview3D({ character, className = '' }: CharacterPrevi
     };
     tick();
 
-    const onResize = () => {
-      const nw = container.clientWidth || 320;
-      const nh = container.clientHeight || 300;
-      camera.aspect = nw / Math.max(1, nh);
+    const updateCameraSize = () => {
+      const nw = Math.max(1, container.clientWidth || 320);
+      const nh = Math.max(1, container.clientHeight || 300);
+      const aspect = nw / nh;
+      camera.aspect = aspect;
+      const dist = aspect < 0.75 ? 6.9 : aspect < 0.95 ? 6.0 : aspect > 1.45 ? 5.1 : 5.4;
+      camera.position.set(0, 1.72, dist);
+      camera.lookAt(0, 1.05, 0);
       camera.updateProjectionMatrix();
       renderer.setSize(nw, nh);
     };
-    window.addEventListener('resize', onResize);
+    updateCameraSize();
+
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(updateCameraSize) : null;
+    ro?.observe(container);
+    window.addEventListener('resize', updateCameraSize);
 
     return () => {
       disposed = true;
       cancelAnimationFrame(frameId);
       clearTimeout(frameId);
-      window.removeEventListener('resize', onResize);
+      ro?.disconnect();
+      window.removeEventListener('resize', updateCameraSize);
       renderer.domElement.removeEventListener('webglcontextlost', onLost);
       renderer.domElement.removeEventListener('webglcontextrestored', onRestored);
       if (heroGroupRef.current) disposeGroup(heroGroupRef.current);

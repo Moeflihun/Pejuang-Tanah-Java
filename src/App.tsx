@@ -413,6 +413,7 @@ export default function App() {
           canPlay={canPlay}
           isTrial={isTrial}
           isFullscreen={isFullscreen}
+          trialMinutes={globalConfig.trialMinutes}
           onToggleFullscreen={toggleFullscreen}
           onStartTrial={handleStartTrial}
           onSelectChar={(c) => {

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   ArrowLeft,
   CheckCircle2,
@@ -28,6 +28,7 @@ interface CharacterSelectProps {
   canPlay: boolean;
   isTrial: boolean;
   isFullscreen: boolean;
+  trialMinutes?: number;
   onToggleFullscreen: () => void;
   onStartTrial: () => void;
   onSelectChar: (char: CharacterDefinition) => void;
@@ -35,6 +36,16 @@ interface CharacterSelectProps {
   onBack: () => void;
   onLaunchMission: (char: CharacterDefinition, mission: MissionDefinition) => void;
   onOpenAccess: (tab: 'buy' | 'code') => void;
+}
+
+type LayoutMode = 'portrait' | 'landscape' | 'desktop';
+
+function detectLayoutMode(): LayoutMode {
+  if (typeof window === 'undefined') return 'desktop';
+  const w = window.innerWidth;
+  const h = window.innerHeight;
+  if (w >= 1024 && h >= 580) return 'desktop';
+  return w >= h ? 'landscape' : 'portrait';
 }
 
 function fmtTrial(sec: number): string {
@@ -50,6 +61,7 @@ export function CharacterSelect({
   canPlay,
   isTrial,
   isFullscreen,
+  trialMinutes = 15,
   onToggleFullscreen,
   onStartTrial,
   onSelectChar,
@@ -59,6 +71,18 @@ export function CharacterSelect({
   onOpenAccess,
 }: CharacterSelectProps) {
   const [infoOpen, setInfoOpen] = useState(false);
+  const [mode, setMode] = useState<LayoutMode>(() => detectLayoutMode());
+
+  useEffect(() => {
+    const update = () => setMode(detectLayoutMode());
+    update();
+    window.addEventListener('resize', update);
+    window.addEventListener('orientationchange', update);
+    return () => {
+      window.removeEventListener('resize', update);
+      window.removeEventListener('orientationchange', update);
+    };
+  }, []);
 
   const completed = progress.completedStages[selectedChar.id] ?? [];
   const activeMission =
@@ -78,7 +102,7 @@ export function CharacterSelect({
   ];
 
   const renderMissionGrid = (compact: boolean) => (
-    <div className={`grid grid-cols-5 ${compact ? 'gap-1.5' : 'gap-2'}`}>
+    <div className={`grid grid-cols-5 ${compact ? 'gap-1' : 'gap-1.5'}`}>
       {selectedChar.missions.map((m) => {
         const done = completed.includes(m.stage);
         const unlocked = isStageUnlocked(m.stage);
@@ -87,8 +111,8 @@ export function CharacterSelect({
           <button
             key={m.stage}
             onClick={() => onSelectStage(m.stage)}
-            className={`relative flex flex-col items-center justify-center rounded-lg border transition-colors ${
-              compact ? 'py-1.5 px-1 text-[11px]' : 'py-2.5 px-1 text-xs'
+            className={`relative flex flex-col items-center justify-center rounded-lg border transition-colors min-w-0 ${
+              compact ? 'py-1 px-0.5 text-[10px]' : 'py-1.5 px-1 text-xs'
             } ${
               active
                 ? 'bg-[#781720] border-[#F0C96F] text-[#F5EFE2]'
@@ -97,18 +121,18 @@ export function CharacterSelect({
                   : 'bg-[#141110] border-white/10 text-[#7A7060]'
             }`}
           >
-            <div className="flex items-center gap-0.5 font-mono-tab font-semibold">
+            <div className="flex items-center gap-0.5 font-mono-tab font-semibold leading-none">
               {done ? (
-                <CheckCircle2 className="w-3 h-3 text-[#7DD196] shrink-0" />
+                <CheckCircle2 className="w-2.5 h-2.5 sm:w-3 sm:h-3 text-[#7DD196] shrink-0" />
               ) : unlocked ? (
-                <ScrollText className="w-3 h-3 text-[#F0C96F] shrink-0" />
+                <ScrollText className="w-2.5 h-2.5 sm:w-3 sm:h-3 text-[#F0C96F] shrink-0" />
               ) : (
                 <Lock className="w-2.5 h-2.5 shrink-0" />
               )}
               <span>M{m.stage}</span>
             </div>
             {!compact && (
-              <span className="text-[10px] text-[#C9BFA9] mt-0.5 truncate max-w-full">
+              <span className="text-[9px] text-[#C9BFA9] mt-0.5 truncate max-w-full leading-none">
                 {m.hasBoss ? 'Boss' : m.hasMiniBoss ? 'Mini' : m.difficultyLabel}
               </span>
             )}
@@ -123,43 +147,43 @@ export function CharacterSelect({
       <button
         onClick={() => onLaunchMission(selectedChar, activeMission)}
         disabled={!isStageUnlocked(activeMission.stage)}
-        className={`w-full sm:w-auto inline-flex items-center justify-center gap-2 bg-gradient-to-b from-[#9E222D] to-[#6B121B] hover:from-[#B52A36] hover:to-[#7D1721] disabled:opacity-45 disabled:cursor-not-allowed text-[#F5EFE2] font-semibold rounded-lg border border-[#D4A243]/80 transition-colors whitespace-nowrap ${
-          compact ? 'px-4 py-2 text-xs' : 'px-6 py-3 text-sm'
+        className={`inline-flex items-center justify-center gap-1.5 bg-gradient-to-b from-[#9E222D] to-[#6B121B] hover:from-[#B52A36] hover:to-[#7D1721] disabled:opacity-45 disabled:cursor-not-allowed text-[#F5EFE2] font-semibold rounded-lg border border-[#D4A243]/80 transition-colors whitespace-nowrap ${
+          compact ? 'w-full px-3 py-1.5 text-[11px]' : 'px-5 py-2.5 text-sm'
         }`}
       >
         <Play className="w-3.5 h-3.5 fill-current shrink-0" />
-        <span>
+        <span className="truncate">
           {isStageUnlocked(activeMission.stage)
             ? `Mulai Misi ${activeMission.stage}`
             : `Selesaikan Misi ${activeMission.stage - 1}`}
         </span>
       </button>
     ) : (
-      <div className={`flex items-center gap-2 ${compact ? 'w-full' : 'flex-wrap'}`}>
+      <div className={`flex items-center gap-1.5 ${compact ? 'w-full' : 'flex-wrap'}`}>
         {!progress.trialExhausted && (
           <button
             onClick={onStartTrial}
-            className={`flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 bg-gradient-to-b from-[#2E7D4F] to-[#1D5434] hover:from-[#37945E] hover:to-[#246941] text-[#F5EFE2] font-semibold rounded-lg border border-[#7DD196]/80 whitespace-nowrap ${
-              compact ? 'px-3 py-2 text-xs' : 'px-5 py-3 text-sm'
+            className={`flex-1 sm:flex-none inline-flex items-center justify-center gap-1 bg-gradient-to-b from-[#2E7D4F] to-[#1D5434] hover:from-[#37945E] hover:to-[#246941] text-[#F5EFE2] font-semibold rounded-lg border border-[#7DD196]/80 whitespace-nowrap ${
+              compact ? 'px-2 py-1.5 text-[10px]' : 'px-4 py-2 text-xs'
             }`}
           >
-            <Clock className="w-3.5 h-3.5 shrink-0" />
-            <span>{compact ? 'Coba 15m' : 'Uji Coba 15 Menit'}</span>
+            <Clock className="w-3 h-3 shrink-0" />
+            <span>{compact ? `Coba ${trialMinutes}m` : `Uji Coba ${trialMinutes} Menit`}</span>
           </button>
         )}
         <button
           onClick={() => onOpenAccess('buy')}
-          className={`flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 bg-gradient-to-b from-[#9E222D] to-[#6B121B] hover:from-[#B52A36] hover:to-[#7D1721] text-[#F5EFE2] font-semibold rounded-lg border border-[#D4A243]/80 whitespace-nowrap ${
-            compact ? 'px-3 py-2 text-xs' : 'px-5 py-3 text-sm'
+          className={`flex-1 sm:flex-none inline-flex items-center justify-center gap-1 bg-gradient-to-b from-[#9E222D] to-[#6B121B] hover:from-[#B52A36] hover:to-[#7D1721] text-[#F5EFE2] font-semibold rounded-lg border border-[#D4A243]/80 whitespace-nowrap ${
+            compact ? 'px-2 py-1.5 text-[10px]' : 'px-4 py-2 text-xs'
           }`}
         >
-          <Lock className="w-3.5 h-3.5 shrink-0" />
+          <Lock className="w-3 h-3 shrink-0" />
           <span>{compact ? 'Beli' : 'Buka Akses'}</span>
         </button>
         <button
           onClick={() => onOpenAccess('code')}
-          className={`inline-flex items-center justify-center gap-1.5 bg-[#1A1614] hover:bg-[#26201D] text-[#F0C96F] font-medium rounded-lg border border-[#D4A243]/40 whitespace-nowrap ${
-            compact ? 'px-2.5 py-2 text-xs' : 'px-4 py-3 text-sm'
+          className={`inline-flex items-center justify-center bg-[#1A1614] hover:bg-[#26201D] text-[#F0C96F] font-medium rounded-lg border border-[#D4A243]/40 whitespace-nowrap ${
+            compact ? 'px-2 py-1.5 text-[10px]' : 'px-3 py-2 text-xs'
           }`}
         >
           <span>Kode</span>
@@ -167,32 +191,110 @@ export function CharacterSelect({
       </div>
     );
 
+  const renderHeroGridCell = (char: CharacterDefinition, layout: LayoutMode) => {
+    const active = char.id === selectedChar.id;
+    const charDone = (progress.completedStages[char.id] ?? []).length;
+
+    if (layout === 'portrait') {
+      return (
+        <button
+          key={char.id}
+          onClick={() => {
+            onSelectChar(char);
+            onSelectStage(Math.min(5, charDone + 1));
+          }}
+          className={`flex flex-col items-center justify-center gap-0.5 rounded-lg border min-w-0 min-h-0 h-full px-1 py-0.5 transition-colors overflow-hidden ${
+            active
+              ? 'bg-[#781720]/90 border-[#F0C96F]'
+              : 'bg-[#1B1614] border-white/10 hover:border-[#D4A243]/50'
+          }`}
+        >
+          <div
+            className="w-5 h-5 sm:w-6 sm:h-6 rounded flex items-center justify-center border border-white/20 shrink-0"
+            style={{ backgroundColor: char.colorHex }}
+          >
+            <ElementCrest element={char.element} color={char.accentHex} size={13} />
+          </div>
+          <span className="text-[9px] sm:text-[10px] font-semibold text-[#F5EFE2] truncate w-full text-center leading-tight">
+            {char.name.split(' ')[0]}
+          </span>
+        </button>
+      );
+    }
+
+    return (
+      <button
+        key={char.id}
+        onClick={() => {
+          onSelectChar(char);
+          onSelectStage(Math.min(5, charDone + 1));
+        }}
+        className={`flex items-center gap-1.5 rounded-lg border text-left transition-colors min-w-0 min-h-0 h-full px-1.5 py-1 overflow-hidden ${
+          active
+            ? 'bg-[#781720]/85 border-[#F0C96F]'
+            : 'bg-[#1B1614] border-white/10 hover:border-[#D4A243]/50'
+        }`}
+      >
+        <div
+          className={`rounded-md flex items-center justify-center shrink-0 border border-white/15 ${
+            layout === 'landscape' ? 'w-5 h-5' : 'w-7 h-7 xl:w-8 xl:h-8'
+          }`}
+          style={{ backgroundColor: char.colorHex }}
+        >
+          <ElementCrest
+            element={char.element}
+            color={char.accentHex}
+            size={layout === 'landscape' ? 11 : 15}
+          />
+        </div>
+        <div className="min-w-0 flex-1 overflow-hidden">
+          <div
+            className={`font-semibold text-[#F5EFE2] truncate leading-tight ${
+              layout === 'landscape' ? 'text-[9px]' : 'text-[11px] xl:text-xs'
+            }`}
+          >
+            {layout === 'landscape' ? char.name.split(' ')[0] : char.name}
+          </div>
+          <div
+            className={`text-[#C9BFA9] font-mono-tab truncate leading-tight ${
+              layout === 'landscape' ? 'text-[8px]' : 'text-[9px] xl:text-[10px]'
+            }`}
+          >
+            {charDone}/5{layout === 'desktop' ? ` · ${char.elementLabel}` : ''}
+          </div>
+        </div>
+      </button>
+    );
+  };
+
   return (
-    <div className="relative w-full h-full flex flex-col bg-[#0F0D0C] overflow-hidden">
-      {/* Compact Header */}
-      <header className="flex items-center justify-between gap-2 px-3 sm:px-5 py-1.5 sm:py-2.5 safe-pad-top safe-pad-x bg-[#15110F] border-b border-[#D4A243]/25 shrink-0">
-        <div className="flex items-center gap-2 min-w-0">
+    <div className="relative w-full h-full flex flex-col bg-[#0F0D0C] overflow-hidden select-none">
+      {/* Ultra-compact Header (fits every screen cleanly) */}
+      <header className="flex items-center justify-between gap-2 px-2.5 sm:px-4 py-1 sm:py-2 safe-pad-top safe-pad-x bg-[#15110F] border-b border-[#D4A243]/25 shrink-0">
+        <div className="flex items-center gap-1.5 min-w-0">
           <button
             onClick={onBack}
-            className="inline-flex items-center gap-1 px-2 py-1 text-xs sm:text-sm text-[#E7DDC7] hover:text-[#F0C96F] rounded-lg hover:bg-white/5 transition-colors whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1 px-1.5 py-1 text-xs text-[#E7DDC7] hover:text-[#F0C96F] rounded-lg hover:bg-white/5 transition-colors whitespace-nowrap shrink-0"
           >
             <ArrowLeft className="w-4 h-4 shrink-0" />
             <span className="hidden sm:inline">Kembali</span>
           </button>
-          <h1 className="font-display text-sm sm:text-lg font-bold text-[#F0C96F] truncate">
+          <h1 className="font-display text-xs sm:text-base font-bold text-[#F0C96F] truncate">
             Pilih Pejuang
           </h1>
         </div>
 
-        <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0 text-xs">
-          <button
-            onClick={() => setInfoOpen(true)}
-            className="lg:hidden inline-flex items-center gap-1 px-2 py-1 text-[#E7DDC7] hover:text-[#F0C96F] bg-[#1E1815] rounded-lg border border-white/10"
-            aria-label="Detail Pejuang"
-          >
-            <Info className="w-3.5 h-3.5" />
-            <span>Info</span>
-          </button>
+        <div className="flex items-center gap-1.5 shrink-0 text-[11px]">
+          {mode !== 'desktop' && (
+            <button
+              onClick={() => setInfoOpen(true)}
+              className="inline-flex items-center gap-1 px-2 py-1 text-[#E7DDC7] hover:text-[#F0C96F] bg-[#1E1815] rounded-lg border border-white/10"
+              aria-label="Detail Pejuang"
+            >
+              <Info className="w-3.5 h-3.5" />
+              <span>Info</span>
+            </button>
+          )}
           <button
             onClick={onToggleFullscreen}
             className="p-1.5 text-[#E7DDC7] hover:text-[#F0C96F] bg-[#1E1815] rounded-lg border border-white/10"
@@ -209,7 +311,7 @@ export function CharacterSelect({
           ) : !canPlay ? (
             <button
               onClick={() => onOpenAccess('buy')}
-              className="inline-flex items-center gap-1 px-2.5 py-1 bg-[#8F1D26] hover:bg-[#A6232E] text-[#F5EFE2] font-semibold rounded-lg border border-[#D4A243]/60 whitespace-nowrap"
+              className="inline-flex items-center gap-1 px-2 py-1 bg-[#8F1D26] hover:bg-[#A6232E] text-[#F5EFE2] font-semibold rounded-lg border border-[#D4A243]/60 whitespace-nowrap"
             >
               <ShoppingBag className="w-3 h-3 shrink-0" />
               <span>Beli</span>
@@ -222,31 +324,98 @@ export function CharacterSelect({
         </div>
       </header>
 
-      {/* MOBILE PORTRAIT: Fits 100% viewport with zero clipping or page scrolling */}
-      <div className="lg:hidden hidden portrait:flex flex-1 min-h-0 flex-col justify-between p-2.5 gap-2 safe-pad-x safe-pad-bottom overflow-hidden">
-        {/* Top Row: Compact 3D Showcase + Mini Stats */}
-        <div className="flex gap-2.5 h-[36%] min-h-[175px] max-h-[270px] shrink-0">
-          <div className="relative w-[50%] h-full rounded-xl overflow-hidden bg-gradient-to-b from-[#241916] via-[#171210] to-[#0F0D0C] border border-[#D4A243]/35 shrink-0">
-            <CharacterPreview3D character={selectedChar} />
-            <div className="pointer-events-none absolute top-2 left-2 flex items-center gap-1.5">
-              <ElementCrest element={selectedChar.element} color={selectedChar.accentHex} size={18} />
-              <span className="text-[10px] font-medium text-[#F5EFE2]">{selectedChar.elementLabel}</span>
+      {/* SINGLE MOUNTED LAYOUT: ZERO SCROLL, ZERO SWIPE, EXACT FULLSCREEN FIT */}
+      {mode === 'portrait' && (
+        <div className="flex-1 min-h-0 flex flex-col gap-1.5 p-2 safe-pad-x safe-pad-bottom overflow-hidden">
+          {/* Top: 3D Hero Showcase + Compact Stats (44% height) */}
+          <div className="flex-[4.4] min-h-0 flex gap-2 overflow-hidden">
+            <div className="relative w-[50%] h-full min-h-0 rounded-xl overflow-hidden bg-gradient-to-b from-[#241916] via-[#171210] to-[#0F0D0C] border border-[#D4A243]/35 shrink-0">
+              <CharacterPreview3D character={selectedChar} />
+              <div className="pointer-events-none absolute top-1.5 left-1.5 flex items-center gap-1">
+                <ElementCrest element={selectedChar.element} color={selectedChar.accentHex} size={16} />
+                <span className="text-[9px] font-medium text-[#F5EFE2]">{selectedChar.elementLabel}</span>
+              </div>
+              <div className="pointer-events-none absolute bottom-1.5 left-1.5 right-1.5">
+                <div className="font-display text-xs sm:text-sm font-bold text-[#F0C96F] leading-tight truncate">
+                  {selectedChar.name}
+                </div>
+                <div className="text-[9px] text-[#C9BFA9] font-mono-tab">
+                  {completed.length}/5 Gulungan
+                </div>
+              </div>
             </div>
-            <div className="pointer-events-none absolute bottom-2 left-2 right-2">
-              <div className="font-display text-sm font-bold text-[#F0C96F] leading-tight truncate">
+
+            <div className="flex-1 min-w-0 h-full min-h-0 flex flex-col justify-between bg-[#15110F]/75 border border-white/10 rounded-xl p-2 overflow-hidden">
+              <div className="flex flex-col gap-1 sm:gap-1.5 justify-center flex-1 min-h-0">
+                {statItems.map((s) => (
+                  <div key={s.label} className="text-[9px] sm:text-[10px]">
+                    <div className="flex justify-between text-[#C9BFA9] leading-none mb-0.5">
+                      <span>{s.label}</span>
+                      <span className="font-mono-tab text-[#F5EFE2]">{s.value}</span>
+                    </div>
+                    <div className="h-1.5 rounded-full bg-white/10 overflow-hidden">
+                      <div
+                        className="h-full rounded-full"
+                        style={{ width: `${s.value}%`, backgroundColor: s.color }}
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+              <div className="text-[9px] sm:text-[10px] text-[#C9BFA9] border-t border-white/10 pt-1 shrink-0 space-y-0.5">
+                <div className="text-[#F0C96F] font-semibold truncate">{selectedChar.jutsuName}</div>
+                <div className="truncate">{selectedChar.weaponName}</div>
+              </div>
+            </div>
+          </div>
+
+          {/* Middle: Mission Picker + Launch CTA (30% height) */}
+          <div className="flex-[3.0] min-h-0 flex flex-col justify-between gap-1 bg-[#15110F]/85 border border-white/10 rounded-xl p-2 overflow-hidden">
+            <div className="flex items-center justify-between gap-2 text-[10px] sm:text-xs shrink-0">
+              <span className="font-semibold text-[#F0C96F] truncate">
+                M{activeMission.stage}: {activeMission.title}
+              </span>
+              <span className="text-[#B8AC96] shrink-0">{activeMission.difficultyLabel}</span>
+            </div>
+            {renderMissionGrid(true)}
+            <p className="text-[9px] sm:text-[10px] text-[#C9BFA9] line-clamp-1 leading-tight">
+              {activeMission.objective}
+            </p>
+            {renderLaunchButtons(true)}
+          </div>
+
+          {/* Bottom: All 10 Heroes in fixed 5x2 grid (26% height — zero scrolling!) */}
+          <div className="flex-[2.6] min-h-0 grid grid-cols-5 grid-rows-2 gap-1 overflow-hidden">
+            {CHARACTERS.map((char) => renderHeroGridCell(char, 'portrait'))}
+          </div>
+        </div>
+      )}
+
+      {mode === 'landscape' && (
+        <div className="flex-1 min-h-0 flex flex-row gap-2 p-1.5 safe-pad-x safe-pad-bottom overflow-hidden">
+          {/* Col 1: 3D Preview */}
+          <div className="relative w-[28%] h-full min-h-0 rounded-xl overflow-hidden bg-gradient-to-b from-[#241916] via-[#171210] to-[#0F0D0C] border border-[#D4A243]/35 shrink-0">
+            <CharacterPreview3D character={selectedChar} />
+            <div className="pointer-events-none absolute top-1.5 left-1.5 flex items-center gap-1">
+              <ElementCrest element={selectedChar.element} color={selectedChar.accentHex} size={14} />
+              <span className="text-[9px] text-[#F5EFE2] font-medium">{selectedChar.elementLabel}</span>
+            </div>
+            <div className="pointer-events-none absolute bottom-1.5 left-1.5 right-1.5">
+              <div className="font-display text-xs font-bold text-[#F0C96F] leading-tight truncate">
                 {selectedChar.name}
               </div>
-              <div className="text-[10px] text-[#C9BFA9] font-mono-tab">
+              <div className="text-[9px] text-[#C9BFA9] font-mono-tab">
                 {completed.length}/5 Gulungan
               </div>
             </div>
           </div>
 
-          <div className="flex-1 min-w-0 flex flex-col justify-between py-0.5">
-            <div className="space-y-1.5">
+          {/* Col 2: Compact Stats + Mission Picker + Pinned CTA */}
+          <div className="flex-1 min-w-0 h-full min-h-0 flex flex-col justify-between gap-1 bg-[#15110F]/80 border border-white/10 rounded-xl p-2 overflow-hidden">
+            <div className="grid grid-cols-4 gap-1.5 text-[9px] shrink-0">
               {statItems.map((s) => (
-                <div key={s.label} className="text-[10px]">
-                  <div className="flex justify-between text-[#C9BFA9] mb-0.5">
+                <div key={s.label}>
+                  <div className="flex justify-between text-[#C9BFA9] leading-none mb-0.5">
                     <span>{s.label}</span>
                     <span className="font-mono-tab text-[#F5EFE2]">{s.value}</span>
                   </div>
@@ -259,163 +428,39 @@ export function CharacterSelect({
                 </div>
               ))}
             </div>
-            <div className="text-[10px] text-[#C9BFA9] border-t border-white/10 pt-1.5 space-y-0.5">
-              <div className="text-[#F0C96F] font-semibold truncate">{selectedChar.jutsuName}</div>
-              <div className="truncate">{selectedChar.weaponName}</div>
-            </div>
-          </div>
-        </div>
 
-        {/* Middle: Mission Picker + Launch Button */}
-        <div className="flex-1 min-h-0 flex flex-col justify-center gap-2.5 bg-[#15110F]/80 border border-white/10 rounded-xl p-2.5">
-          <div className="flex items-center justify-between text-[11px]">
-            <span className="font-semibold text-[#F0C96F]">Misi {activeMission.stage}: {activeMission.title}</span>
-            <span className="text-[#B8AC96] shrink-0">{activeMission.difficultyLabel}</span>
-          </div>
-          {renderMissionGrid(true)}
-          <p className="text-[11px] text-[#C9BFA9] line-clamp-2 leading-snug">
-            {activeMission.objective}
-          </p>
-          {renderLaunchButtons(true)}
-        </div>
-
-        {/* Bottom: Single-Row Swipeable 10-Hero Strip */}
-        <div className="shrink-0 overflow-x-auto pb-0.5 -mx-0.5 px-0.5">
-          <div className="flex gap-1.5 w-max">
-            {CHARACTERS.map((char) => {
-              const active = char.id === selectedChar.id;
-              const charDone = (progress.completedStages[char.id] ?? []).length;
-              return (
-                <button
-                  key={char.id}
-                  onClick={() => {
-                    onSelectChar(char);
-                    onSelectStage(Math.min(5, charDone + 1));
-                  }}
-                  className={`flex flex-col items-center justify-center w-[68px] py-1.5 px-1 rounded-lg border transition-colors shrink-0 ${
-                    active
-                      ? 'bg-[#781720]/85 border-[#F0C96F]'
-                      : 'bg-[#1B1614] border-white/10'
-                  }`}
-                >
-                  <div
-                    className="w-7 h-7 rounded-md flex items-center justify-center border border-white/15 mb-1"
-                    style={{ backgroundColor: char.colorHex }}
-                  >
-                    <ElementCrest element={char.element} color={char.accentHex} size={15} />
-                  </div>
-                  <div className="text-[10px] font-medium text-[#F5EFE2] truncate w-full text-center">
-                    {char.name.split(' ')[0]}
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      </div>
-
-      {/* MOBILE LANDSCAPE: Tight 3-column fit — zero scrolling or clipping even at 360px height */}
-      <div className="lg:hidden hidden landscape:flex flex-1 min-h-0 flex-row gap-2.5 p-2 safe-pad-x safe-pad-bottom overflow-hidden">
-        {/* Col 1: 3D Preview */}
-        <div className="relative w-[30%] h-full rounded-xl overflow-hidden bg-gradient-to-b from-[#241916] via-[#171210] to-[#0F0D0C] border border-[#D4A243]/35 shrink-0">
-          <CharacterPreview3D character={selectedChar} />
-          <div className="pointer-events-none absolute top-2 left-2 flex items-center gap-1">
-            <ElementCrest element={selectedChar.element} color={selectedChar.accentHex} size={16} />
-            <span className="text-[10px] text-[#F5EFE2] font-medium">{selectedChar.elementLabel}</span>
-          </div>
-          <div className="pointer-events-none absolute bottom-2 left-2 right-2">
-            <div className="font-display text-sm font-bold text-[#F0C96F] leading-tight truncate">
-              {selectedChar.name}
-            </div>
-            <div className="text-[10px] text-[#C9BFA9] font-mono-tab">
-              {completed.length}/5 Gulungan
-            </div>
-          </div>
-        </div>
-
-        {/* Col 2: Stats + Mission Picker + Pinned Start Button */}
-        <div className="flex-1 min-w-0 h-full flex flex-col justify-between gap-1.5 bg-[#15110F]/75 border border-white/10 rounded-xl p-2.5 overflow-hidden">
-          <div className="grid grid-cols-4 gap-2 text-[10px]">
-            {statItems.map((s) => (
-              <div key={s.label}>
-                <div className="flex justify-between text-[#C9BFA9] mb-0.5">
-                  <span>{s.label}</span>
-                  <span className="font-mono-tab text-[#F5EFE2]">{s.value}</span>
-                </div>
-                <div className="h-1.5 rounded-full bg-white/10 overflow-hidden">
-                  <div
-                    className="h-full rounded-full"
-                    style={{ width: `${s.value}%`, backgroundColor: s.color }}
-                  />
-                </div>
+            <div className="flex flex-col gap-1 min-h-0">
+              <div className="flex items-center justify-between gap-2 text-[10px] shrink-0">
+                <span className="font-semibold text-[#F0C96F] truncate">
+                  M{activeMission.stage}: {activeMission.title}
+                </span>
+                <span className="text-[#B8AC96] shrink-0">{activeMission.difficultyLabel}</span>
               </div>
-            ))}
-          </div>
-
-          <div className="space-y-1">
-            <div className="flex items-center justify-between text-[11px]">
-              <span className="font-semibold text-[#F0C96F] truncate">
-                M{activeMission.stage}: {activeMission.title}
-              </span>
-              <span className="text-[#B8AC96] shrink-0 ml-2">{activeMission.difficultyLabel}</span>
+              {renderMissionGrid(true)}
+              <p className="text-[9px] text-[#C9BFA9] truncate">
+                {activeMission.objective}
+              </p>
             </div>
-            {renderMissionGrid(true)}
-            <p className="text-[10px] text-[#C9BFA9] truncate">
-              {activeMission.objective}
-            </p>
+
+            <div className="flex items-center justify-between gap-2 shrink-0">
+              <div className="flex-1 min-w-0">{renderLaunchButtons(true)}</div>
+              <span className="hidden md:inline text-[9px] text-[#FFABA3] truncate max-w-[120px] shrink-0">
+                Boss: {selectedChar.boss.name}
+              </span>
+            </div>
           </div>
 
-          <div className="flex items-center justify-between gap-2 pt-0.5">
-            {renderLaunchButtons(true)}
-            <span className="hidden sm:inline text-[10px] text-[#FFABA3] truncate max-w-[140px]">
-              Boss: {selectedChar.boss.name}
-            </span>
-          </div>
+          {/* Col 3: All 10 Heroes in crisp 2x5 grid — ZERO vertical scrolling! */}
+          <aside className="w-[30%] max-w-[235px] h-full min-h-0 shrink-0 grid grid-cols-2 grid-rows-5 gap-1 overflow-hidden">
+            {CHARACTERS.map((char) => renderHeroGridCell(char, 'landscape'))}
+          </aside>
         </div>
+      )}
 
-        {/* Col 3: Compact 10-Hero Scrollable Sidebar */}
-        <aside className="w-[24%] max-w-[190px] h-full shrink-0 overflow-y-auto custom-scroll flex flex-col gap-1 pr-0.5">
-          {CHARACTERS.map((char) => {
-            const active = char.id === selectedChar.id;
-            const charDone = (progress.completedStages[char.id] ?? []).length;
-            return (
-              <button
-                key={char.id}
-                onClick={() => {
-                  onSelectChar(char);
-                  onSelectStage(Math.min(5, charDone + 1));
-                }}
-                className={`flex items-center gap-2 p-1.5 rounded-lg border text-left transition-colors shrink-0 ${
-                  active
-                    ? 'bg-[#781720]/80 border-[#F0C96F]'
-                    : 'bg-[#1B1614] border-white/10 hover:border-[#D4A243]/50'
-                }`}
-              >
-                <div
-                  className="w-6 h-6 rounded flex items-center justify-center shrink-0 border border-white/15"
-                  style={{ backgroundColor: char.colorHex }}
-                >
-                  <ElementCrest element={char.element} color={char.accentHex} size={13} />
-                </div>
-                <div className="min-w-0 flex-1">
-                  <div className="text-[11px] font-semibold text-[#F5EFE2] truncate leading-tight">
-                    {char.name}
-                  </div>
-                  <div className="text-[9px] text-[#C9BFA9] font-mono-tab">
-                    {char.elementLabel} · {charDone}/5
-                  </div>
-                </div>
-              </button>
-            );
-          })}
-        </aside>
-      </div>
-
-      {/* DESKTOP VIEW (>= lg) */}
-      <div className="hidden lg:flex flex-1 min-h-0 flex-row overflow-hidden">
-        <div className="flex-1 min-h-0 flex flex-row overflow-y-auto custom-scroll p-5 gap-5">
-          {/* 3D Preview Box */}
-          <div className="relative w-[46%] h-full min-h-[320px] rounded-xl overflow-hidden bg-gradient-to-b from-[#241916] via-[#171210] to-[#0F0D0C] border border-[#D4A243]/30 shrink-0">
+      {mode === 'desktop' && (
+        <div className="flex-1 min-h-0 flex flex-row gap-3 xl:gap-4 p-3 xl:p-4 overflow-hidden">
+          {/* Col 1: Full-height 3D Hero Showcase */}
+          <div className="relative w-[34%] xl:w-[37%] h-full min-h-0 rounded-xl overflow-hidden bg-gradient-to-b from-[#241916] via-[#171210] to-[#0F0D0C] border border-[#D4A243]/35 shrink-0">
             <CharacterPreview3D character={selectedChar} />
             <div className="pointer-events-none absolute top-3 left-3 flex items-center gap-2">
               <ElementCrest element={selectedChar.element} color={selectedChar.accentHex} size={22} />
@@ -424,135 +469,98 @@ export function CharacterSelect({
               </span>
             </div>
             <div className="pointer-events-none absolute bottom-3 left-3 right-3 flex items-end justify-between gap-2">
-              <div>
-                <h2 className="font-display text-2xl font-bold text-[#F0C96F] leading-tight">
+              <div className="min-w-0">
+                <h2 className="font-display text-xl xl:text-2xl font-bold text-[#F0C96F] leading-tight truncate">
                   {selectedChar.name}
                 </h2>
-                <p className="text-xs text-[#C9BFA9]">{selectedChar.title}</p>
+                <p className="text-xs text-[#C9BFA9] truncate">{selectedChar.title}</p>
               </div>
-              <div className="text-right font-mono-tab text-xs text-[#F0C96F] whitespace-nowrap">
+              <div className="text-right font-mono-tab text-xs text-[#F0C96F] whitespace-nowrap shrink-0">
                 {completed.length}/5 Gulungan
               </div>
             </div>
           </div>
 
-          {/* Story, Skills, Stats, Mission Picker */}
-          <div className="flex-1 min-w-0 flex flex-col gap-4 justify-between">
-            <div className="space-y-4">
-              <p className="text-sm text-[#DDD2BD] leading-relaxed">
-                {selectedChar.introStory}
-              </p>
+          {/* Col 2: Balanced No-Scroll Story / Stats / Skills / Missions / CTA */}
+          <div className="flex-1 min-w-0 h-full min-h-0 flex flex-col justify-between gap-2 overflow-hidden bg-[#15110F]/70 border border-white/10 rounded-xl p-3 xl:p-4">
+            <p className="text-xs xl:text-sm text-[#DDD2BD] leading-snug line-clamp-3 shrink-0">
+              {selectedChar.introStory}
+            </p>
 
-              <div className="grid grid-cols-2 gap-x-5 gap-y-2 text-xs">
-                {statItems.map((s) => (
-                  <div key={s.label}>
-                    <div className="flex justify-between text-[#C9BFA9] mb-1">
-                      <span>{s.label}</span>
-                      <span className="font-mono-tab text-[#F5EFE2]">{s.value}</span>
-                    </div>
-                    <div className="h-1.5 rounded-full bg-white/10 overflow-hidden">
-                      <div
-                        className="h-full rounded-full transition-all duration-300"
-                        style={{ width: `${s.value}%`, backgroundColor: s.color }}
-                      />
-                    </div>
+            <div className="grid grid-cols-2 gap-x-4 gap-y-1.5 text-[11px] shrink-0">
+              {statItems.map((s) => (
+                <div key={s.label}>
+                  <div className="flex justify-between text-[#C9BFA9] mb-0.5 leading-none">
+                    <span>{s.label}</span>
+                    <span className="font-mono-tab text-[#F5EFE2]">{s.value}</span>
                   </div>
-                ))}
-              </div>
+                  <div className="h-1.5 rounded-full bg-white/10 overflow-hidden">
+                    <div
+                      className="h-full rounded-full transition-all duration-300"
+                      style={{ width: `${s.value}%`, backgroundColor: s.color }}
+                    />
+                  </div>
+                </div>
+              ))}
+            </div>
 
-              <div className="grid grid-cols-2 gap-3 pt-2 border-t border-white/10 text-xs">
-                <div>
-                  <div className="flex items-center gap-1.5 text-[#F0C96F] font-semibold mb-0.5">
-                    <Swords className="w-3.5 h-3.5 shrink-0" />
-                    <span>{selectedChar.weaponName}</span>
-                  </div>
-                  <p className="text-[#B8AC96]">Kombo jarak dekat, Serbu, asap, dash & 10 pos penjagaan.</p>
+            <div className="grid grid-cols-2 gap-2 pt-2 border-t border-white/10 text-[11px] min-h-0 overflow-hidden">
+              <div className="min-w-0 overflow-hidden">
+                <div className="flex items-center gap-1 text-[#F0C96F] font-semibold mb-0.5 truncate">
+                  <Swords className="w-3 h-3 shrink-0" />
+                  <span className="truncate">{selectedChar.weaponName}</span>
                 </div>
-                <div>
-                  <div className="flex items-center gap-1.5 text-[#F0C96F] font-semibold mb-0.5">
-                    <Sparkles className="w-3.5 h-3.5 shrink-0" />
-                    <span>Jutsu: {selectedChar.jutsuName}</span>
-                  </div>
-                  <p className="text-[#B8AC96]">{selectedChar.jutsuDesc}</p>
-                </div>
-                <div>
-                  <div className="flex items-center gap-1.5 text-[#F0C96F] font-semibold mb-0.5">
-                    <Shield className="w-3.5 h-3.5 shrink-0" />
-                    <span>Ultimate: {selectedChar.ultimateName}</span>
-                  </div>
-                  <p className="text-[#B8AC96]">{selectedChar.ultimateDesc}</p>
-                </div>
-                <div>
-                  <div className="flex items-center gap-1.5 text-[#E06C65] font-semibold mb-0.5">
-                    <Skull className="w-3.5 h-3.5 shrink-0" />
-                    <span>Boss: {selectedChar.boss.name}</span>
-                  </div>
-                  <p className="text-[#B8AC96]">{selectedChar.boss.description}</p>
-                </div>
-              </div>
-
-              <div className="pt-2 border-t border-white/10">
-                <div className="flex items-center justify-between mb-2">
-                  <span className="text-xs font-semibold text-[#F0C96F]">
-                    Pilih Misi (5 Gulungan Pusaka)
-                  </span>
-                  <span className="text-[11px] text-[#B8AC96]">
-                    {activeMission.difficultyLabel}
-                  </span>
-                </div>
-                {renderMissionGrid(false)}
-                <p className="text-xs text-[#C9BFA9] mt-2">
-                  <strong className="text-[#F5EFE2]">{activeMission.title}:</strong>{' '}
-                  {activeMission.objective}
+                <p className="text-[#B8AC96] leading-snug line-clamp-2">
+                  Kombo jarak dekat, Serbu, asap, dash & 10 pos penjagaan.
                 </p>
+              </div>
+              <div className="min-w-0 overflow-hidden">
+                <div className="flex items-center gap-1 text-[#F0C96F] font-semibold mb-0.5 truncate">
+                  <Sparkles className="w-3 h-3 shrink-0" />
+                  <span className="truncate">Jutsu: {selectedChar.jutsuName}</span>
+                </div>
+                <p className="text-[#B8AC96] leading-snug line-clamp-2">{selectedChar.jutsuDesc}</p>
+              </div>
+              <div className="min-w-0 overflow-hidden">
+                <div className="flex items-center gap-1 text-[#F0C96F] font-semibold mb-0.5 truncate">
+                  <Shield className="w-3 h-3 shrink-0" />
+                  <span className="truncate">Ultimate: {selectedChar.ultimateName}</span>
+                </div>
+                <p className="text-[#B8AC96] leading-snug line-clamp-2">{selectedChar.ultimateDesc}</p>
+              </div>
+              <div className="min-w-0 overflow-hidden">
+                <div className="flex items-center gap-1 text-[#E06C65] font-semibold mb-0.5 truncate">
+                  <Skull className="w-3 h-3 shrink-0" />
+                  <span className="truncate">Boss: {selectedChar.boss.name}</span>
+                </div>
+                <p className="text-[#B8AC96] leading-snug line-clamp-2">{selectedChar.boss.description}</p>
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-3 pt-2">
+            <div className="pt-2 border-t border-white/10 shrink-0 space-y-1.5">
+              <div className="flex items-center justify-between gap-2 text-[11px]">
+                <span className="font-semibold text-[#F0C96F] truncate">
+                  Misi {activeMission.stage}: {activeMission.title}
+                </span>
+                <span className="text-[#B8AC96] shrink-0">{activeMission.difficultyLabel}</span>
+              </div>
+              {renderMissionGrid(false)}
+              <p className="text-[11px] text-[#C9BFA9] line-clamp-1">
+                {activeMission.objective}
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
               {renderLaunchButtons(false)}
             </div>
           </div>
-        </div>
 
-        <aside className="w-[270px] xl:w-[300px] shrink-0 bg-[#14100F] border-l border-[#D4A243]/20 overflow-y-auto custom-scroll p-3">
-          <div className="grid grid-cols-1 gap-2">
-            {CHARACTERS.map((char) => {
-              const active = char.id === selectedChar.id;
-              const charDone = (progress.completedStages[char.id] ?? []).length;
-              return (
-                <button
-                  key={char.id}
-                  onClick={() => {
-                    onSelectChar(char);
-                    onSelectStage(Math.min(5, charDone + 1));
-                  }}
-                  className={`flex items-center gap-2.5 p-2.5 rounded-lg border text-left transition-colors ${
-                    active
-                      ? 'bg-[#781720]/75 border-[#F0C96F]'
-                      : 'bg-[#1B1614] border-white/10 hover:border-[#D4A243]/50'
-                  }`}
-                >
-                  <div
-                    className="w-9 h-9 rounded-lg flex items-center justify-center shrink-0 border border-white/15"
-                    style={{ backgroundColor: char.colorHex }}
-                  >
-                    <ElementCrest element={char.element} color={char.accentHex} size={20} />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="text-xs font-semibold text-[#F5EFE2] truncate">
-                      {char.name}
-                    </div>
-                    <div className="text-[11px] text-[#C9BFA9] truncate">
-                      {char.elementLabel} ·{' '}
-                      <span className="font-mono-tab">{charDone}/5</span>
-                    </div>
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-        </aside>
-      </div>
+          {/* Col 3: All 10 Heroes in exact 2x5 grid — ZERO scrolling at any laptop/desktop size! */}
+          <aside className="w-[260px] xl:w-[300px] h-full min-h-0 shrink-0 grid grid-cols-2 grid-rows-5 gap-1.5 overflow-hidden">
+            {CHARACTERS.map((char) => renderHeroGridCell(char, 'desktop'))}
+          </aside>
+        </div>
+      )}
 
       {/* Mobile Info Overlay (Story / Skills / Boss) */}
       {infoOpen && (
