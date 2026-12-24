@@ -1,0 +1,6 @@
+{
+  "name": "Pejuang Tanah Java",
+  "description": "Game aksi-petualangan 3D sinematik berlatar Nusantara pra-kemerdekaan dengan 10 pejuang elemen ninja, 5 misi gulungan pusaka per karakter, dan 10 raja musuh.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,214 @@
+import { useEffect, useRef } from 'react';
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import type { CharacterDefinition } from '../types/game';
+import { createHeroModel } from '../game/models';
+
+function isSoftwareWebGL(): boolean {
+  try {
+    const gl = document.createElement('canvas').getContext('webgl2');
+    if (!gl) return true;
+    const ext = gl.getExtension('WEBGL_debug_renderer_info');
+    const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
+    const gpu = String(gl.getParameter(param));
+    gl.getExtension('WEBGL_lose_context')?.loseContext();
+    return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+  } catch {
+    return true;
+  }
+}
+
+interface CharacterPreview3DProps {
+  character: CharacterDefinition;
+  className?: string;
+}
+
+export function CharacterPreview3D({ character, className = '' }: CharacterPreview3DProps) {
+  const mountRef = useRef<HTMLDivElement>(null);
+  const heroGroupRef = useRef<THREE.Group | null>(null);
+  const ringMatRef = useRef<THREE.MeshBasicMaterial | null>(null);
+  const sceneRef = useRef<THREE.Scene | null>(null);
+  const charRef = useRef<CharacterDefinition>(character);
+  charRef.current = character;
+
+  useEffect(() => {
+    const container = mountRef.current;
+    if (!container) return;
+
+    const software = isSoftwareWebGL();
+    const renderer = new THREE.WebGLRenderer({
+      antialias: !software,
+      alpha: true,
+      powerPreference: 'high-performance',
+    });
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.15;
+    renderer.setPixelRatio(software ? 1 : Math.min(window.devicePixelRatio || 1, 2));
+    const w = container.clientWidth || 320;
+    const h = container.clientHeight || 300;
+    renderer.setSize(w, h);
+    container.innerHTML = '';
+    container.appendChild(renderer.domElement);
+
+    const scene = new THREE.Scene();
+    sceneRef.current = scene;
+
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    pmrem.dispose();
+
+    const camera = new THREE.PerspectiveCamera(36, w / Math.max(1, h), 0.1, 40);
+    camera.position.set(0, 1.85, 5.4);
+    camera.lookAt(0, 1.12, 0);
+
+    const hemi = new THREE.HemisphereLight(0xf7ead0, 0x261a14, 1.0);
+    scene.add(hemi);
+    const key = new THREE.DirectionalLight(0xffcf88, 2.2);
+    key.position.set(4, 6, 4);
+    scene.add(key);
+    const rim = new THREE.DirectionalLight(0xd4a243, 1.1);
+    rim.position.set(-4, 4, -4);
+    scene.add(rim);
+
+    // Ornate Nusantara pedestal
+    const ped = new THREE.Mesh(
+      new THREE.CylinderGeometry(1.35, 1.55, 0.24, 24),
+      new THREE.MeshStandardMaterial({ color: 0x221b18, roughness: 0.72, metalness: 0.25 }),
+    );
+    ped.position.y = -0.12;
+    scene.add(ped);
+
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: charRef.current.colorAccent,
+      transparent: true,
+      opacity: 0.65,
+      side: THREE.DoubleSide,
+    });
+    ringMatRef.current = ringMat;
+    const pedRing = new THREE.Mesh(new THREE.RingGeometry(1.18, 1.32, 32), ringMat);
+    pedRing.rotation.x = -Math.PI / 2;
+    pedRing.position.y = 0.02;
+    scene.add(pedRing);
+
+    const initial = createHeroModel(charRef.current);
+    heroGroupRef.current = initial.root;
+    scene.add(initial.root);
+
+    let frameId = 0;
+    let disposed = false;
+    let angle = 0.35;
+    let last = performance.now();
+
+    const afterDraw = (cb: () => void) => {
+      const gl = renderer.getContext() as WebGL2RenderingContext;
+      if (!gl || typeof gl.fenceSync !== 'function') {
+        frameId = window.setTimeout(cb, 90);
+        return;
+      }
+      const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+      gl.flush();
+      const poll = () => {
+        if (disposed) {
+          if (sync) gl.deleteSync(sync);
+          return;
+        }
+        const st = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
+        if (st === gl.UNSIGNALED) frameId = window.setTimeout(poll, 8);
+        else {
+          if (sync) gl.deleteSync(sync);
+          frameId = window.setTimeout(cb, 90);
+        }
+      };
+      frameId = window.setTimeout(poll, 8);
+    };
+
+    const disposeGroup = (obj: THREE.Object3D) => {
+      obj.traverse((child) => {
+        if (child instanceof THREE.Mesh) {
+          child.geometry.dispose();
+          if (Array.isArray(child.material)) {
+            child.material.forEach((m) => m.dispose());
+          } else {
+            child.material.dispose();
+          }
+        }
+      });
+    };
+
+    let contextLost = false;
+    const onLost = (e: Event) => {
+      e.preventDefault();
+      contextLost = true;
+    };
+    const onRestored = () => {
+      contextLost = false;
+    };
+    renderer.domElement.addEventListener('webglcontextlost', onLost);
+    renderer.domElement.addEventListener('webglcontextrestored', onRestored);
+
+    const tick = () => {
+      if (disposed) return;
+      const now = performance.now();
+      const dt = Math.min(0.05, (now - last) / 1000);
+      last = now;
+      if (!contextLost) {
+        angle += dt * 0.68;
+        if (heroGroupRef.current) {
+          heroGroupRef.current.rotation.y = angle;
+        }
+        renderer.render(scene, camera);
+      }
+      if (software) afterDraw(tick);
+      else frameId = requestAnimationFrame(tick);
+    };
+    tick();
+
+    const onResize = () => {
+      const nw = container.clientWidth || 320;
+      const nh = container.clientHeight || 300;
+      camera.aspect = nw / Math.max(1, nh);
+      camera.updateProjectionMatrix();
+      renderer.setSize(nw, nh);
+    };
+    window.addEventListener('resize', onResize);
+
+    return () => {
+      disposed = true;
+      cancelAnimationFrame(frameId);
+      clearTimeout(frameId);
+      window.removeEventListener('resize', onResize);
+      renderer.domElement.removeEventListener('webglcontextlost', onLost);
+      renderer.domElement.removeEventListener('webglcontextrestored', onRestored);
+      if (heroGroupRef.current) disposeGroup(heroGroupRef.current);
+      disposeGroup(ped);
+      disposeGroup(pedRing);
+      scene.environment?.dispose();
+      renderer.dispose();
+      container.innerHTML = '';
+    };
+  }, []);
+
+  useEffect(() => {
+    const scene = sceneRef.current;
+    if (!scene) return;
+    if (heroGroupRef.current) {
+      scene.remove(heroGroupRef.current);
+      heroGroupRef.current.traverse((child) => {
+        if (child instanceof THREE.Mesh) {
+          child.geometry.dispose();
+          if (Array.isArray(child.material)) child.material.forEach((m) => m.dispose());
+          else child.material.dispose();
+        }
+      });
+    }
+    const rebuilt = createHeroModel(character);
+    heroGroupRef.current = rebuilt.root;
+    scene.add(rebuilt.root);
+    if (ringMatRef.current) {
+      ringMatRef.current.color.setHex(character.colorAccent);
+    }
+  }, [character]);
+
+  return <div ref={mountRef} className={`w-full h-full ${className}`} />;
+}

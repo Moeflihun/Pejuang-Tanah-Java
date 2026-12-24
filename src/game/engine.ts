@@ -1,0 +1,2273 @@
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import type {
+  CharacterDefinition,
+  EngineActionTriggers,
+  GraphicsQuality,
+  HudSnapshot,
+  MiniMapBlip,
+  MissionDefinition,
+} from '../types/game';
+import { sfx } from '../lib/audio';
+import {
+  buildArenaEnvironment,
+  FIELD_NORTH_Z,
+  FIELD_SOUTH_Z,
+  getGroundHeightAt,
+  getPathCenterX,
+  getPostCenterZ,
+  getPostNorthZ,
+  getPostNumberAtZ,
+  getWorldXBoundsAtZ,
+  getZoneInfoForPost,
+  POST_COUNT,
+  POST_SPACING,
+  type BuiltEnvironment,
+} from './environments';
+import { WeatherSystem } from './weather';
+import { createSkyDomeTexture } from './textures';
+import {
+  createBossModel,
+  createGuardModel,
+  createHeroModel,
+  createScrollModel,
+  type ArticulatedFighter,
+} from './models';
+
+export interface EngineCallbacks {
+  onHudUpdate: (snap: HudSnapshot) => void;
+  onStageClear: (result: { score: number; elapsed: number; isFinalStage: boolean }) => void;
+  onGameOver: (result: { score: number; elapsed: number }) => void;
+  onWebglLost: (lost: boolean) => void;
+  onPrefsChange?: (prefs: { cameraZoom?: number; graphicsQuality?: GraphicsQuality }) => void;
+}
+
+interface EnemyEntity {
+  id: number;
+  postNumber: number; // 1..10
+  kind: 'melee' | 'ranged' | 'elite' | 'mini_boss' | 'boss';
+  model: ArticulatedFighter;
+  pos: THREE.Vector3;
+  vel: THREE.Vector3;
+  yaw: number;
+  hp: number;
+  maxHp: number;
+  shield: number;
+  maxShield: number;
+  shieldRegenTimer: number;
+  shieldFlash: number;
+  damage: number;
+  speed: number;
+  radius: number;
+  attackCooldown: number;
+  attackInterval: number;
+  shotCooldown: number;
+  shotInterval: number;
+  shotCount: number; // fan projectile count for Raja/Boss, 1 for ranged guard
+  flankAngle: number;
+  state: 'chase' | 'windup' | 'recover' | 'stagger';
+  stateTimer: number;
+  hitFlash: number;
+  snareTimer: number;
+  telegraphRing?: THREE.Mesh;
+  telegraphTarget: THREE.Vector3;
+  name: string;
+  title: string;
+  attackName: string;
+}
+
+interface Projectile {
+  mesh: THREE.Mesh;
+  pos: THREE.Vector3;
+  vel: THREE.Vector3;
+  life: number;
+  damage: number;
+  radius: number;
+  spin: number;
+}
+
+interface Particle {
+  mesh: THREE.Mesh;
+  vel: THREE.Vector3;
+  life: number;
+  maxLife: number;
+  scale0: number;
+  gravity: number;
+}
+
+interface EffectRing {
+  mesh: THREE.Mesh;
+  life: number;
+  maxLife: number;
+  startScale: number;
+  endScale: number;
+}
+
+interface ShadowClone {
+  model: ArticulatedFighter;
+  pos: THREE.Vector3;
+  yaw: number;
+  life: number;
+  attackTimer: number;
+}
+
+interface PillarEffect {
+  mesh: THREE.Mesh;
+  life: number;
+  maxLife: number;
+  targetY: number;
+}
+
+interface PostWaveState {
+  remainingGuards: number;
+  bossSpawned: boolean;
+  bossAlive: boolean;
+  maxActiveGuards: number;
+  spawnTimer: number;
+  totalEntities: number;
+  defeatedEntities: number;
+}
+
+const _v1 = new THREE.Vector3();
+const _v2 = new THREE.Vector3();
+const _v3 = new THREE.Vector3();
+const _camGoal = new THREE.Vector3();
+const _camLook = new THREE.Vector3();
+
+function detectSoftwareGl(): boolean {
+  try {
+    const gl = document.createElement('canvas').getContext('webgl2');
+    if (!gl) return true;
+    const ext = gl.getExtension('WEBGL_debug_renderer_info');
+    const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
+    const gpu = String(gl.getParameter(param));
+    gl.getExtension('WEBGL_lose_context')?.loseContext();
+    return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+  } catch {
+    return true;
+  }
+}
+
+export class PejuangEngine {
+  private container: HTMLElement;
+  private callbacks: EngineCallbacks;
+  private character: CharacterDefinition;
+  private mission: MissionDefinition;
+
+  private renderer: THREE.WebGLRenderer;
+  private scene: THREE.Scene;
+  private camera: THREE.PerspectiveCamera;
+  private isSoftwareGl: boolean;
+  private env: BuiltEnvironment | null = null;
+  private weather: WeatherSystem | null = null;
+  private currentWeatherPost = 1;
+  private _fogColTarget = new THREE.Color();
+  private _sunColTarget = new THREE.Color();
+  private _hemiSkyTarget = new THREE.Color();
+  private _hemiGndTarget = new THREE.Color();
+  private maxAniso = 1;
+
+  private frameId = 0;
+  private disposed = false;
+  private contextLost = false;
+  private lastTime = 0;
+  private hudTimer = 0;
+  private clockTime = 0;
+  private graphicsQuality: GraphicsQuality = 'seimbang';
+  private userZoom = 1.0;
+  private userZoomCurrent = 1.0;
+  private pinchDist: number | null = null;
+  private bossShotMat = new THREE.MeshBasicMaterial({ color: 0xff453a });
+  private miniBossShotMat = new THREE.MeshBasicMaterial({ color: 0xff9f29 });
+  private guardShotMat = new THREE.MeshBasicMaterial({ color: 0xf5c84c });
+
+  // Game phase
+  private phase: HudSnapshot['phase'] = 'playing';
+  private elapsed = 0;
+  private score = 0;
+  private hitstop = 0;
+  private shakeAmp = 0;
+  private cameraZoomTimer = 0;
+
+  // 10-Post Sequential Guard Progression with dynamic reinforcement waves
+  private currentPost = 1; // 1..10
+  private postStates: ('done' | 'active' | 'locked')[] = Array.from(
+    { length: POST_COUNT },
+    (_, i) => (i === 0 ? 'active' : 'locked'),
+  );
+  private postWaves = new Map<number, PostWaveState>();
+  private postClearedFlags = new Set<number>();
+  private blockedWarnCooldown = 0;
+
+  // Player state
+  private playerModel: ArticulatedFighter;
+  private pPos = new THREE.Vector3(0, 0, FIELD_SOUTH_Z - 6);
+  private pVel = new THREE.Vector3();
+  private pYaw = Math.PI;
+  private pHp = 220;
+  private pMaxHp = 220;
+  private pChakra = 90;
+  private pMaxChakra = 100;
+  private jumpsUsed = 0;
+  private coyoteTimer = 0;
+  private grounded = true;
+  private invulnTimer = 0;
+  private pHitFlash = 0;
+  private combo = 0;
+  private comboTimer = 0;
+  private attackStep = 0;
+  private attackTimer = 0;
+  private attackResetTimer = 0;
+  private rushActiveTimer = 0;
+  private dashTimer = 0;
+  private dashDir = new THREE.Vector3(0, 0, -1);
+
+  // Cooldowns & buffs
+  private cdRush = 0; // Replaces ranged shuriken with close-range Ninja Rush Flurry!
+  private cdJutsu = 0;
+  private cdUltimate = 0;
+  private cdDash = 0;
+  private buffLabel = '';
+  private buffTimer = 0;
+  private giantScale = 1;
+  private shieldFactor = 1;
+  private speedFactor = 1;
+  private stealthTimer = 0;
+
+  // Banner callout
+  private bannerText = '';
+  private bannerSub = '';
+  private bannerTimer = 0;
+
+  // Entities
+  private enemies: EnemyEntity[] = [];
+  private nextEnemyId = 1;
+  private totalEnemiesAllPosts = 0;
+  private defeatedEnemiesAll = 0;
+  private projectiles: Projectile[] = []; // ONLY Raja/Boss energy shots!
+  private particles: Particle[] = [];
+  private rings: EffectRing[] = [];
+  private pillars: PillarEffect[] = [];
+  private clones: ShadowClone[] = [];
+  private slashArc: THREE.Mesh;
+  private slashTimer = 0;
+
+  // Scroll (spawns at Pos 10 after final boss + wave cleared)
+  private scrollMesh: THREE.Group | null = null;
+  private scrollPos = new THREE.Vector3(0, 0, getPostCenterZ(POST_COUNT));
+  private scrollSpawned = false;
+  private scrollCollected = false;
+
+  // Shared geometries
+  private particleGeo = new THREE.BoxGeometry(0.26, 0.26, 0.26);
+  private bossShotGeo = new THREE.OctahedronGeometry(0.42, 1);
+  private pillarGeo = new THREE.CylinderGeometry(0.55, 0.85, 4.4, 7);
+
+  // Inputs
+  private keys = new Set<string>();
+  private touchMove = { x: 0, y: 0 };
+  private triggers: EngineActionTriggers = {
+    jump: false,
+    attack: false,
+    shuriken: false, // Now mapped to close-range Ninja Rush Flurry Strike!
+    jutsu: false,
+    ultimate: false,
+    dash: false,
+    smoke: false,
+  };
+
+  private camCurrentPos = new THREE.Vector3(0, 13.5, FIELD_SOUTH_Z + 12);
+  private camCurrentLook = new THREE.Vector3(0, 1.8, FIELD_SOUTH_Z - 10);
+
+  constructor(
+    container: HTMLElement,
+    character: CharacterDefinition,
+    mission: MissionDefinition,
+    callbacks: EngineCallbacks,
+    initialPrefs?: { graphicsQuality?: GraphicsQuality; cameraZoom?: number },
+  ) {
+    this.container = container;
+    this.character = character;
+    this.mission = mission;
+    this.callbacks = callbacks;
+    this.graphicsQuality = initialPrefs?.graphicsQuality ?? 'seimbang';
+    this.userZoom = THREE.MathUtils.clamp(initialPrefs?.cameraZoom ?? 1.0, 0.58, 1.65);
+    this.userZoomCurrent = this.userZoom;
+
+    this.isSoftwareGl = detectSoftwareGl();
+    const isHemat = this.graphicsQuality === 'hemat';
+    const dprCap = isHemat ? 1 : this.graphicsQuality === 'seimbang' ? 1.5 : 2;
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: !this.isSoftwareGl && !isHemat,
+      powerPreference: isHemat ? 'low-power' : 'high-performance',
+      preserveDrawingBuffer: false,
+      failIfMajorPerformanceCaveat: false,
+    });
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.1;
+    this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, dprCap));
+    this.renderer.shadowMap.enabled = !this.isSoftwareGl && !isHemat;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.maxAniso = isHemat ? 1 : Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
+
+    const w = container.clientWidth || window.innerWidth;
+    const h = container.clientHeight || window.innerHeight;
+    this.renderer.setSize(w, h);
+    container.innerHTML = '';
+    container.appendChild(this.renderer.domElement);
+
+    this.scene = new THREE.Scene();
+    this.camera = new THREE.PerspectiveCamera(56, w / Math.max(1, h), 0.2, 320);
+
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    pmrem.dispose();
+
+    this.env = buildArenaEnvironment(this.scene, mission.biome, this.maxAniso, this.isSoftwareGl);
+    this.weather = new WeatherSystem(this.scene, this.isSoftwareGl);
+    this.currentWeatherPost = 1;
+
+    // Higher durability for extended ~5-minute-style multi-wave melee brawls per post
+    this.pMaxHp = 220 + Math.round(character.stats.defense * 1.15);
+    this.pHp = this.pMaxHp;
+    this.pMaxChakra = 100;
+    this.pChakra = 90;
+
+    this.playerModel = createHeroModel(character);
+    this.playerModel.root.position.copy(this.pPos);
+    this.playerModel.root.rotation.y = this.pYaw;
+    this.scene.add(this.playerModel.root);
+
+    const arcGeo = new THREE.RingGeometry(1.25, 2.75, 18, 1, -Math.PI * 0.45, Math.PI * 0.9);
+    const arcMat = new THREE.MeshBasicMaterial({
+      color: character.colorAccent,
+      transparent: true,
+      opacity: 0,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    this.slashArc = new THREE.Mesh(arcGeo, arcMat);
+    this.slashArc.rotation.x = -Math.PI / 2;
+    this.scene.add(this.slashArc);
+
+    // Initialize wave quotas for all 10 posts
+    // Large escalating waves so each post is an intense sustained melee battle!
+    for (let p = 1; p <= POST_COUNT; p++) {
+      const totalGuards = 18 + (p - 1) * 3; // Pos 1: 18 guards -> Pos 10: 45 guards + Boss!
+      const maxActiveGuards = Math.min(11, 7 + Math.floor(p / 2)); // 7..11 concurrent melee fighters for smooth 60fps
+      this.postWaves.set(p, {
+        remainingGuards: totalGuards,
+        bossSpawned: false,
+        bossAlive: false,
+        maxActiveGuards,
+        spawnTimer: 0,
+        totalEntities: totalGuards + 1, // +1 Raja Pos / Boss on EVERY post!
+        defeatedEntities: 0,
+      });
+      this.totalEnemiesAllPosts += totalGuards + 1;
+    }
+
+    // Activate Pos 1 immediately (spawn initial wave + Pos 1 Raja)
+    this.populatePost(1, true);
+    // Pre-stage visual vanguard inside locked Pos 2 behind the gate
+    const p2z = getPostCenterZ(2);
+    const p2cx = getPathCenterX(p2z);
+    this.spawnSingleGuard(2, 'melee', p2cx - 6, p2z + 8);
+    this.spawnSingleGuard(2, 'ranged', p2cx + 6, p2z + 8);
+    this.spawnPostRaja(2);
+
+    this.showBanner(
+      'Pos 1/10: Lembah Hijau',
+      'Cuaca: Cerah Panas · Kalahkan penjaga & Raja Pos 1!',
+      3.5,
+    );
+
+    window.addEventListener('resize', this.handleResize);
+    window.addEventListener('keydown', this.handleKeyDown, { passive: false });
+    window.addEventListener('keyup', this.handleKeyUp);
+    window.addEventListener('blur', this.handleBlur);
+    document.addEventListener('visibilitychange', this.handleVisibility);
+    this.renderer.domElement.addEventListener('wheel', this.handleWheel, { passive: false });
+    this.renderer.domElement.addEventListener('touchstart', this.handleTouchStart, { passive: true });
+    this.renderer.domElement.addEventListener('touchmove', this.handleTouchMove, { passive: false });
+    this.renderer.domElement.addEventListener('touchend', this.handleTouchEnd, { passive: true });
+    this.renderer.domElement.addEventListener('webglcontextlost', this.handleContextLost);
+    this.renderer.domElement.addEventListener('webglcontextrestored', this.handleContextRestored);
+
+    if (!this.isSoftwareGl) {
+      this.renderer.compile(this.scene, this.camera);
+    }
+
+    this.lastTime = performance.now();
+    this.emitHud();
+    this.scheduleNextFrame();
+  }
+
+  private getPostLabel(post: number): string {
+    const labels = [
+      'Pos Patroli Awal',
+      'Pos Pengintai',
+      'Pos Tombak',
+      'Pos Barikade',
+      'Pos Komandan Tengah',
+      'Pos Penjagaan Dalam',
+      'Pos Pasukan Elit',
+      'Pos Benteng Gada',
+      'Pos Pengawal Terakhir',
+      'Pos Bos Penjaga Terakhir',
+    ];
+    return labels[post - 1] ?? `Pos ${post}`;
+  }
+
+  private pickGuardVariant(post: number): 'melee' | 'ranged' | 'elite' {
+    const r = Math.random();
+    if (post <= 2) return r < 0.7 ? 'melee' : 'ranged'; // 'ranged' model is now Spear melee brawler!
+    if (post <= 5) return r < 0.45 ? 'melee' : r < 0.8 ? 'ranged' : 'elite';
+    return r < 0.3 ? 'melee' : r < 0.62 ? 'ranged' : 'elite';
+  }
+
+  private spawnSingleGuard(
+    postNumber: number,
+    variant: 'melee' | 'ranged' | 'elite',
+    customX?: number,
+    customZ?: number,
+  ): void {
+    const wave = this.postWaves.get(postNumber);
+    if (!wave || wave.remainingGuards <= 0) return;
+    wave.remainingGuards -= 1;
+
+    const centerZ = getPostCenterZ(postNumber);
+    const stageMult = 1 + (this.mission.stage - 1) * 0.14;
+    const postMult = (0.85 + (postNumber - 1) * 0.16) * stageMult;
+    const speedBoost = 1 + (postNumber - 1) * 0.04;
+    const cdScale = Math.max(0.58, 1.0 - (postNumber - 1) * 0.04);
+
+    // Spawn inside the winding path bounds of this post
+    const z =
+      customZ !== undefined
+        ? customZ
+        : centerZ + (Math.random() - 0.5) * 20;
+    const clampedZ = THREE.MathUtils.clamp(z, getPostNorthZ(postNumber) + 2.8, FIELD_SOUTH_Z - 3);
+    const bounds = getWorldXBoundsAtZ(clampedZ);
+    const edgeSide = Math.random();
+    const x =
+      customX !== undefined
+        ? customX
+        : edgeSide < 0.38
+          ? bounds.minX + 3.5 + Math.random() * 6
+          : edgeSide < 0.76
+            ? bounds.maxX - 3.5 - Math.random() * 6
+            : bounds.centerX + (Math.random() - 0.5) * (bounds.halfW * 1.4);
+    const clampedX = THREE.MathUtils.clamp(x, bounds.minX + 2.2, bounds.maxX - 2.2);
+
+    const model = createGuardModel(variant);
+    const pos = new THREE.Vector3(clampedX, getGroundHeightAt(clampedX, clampedZ), clampedZ);
+    model.root.position.copy(pos);
+    this.scene.add(model.root);
+
+    // Active aggressive guards with faster attacks; 'ranged' variant keeps distance & shoots bolts!
+    const baseHp = variant === 'elite' ? 205 : variant === 'ranged' ? 135 : 130;
+    const baseDmg = variant === 'elite' ? 14 : variant === 'ranged' ? 10 : 10;
+    const baseSpd = variant === 'elite' ? 5.6 : variant === 'ranged' ? 5.0 : 5.4;
+    const baseInterval = variant === 'elite' ? 1.05 : variant === 'ranged' ? 1.25 : 1.1;
+    const isShooter = variant === 'ranged';
+
+    this.enemies.push({
+      id: this.nextEnemyId++,
+      postNumber,
+      kind: variant,
+      model,
+      pos,
+      vel: new THREE.Vector3(),
+      yaw: 0,
+      hp: Math.round(baseHp * postMult),
+      maxHp: Math.round(baseHp * postMult),
+      shield: 0,
+      maxShield: 0,
+      shieldRegenTimer: 0,
+      shieldFlash: 0,
+      damage: Math.round(baseDmg * (0.85 + postNumber * 0.08) * stageMult),
+      speed: baseSpd * speedBoost,
+      radius: variant === 'elite' ? 1.08 : 0.9,
+      attackCooldown: 0.35 + Math.random() * 0.65,
+      attackInterval: baseInterval * cdScale,
+      shotCooldown: isShooter ? 1.4 + Math.random() * 1.4 : 99,
+      shotInterval: isShooter ? Math.max(2.1, 3.6 - postNumber * 0.12) : 99,
+      shotCount: isShooter ? 1 : 0,
+      flankAngle: (Math.random() - 0.5) * Math.PI * 1.65,
+      state: 'chase',
+      stateTimer: 0,
+      hitFlash: 0,
+      snareTimer: 0,
+      telegraphTarget: new THREE.Vector3(),
+      name:
+        variant === 'elite'
+          ? `Pendekar Gada Pos ${postNumber}`
+          : variant === 'ranged'
+            ? `Pengawal Penembak Pos ${postNumber}`
+            : `Prajurit Pedang Pos ${postNumber}`,
+      title: '',
+      attackName: variant === 'elite' ? 'Hantaman Gada' : variant === 'ranged' ? 'Tembakan Energi' : 'Sabetan Pedang',
+    });
+
+    if (postNumber === this.currentPost) {
+      this.spawnParticles(pos, 0xc9bfa9, 5, 4, 0.85, 2);
+    }
+  }
+
+  private spawnPostRaja(postNumber: number): void {
+    const wave = this.postWaves.get(postNumber);
+    if (!wave || wave.bossSpawned) return;
+    wave.bossSpawned = true;
+    wave.bossAlive = true;
+
+    const isFinal = postNumber === POST_COUNT;
+    const b = this.character.boss;
+    const stageMult = 0.82 + (this.mission.stage - 1) * 0.14;
+    const postScale = isFinal ? 1.0 : 0.52 + postNumber * 0.045;
+    const modelDef = isFinal
+      ? { ...b, scale: this.mission.stage === 5 ? b.scale : b.scale * 0.94 }
+      : {
+          ...b,
+          scale: Math.max(1.18, b.scale * (0.68 + postNumber * 0.025)),
+          colorPrimary: postNumber % 2 === 0 ? 0x3b2220 : 0x262938,
+        };
+    const model = createBossModel(modelDef);
+    const bz = getPostCenterZ(postNumber) - 6.5;
+    const bx = getPathCenterX(bz);
+    const by = getGroundHeightAt(bx, bz);
+    const pos = new THREE.Vector3(bx, by, bz);
+    model.root.position.copy(pos);
+    this.scene.add(model.root);
+
+    const telegraphRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.4, isFinal ? 5.6 : 4.0, 28),
+      new THREE.MeshBasicMaterial({
+        color: 0xff2d20,
+        transparent: true,
+        opacity: 0,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      }),
+    );
+    telegraphRing.rotation.x = -Math.PI / 2;
+    telegraphRing.position.y = by + 0.09;
+    this.scene.add(telegraphRing);
+
+    const hp = Math.round(b.hpBase * 1.15 * postScale * stageMult);
+    // Protective Armor / Shield layer on EVERY Raja Pos & Final Boss!
+    const maxShield = Math.round(hp * (isFinal ? 0.68 : 0.42 + postNumber * 0.025));
+    // Escalating ranged power shots exclusively stronger on Raja Pos / Boss!
+    const shotCount = isFinal ? 7 : postNumber >= 7 ? 5 : postNumber >= 4 ? 3 : 1;
+    const shotInterval = isFinal ? 2.5 : Math.max(2.8, 4.3 - postNumber * 0.14);
+
+    this.enemies.push({
+      id: this.nextEnemyId++,
+      postNumber,
+      kind: isFinal ? 'boss' : 'mini_boss',
+      model,
+      pos,
+      vel: new THREE.Vector3(),
+      yaw: 0,
+      hp,
+      maxHp: hp,
+      shield: maxShield,
+      maxShield,
+      shieldRegenTimer: 0,
+      shieldFlash: 0,
+      damage: Math.round(b.damage * (isFinal ? 0.95 : 0.58 + postNumber * 0.04) * stageMult),
+      speed: (isFinal ? 5.6 : 4.8 + postNumber * 0.08) * (0.95 + this.mission.stage * 0.03),
+      radius: isFinal ? 1.72 : 1.32,
+      attackCooldown: 1.0,
+      attackInterval: isFinal ? 1.25 : Math.max(1.45, 2.0 - postNumber * 0.05),
+      shotCooldown: 1.8,
+      shotInterval,
+      shotCount,
+      flankAngle: 0,
+      state: 'chase',
+      stateTimer: 0,
+      hitFlash: 0,
+      snareTimer: 0,
+      telegraphRing,
+      telegraphTarget: pos.clone(),
+      name: isFinal
+        ? this.mission.stage === 5
+          ? b.name
+          : `Bos Terakhir: ${b.name}`
+        : `Raja Pos ${postNumber}`,
+      title: isFinal ? b.title : `Penguasa ${this.getPostLabel(postNumber)}`,
+      attackName: isFinal ? b.attackName : 'Tembakan & Hantaman Raja',
+    });
+  }
+
+  private populatePost(postNumber: number, withRaja: boolean): void {
+    const wave = this.postWaves.get(postNumber);
+    if (!wave) return;
+    const activeGuards = this.enemies.filter(
+      (e) => e.postNumber === postNumber && e.kind !== 'boss' && e.kind !== 'mini_boss',
+    ).length;
+    const slots = Math.max(0, wave.maxActiveGuards - activeGuards);
+    const toSpawn = Math.min(slots, wave.remainingGuards);
+    for (let i = 0; i < toSpawn; i++) {
+      this.spawnSingleGuard(postNumber, this.pickGuardVariant(postNumber));
+    }
+    if (withRaja && !wave.bossSpawned) {
+      this.spawnPostRaja(postNumber);
+    }
+  }
+
+  private getRemainingForPost(postNumber: number): number {
+    const wave = this.postWaves.get(postNumber);
+    const alive = this.enemies.filter((e) => e.postNumber === postNumber).length;
+    return alive + (wave?.remainingGuards ?? 0);
+  }
+
+  private onPostCleared(postNumber: number): void {
+    if (this.postClearedFlags.has(postNumber)) return;
+    this.postClearedFlags.add(postNumber);
+    this.postStates[postNumber - 1] = 'done';
+
+    const gate = this.env?.gates.find((g) => g.postNumber === postNumber);
+    if (gate && !gate.opened) {
+      gate.opened = true;
+      gate.pillarGlows.forEach((c) => {
+        const mat = c.material as THREE.MeshStandardMaterial;
+        mat.color.setHex(0x58d68d);
+        mat.emissive.setHex(0x2e8b57);
+      });
+      this.spawnRing(new THREE.Vector3(gate.centerX, gate.groundY + 0.2, gate.z), 0x7dd196, 1.8, 18, 0.75);
+    }
+
+    // Generous recovery after surviving a long multi-wave post!
+    const healAmt = postNumber === 5 ? 60 : 38;
+    this.pHp = Math.min(this.pMaxHp, this.pHp + healAmt);
+    this.pChakra = Math.min(this.pMaxChakra, this.pChakra + 35);
+    this.score += 320 + postNumber * 95;
+
+    if (postNumber < POST_COUNT) {
+      const nextPost = postNumber + 1;
+      this.currentPost = nextPost;
+      this.postStates[nextPost - 1] = 'active';
+      this.populatePost(nextPost, true);
+
+      // Pre-stage visual vanguard inside next locked post
+      if (nextPost + 1 <= POST_COUNT) {
+        const nz = getPostCenterZ(nextPost + 1);
+        const ncx = getPathCenterX(nz);
+        this.spawnSingleGuard(nextPost + 1, 'melee', ncx - 7, nz + 9);
+        this.spawnSingleGuard(nextPost + 1, 'ranged', ncx + 7, nz + 9);
+        this.spawnPostRaja(nextPost + 1);
+      }
+
+      const nextZone = getZoneInfoForPost(nextPost);
+      sfx.scrollPickup();
+      this.showBanner(
+        `Pos ${postNumber} Selesai!`,
+        `Gerbang terbuka · Maju ke ${nextZone.zoneName} (${nextZone.weatherLabel}) · +${healAmt} HP`,
+        3.6,
+      );
+    } else {
+      this.spawnScroll();
+    }
+  }
+
+  private scheduleNextFrame(): void {
+    if (this.disposed) return;
+    if (this.isSoftwareGl) {
+      this.afterDraw(() => this.tick());
+    } else {
+      this.frameId = requestAnimationFrame(() => this.tick());
+    }
+  }
+
+  private afterDraw(cb: () => void): void {
+    const gl = this.renderer.getContext() as WebGL2RenderingContext;
+    if (!gl || typeof gl.fenceSync !== 'function') {
+      this.frameId = window.setTimeout(cb, 80);
+      return;
+    }
+    const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    gl.flush();
+    const poll = () => {
+      if (this.disposed) {
+        if (sync) gl.deleteSync(sync);
+        return;
+      }
+      const state = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
+      if (state === gl.UNSIGNALED) {
+        this.frameId = window.setTimeout(poll, 6);
+      } else {
+        if (sync) gl.deleteSync(sync);
+        this.frameId = window.setTimeout(cb, 80);
+      }
+    };
+    this.frameId = window.setTimeout(poll, 6);
+  }
+
+  private handleContextLost = (e: Event): void => {
+    e.preventDefault();
+    this.contextLost = true;
+    this.callbacks.onWebglLost(true);
+  };
+
+  private handleContextRestored = (): void => {
+    this.contextLost = false;
+    this.lastTime = performance.now();
+    try {
+      if (!this.isSoftwareGl) {
+        this.renderer.compile(this.scene, this.camera);
+      }
+    } catch {
+      // ignore if browser still warming driver
+    }
+    this.callbacks.onWebglLost(false);
+  };
+
+  private handleVisibility = (): void => {
+    if (document.visibilityState === 'visible') {
+      this.lastTime = performance.now();
+    }
+  };
+
+  private handleWheel = (e: WheelEvent): void => {
+    e.preventDefault();
+    const delta = e.deltaY > 0 ? 0.1 : -0.1;
+    this.adjustCameraZoom(delta);
+  };
+
+  private handleTouchStart = (e: TouchEvent): void => {
+    if (e.touches.length === 2) {
+      const dx = e.touches[0].clientX - e.touches[1].clientX;
+      const dy = e.touches[0].clientY - e.touches[1].clientY;
+      this.pinchDist = Math.hypot(dx, dy);
+    }
+  };
+
+  private handleTouchMove = (e: TouchEvent): void => {
+    if (e.touches.length === 2 && this.pinchDist !== null) {
+      e.preventDefault();
+      const dx = e.touches[0].clientX - e.touches[1].clientX;
+      const dy = e.touches[0].clientY - e.touches[1].clientY;
+      const dist = Math.hypot(dx, dy);
+      const diff = (this.pinchDist - dist) * 0.0045;
+      this.pinchDist = dist;
+      this.adjustCameraZoom(diff);
+    }
+  };
+
+  private handleTouchEnd = (): void => {
+    this.pinchDist = null;
+  };
+
+  setCameraZoom(zoom: number): void {
+    const next = THREE.MathUtils.clamp(Math.round(zoom * 100) / 100, 0.58, 1.65);
+    this.userZoom = next;
+    this.callbacks.onPrefsChange?.({ cameraZoom: next });
+    this.emitHud();
+  }
+
+  adjustCameraZoom(delta: number): void {
+    this.setCameraZoom(this.userZoom + delta);
+  }
+
+  setGraphicsQuality(quality: GraphicsQuality): void {
+    this.graphicsQuality = quality;
+    const isHemat = quality === 'hemat';
+    const dprCap = isHemat ? 1 : quality === 'seimbang' ? 1.5 : 2;
+    this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, dprCap));
+    this.renderer.shadowMap.enabled = !this.isSoftwareGl && !isHemat;
+    if (this.env) {
+      this.env.keyLight.castShadow = !this.isSoftwareGl && !isHemat;
+    }
+    this.handleResize();
+    this.callbacks.onPrefsChange?.({ graphicsQuality: quality });
+    this.emitHud();
+  }
+
+  private handleResize = (): void => {
+    const w = this.container.clientWidth || window.innerWidth;
+    const h = this.container.clientHeight || window.innerHeight;
+    this.camera.aspect = w / Math.max(1, h);
+    this.camera.updateProjectionMatrix();
+    this.renderer.setSize(w, h);
+  };
+
+  private handleBlur = (): void => {
+    this.keys.clear();
+    this.touchMove.x = 0;
+    this.touchMove.y = 0;
+  };
+
+  private handleKeyDown = (e: KeyboardEvent): void => {
+    if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) {
+      e.preventDefault();
+    }
+    const firstPress = !this.keys.has(e.code);
+    this.keys.add(e.code);
+
+    if (!firstPress || this.phase !== 'playing') return;
+    sfx.unlock();
+    if (e.code === 'Space') this.triggers.jump = true;
+    if (e.code === 'KeyJ') this.triggers.attack = true;
+    if (e.code === 'KeyK') this.triggers.shuriken = true; // Close-range Ninja Rush Flurry!
+    if (e.code === 'KeyL') this.triggers.jutsu = true;
+    if (e.code === 'KeyU') this.triggers.ultimate = true;
+    if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') this.triggers.dash = true;
+    if (e.code === 'KeyQ' || e.code === 'KeyB') this.triggers.smoke = true;
+  };
+
+  private handleKeyUp = (e: KeyboardEvent): void => {
+    this.keys.delete(e.code);
+  };
+
+  setPaused(paused: boolean): void {
+    if (this.phase === 'playing' && paused) {
+      this.phase = 'paused';
+      this.keys.clear();
+      this.emitHud();
+    } else if (this.phase === 'paused' && !paused) {
+      this.phase = 'playing';
+      this.lastTime = performance.now();
+      this.emitHud();
+    }
+  }
+
+  setTouchMove(x: number, y: number): void {
+    this.touchMove.x = THREE.MathUtils.clamp(x, -1, 1);
+    this.touchMove.y = THREE.MathUtils.clamp(y, -1, 1);
+  }
+
+  triggerAction(action: keyof EngineActionTriggers): void {
+    if (this.phase !== 'playing') return;
+    sfx.unlock();
+    this.triggers[action] = true;
+  }
+
+  private showBanner(text: string, sub: string, duration = 2.2): void {
+    this.bannerText = text;
+    this.bannerSub = sub;
+    this.bannerTimer = duration;
+  }
+
+  private spawnParticles(pos: THREE.Vector3, colorHex: number, count: number, speed = 7, scale = 0.9, gravity = 12): void {
+    const cap = this.isSoftwareGl ? Math.min(count, 6) : count;
+    for (let i = 0; i < cap; i++) {
+      if (this.particles.length > 95) {
+        const old = this.particles.shift()!;
+        this.scene.remove(old.mesh);
+        (old.mesh.material as THREE.Material).dispose();
+      }
+      const mat = new THREE.MeshBasicMaterial({ color: colorHex, transparent: true, opacity: 1 });
+      const mesh = new THREE.Mesh(this.particleGeo, mat);
+      mesh.position.set(pos.x, pos.y + 0.85, pos.z);
+      const a = Math.random() * Math.PI * 2;
+      const sp = speed * (0.45 + Math.random() * 0.85);
+      const vel = new THREE.Vector3(Math.cos(a) * sp, 2 + Math.random() * 4.5, Math.sin(a) * sp);
+      this.scene.add(mesh);
+      this.particles.push({
+        mesh,
+        vel,
+        life: 0.42 + Math.random() * 0.35,
+        maxLife: 0.65,
+        scale0: scale * (0.65 + Math.random() * 0.7),
+        gravity,
+      });
+    }
+  }
+
+  private spawnRing(pos: THREE.Vector3, colorHex: number, startScale: number, endScale: number, duration = 0.45): void {
+    const mat = new THREE.MeshBasicMaterial({
+      color: colorHex,
+      transparent: true,
+      opacity: 0.85,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const mesh = new THREE.Mesh(new THREE.RingGeometry(0.75, 1.0, 28), mat);
+    mesh.rotation.x = -Math.PI / 2;
+    mesh.position.set(pos.x, getGroundHeightAt(pos.x, pos.z) + 0.14, pos.z);
+    mesh.scale.setScalar(startScale);
+    this.scene.add(mesh);
+    this.rings.push({ mesh, life: duration, maxLife: duration, startScale, endScale });
+  }
+
+  private spawnPillar(x: number, z: number, colorHex: number, height = 4.4, duration = 1.1): void {
+    const gy = getGroundHeightAt(x, z);
+    const mat = new THREE.MeshStandardMaterial({
+      color: colorHex,
+      emissive: colorHex,
+      emissiveIntensity: 0.35,
+      roughness: 0.7,
+    });
+    const mesh = new THREE.Mesh(this.pillarGeo, mat);
+    mesh.position.set(x, gy - height * 0.5, z);
+    mesh.scale.set(1, height / 4.4, 1);
+    this.scene.add(mesh);
+    this.pillars.push({ mesh, life: duration, maxLife: duration, targetY: gy + height * 0.42 });
+  }
+
+  private findNearestUnlockedEnemy(maxRange = 28): EnemyEntity | null {
+    let best: EnemyEntity | null = null;
+    let bestDist = maxRange;
+    for (const e of this.enemies) {
+      if (e.postNumber > this.currentPost) continue;
+      const d = Math.hypot(e.pos.x - this.pPos.x, e.pos.z - this.pPos.z);
+      if (d < bestDist) {
+        bestDist = d;
+        best = e;
+      }
+    }
+    return best;
+  }
+
+  private damageEnemy(e: EnemyEntity, dmg: number, knockback: number, fromPos: THREE.Vector3, heavy = false): void {
+    if (e.postNumber > this.currentPost) return;
+
+    const isBoss = e.kind === 'boss' || e.kind === 'mini_boss';
+    let hitArmor = false;
+    if (isBoss && e.shield > 0) {
+      hitArmor = true;
+      const armorDmg = Math.round(dmg * (heavy ? 1.45 : 0.9));
+      const hpBleed = Math.round(dmg * 0.22);
+      e.shield = Math.max(0, e.shield - armorDmg);
+      e.hp -= hpBleed;
+      e.shieldFlash = 0.22;
+      if (e.shield <= 0) {
+        // Dramatic Armor Break!
+        e.shieldRegenTimer = 15.0;
+        e.state = 'stagger';
+        e.stateTimer = 2.1;
+        this.hitstop = 0.09;
+        this.shakeAmp = Math.max(this.shakeAmp, 0.72);
+        this.spawnRing(e.pos, 0x5ce1ff, 0.9, 6.2, 0.55);
+        this.spawnParticles(e.pos, 0x5ce1ff, 20, 12, 1.3);
+        this.showBanner(`PERISAI ${e.name.toUpperCase()} HANCUR!`, 'Serang penuh selagi terbuka!', 2.2);
+      }
+    } else {
+      e.hp -= dmg;
+    }
+
+    e.hitFlash = 0.14;
+    if (!isBoss) {
+      e.state = 'stagger';
+      e.stateTimer = heavy ? 0.36 : 0.2;
+    } else if (e.state !== 'windup' && e.shield <= 0) {
+      e.stateTimer = Math.max(e.stateTimer, 0.1);
+    }
+
+    _v1.subVectors(e.pos, fromPos);
+    _v1.y = 0;
+    if (_v1.lengthSq() > 0.001) _v1.normalize();
+    else _v1.set(Math.sin(this.pYaw), 0, Math.cos(this.pYaw));
+
+    const kbResist = e.kind === 'boss' ? 0.16 : e.kind === 'mini_boss' ? 0.32 : 0.9;
+    e.vel.x += _v1.x * knockback * kbResist;
+    e.vel.z += _v1.z * knockback * kbResist;
+
+    this.combo += 1;
+    this.comboTimer = 3.6;
+    this.score += Math.round(dmg * (1 + Math.min(this.combo, 30) * 0.06));
+    this.pChakra = Math.min(this.pMaxChakra, this.pChakra + (heavy ? 7 : 4));
+
+    sfx.hit(heavy);
+    const sparkCol = hitArmor ? 0x5ce1ff : this.character.colorAccent;
+    this.spawnParticles(e.pos, sparkCol, heavy ? 11 : 6, heavy ? 10 : 7, heavy ? 1.2 : 0.85);
+    if (heavy) {
+      this.hitstop = Math.max(this.hitstop, 0.055);
+      this.shakeAmp = Math.max(this.shakeAmp, 0.44);
+    } else {
+      this.shakeAmp = Math.max(this.shakeAmp, 0.18);
+    }
+
+    if (e.hp <= 0) {
+      this.killEnemy(e);
+    }
+  }
+
+  private disposeEnemyVisuals(root: THREE.Object3D): void {
+    root.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        obj.geometry.dispose();
+        if (Array.isArray(obj.material)) obj.material.forEach((m) => m.dispose());
+        else obj.material.dispose();
+      }
+    });
+  }
+
+  private killEnemy(e: EnemyEntity): void {
+    this.spawnParticles(e.pos, 0xf0c96f, 16, 11, 1.3);
+    this.spawnRing(e.pos, 0xf0c96f, 0.6, 3.6, 0.5);
+    this.score += e.kind === 'boss' ? 1600 : e.kind === 'mini_boss' ? 750 : e.kind === 'elite' ? 240 : 120;
+    this.defeatedEnemiesAll += 1;
+    const wave = this.postWaves.get(e.postNumber);
+    if (wave) {
+      wave.defeatedEntities += 1;
+      if (e.kind === 'boss' || e.kind === 'mini_boss') wave.bossAlive = false;
+    }
+
+    this.scene.remove(e.model.root);
+    this.disposeEnemyVisuals(e.model.root);
+    if (e.telegraphRing) {
+      this.scene.remove(e.telegraphRing);
+      e.telegraphRing.geometry.dispose();
+      (e.telegraphRing.material as THREE.Material).dispose();
+    }
+    this.enemies = this.enemies.filter((x) => x.id !== e.id);
+
+    if (e.kind === 'boss' || e.kind === 'mini_boss') {
+      this.hitstop = 0.085;
+      this.shakeAmp = 0.72;
+      this.showBanner(`${e.name} Tumbang!`, 'Selesaikan sisa penjaga pos ini!', 2.2);
+    }
+
+    // Check if current post is 100% cleared (no active enemies + no remaining wave reinforcements!)
+    if (this.getRemainingForPost(this.currentPost) === 0) {
+      this.onPostCleared(this.currentPost);
+    }
+  }
+
+  private spawnScroll(): void {
+    if (this.scrollSpawned) return;
+    this.scrollSpawned = true;
+    const sz = getPostCenterZ(POST_COUNT);
+    const sx = getPathCenterX(sz);
+    this.scrollPos.set(sx, getGroundHeightAt(sx, sz), sz);
+    this.scrollMesh = createScrollModel();
+    this.scrollMesh.position.copy(this.scrollPos);
+    this.scene.add(this.scrollMesh);
+    sfx.scrollPickup();
+    this.spawnRing(this.scrollPos, 0xf0c96f, 1.0, 12, 1.1);
+    this.showBanner(
+      'Pos 10 Selesai! Gulungan Muncul!',
+      `Ambil ${this.mission.scrollName} di tengah pelataran`,
+      4.5,
+    );
+  }
+
+  private damagePlayer(dmg: number, fromPos: THREE.Vector3): void {
+    if (this.invulnTimer > 0 || this.stealthTimer > 0 || this.phase !== 'playing') return;
+    const realDmg = Math.max(2, Math.round(dmg * this.shieldFactor));
+    this.pHp = Math.max(0, this.pHp - realDmg);
+    this.invulnTimer = 0.52;
+    this.pHitFlash = 0.18;
+    this.shakeAmp = Math.max(this.shakeAmp, 0.35);
+    sfx.playerHurt();
+
+    _v1.subVectors(this.pPos, fromPos);
+    _v1.y = 0;
+    if (_v1.lengthSq() > 0.001) _v1.normalize();
+    this.pVel.x += _v1.x * 7.5;
+    this.pVel.z += _v1.z * 7.5;
+
+    this.spawnParticles(this.pPos, 0xd43b3b, 8, 7, 0.85);
+
+    if (this.pHp <= 0) {
+      this.phase = 'game_over';
+      sfx.defeat();
+      this.emitHud();
+      this.callbacks.onGameOver({ score: this.score, elapsed: this.elapsed });
+    }
+  }
+
+  private clampPlayerBounds(): void {
+    const bounds = getWorldXBoundsAtZ(this.pPos.z);
+    this.pPos.x = THREE.MathUtils.clamp(this.pPos.x, bounds.minX + 1.3, bounds.maxX - 1.3);
+    this.pPos.z = Math.min(FIELD_SOUTH_Z - 1.0, this.pPos.z);
+
+    // Locked north gate only blocks advancing PAST currentPost while currentPost still has guards/boss!
+    const remaining = this.getRemainingForPost(this.currentPost);
+    if (this.currentPost < POST_COUNT && remaining > 0) {
+      const barrierZ = getPostNorthZ(this.currentPost) + 1.5;
+      if (this.pPos.z < barrierZ) {
+        this.pPos.z = barrierZ;
+        if (this.pVel.z < 0) this.pVel.z = 0;
+        if (this.blockedWarnCooldown <= 0) {
+          this.blockedWarnCooldown = 2.0;
+          this.spawnParticles(
+            new THREE.Vector3(this.pPos.x, getGroundHeightAt(this.pPos.x, barrierZ) + 0.9, barrierZ - 0.8),
+            0xff6b57,
+            6,
+            4.5,
+            0.85,
+            4,
+          );
+          this.showBanner(
+            `Gerbang Pos ${this.currentPost} Terkunci!`,
+            `Masih tersisa ${remaining} penjaga & raja pos`,
+            1.8,
+          );
+        }
+      }
+    } else {
+      this.pPos.z = Math.max(FIELD_NORTH_Z + 1.8, this.pPos.z);
+    }
+  }
+
+  /** Ultimate Ninja Storm 4-hit melee weapon/fist combo (J) */
+  private doMeleeAttack(): void {
+    if (this.attackTimer > 0) return;
+    const step = this.attackStep;
+    this.attackStep = (this.attackStep + 1) % 4;
+    this.attackTimer = step === 3 ? 0.36 : 0.19;
+    this.attackResetTimer = 0.95;
+
+    const target = this.findNearestUnlockedEnemy(8.5);
+    if (target) {
+      this.pYaw = Math.atan2(target.pos.x - this.pPos.x, target.pos.z - this.pPos.z);
+    }
+
+    const lunge = step === 3 ? 12.5 : 6.8;
+    this.pVel.x = Math.sin(this.pYaw) * lunge;
+    this.pVel.z = Math.cos(this.pYaw) * lunge;
+
+    this.slashTimer = 0.2;
+    this.slashArc.position.set(
+      this.pPos.x + Math.sin(this.pYaw) * 1.35,
+      this.pPos.y + 1.15,
+      this.pPos.z + Math.cos(this.pYaw) * 1.35,
+    );
+    this.slashArc.rotation.z = -this.pYaw + Math.PI / 2 + (step % 2 === 0 ? 0.25 : -0.25);
+    this.slashArc.scale.setScalar((step === 3 ? 1.55 : 1.05 + step * 0.1) * this.giantScale);
+
+    sfx.slash(step % 3);
+
+    const baseDmg = 24 + Math.round(this.character.stats.attack * 0.28);
+    const dmg = Math.round(baseDmg * (step === 3 ? 1.72 : 1.0 + step * 0.12) * (this.giantScale > 1.2 ? 1.65 : 1));
+    const range = (step === 3 ? 5.2 : 4.2) * (this.giantScale > 1.2 ? 1.55 : 1);
+
+    for (const e of [...this.enemies]) {
+      if (e.postNumber > this.currentPost) continue;
+      if (Math.hypot(e.pos.x - this.pPos.x, e.pos.z - this.pPos.z) <= range + e.radius) {
+        this.damageEnemy(e, dmg, step === 3 ? 15 : 7, this.pPos, step === 3);
+      }
+    }
+  }
+
+  /** Ninja Rush Tackle / Heavy Close-Range Flurry (K) — NO ranged gun/shuriken! */
+  private doRushStrike(): void {
+    if (this.cdRush > 0) return;
+    this.cdRush = 1.15;
+    this.rushActiveTimer = 0.26;
+    this.invulnTimer = Math.max(this.invulnTimer, 0.24);
+
+    const target = this.findNearestUnlockedEnemy(16);
+    if (target) {
+      this.pYaw = Math.atan2(target.pos.x - this.pPos.x, target.pos.z - this.pPos.z);
+    }
+    this.dashDir.set(Math.sin(this.pYaw), 0, Math.cos(this.pYaw));
+    sfx.slash(2);
+    this.spawnRing(this.pPos, this.character.colorAccent, 0.5, 3.6, 0.3);
+    this.spawnParticles(this.pPos, 0xf0c96f, 8, 9, 1.0);
+
+    // Rapid close-range strike hit box around player path & arrival
+    const dmg = 34 + Math.round(this.character.stats.attack * 0.36);
+    for (const e of [...this.enemies]) {
+      if (e.postNumber > this.currentPost) continue;
+      if (Math.hypot(e.pos.x - this.pPos.x, e.pos.z - this.pPos.z) <= 6.2 + e.radius) {
+        this.damageEnemy(e, dmg, 12, this.pPos, true);
+      }
+    }
+  }
+
+  private doDash(): void {
+    if (this.cdDash > 0) return;
+    this.cdDash = 0.65;
+    this.dashTimer = 0.2;
+    this.invulnTimer = Math.max(this.invulnTimer, 0.28);
+    this.dashDir.set(Math.sin(this.pYaw), 0, Math.cos(this.pYaw));
+    this.spawnParticles(this.pPos, 0xd8d0c0, 7, 4.5, 0.95, 1.5);
+    sfx.dash();
+  }
+
+  private doSmokeBomb(): void {
+    this.spawnParticles(this.pPos, 0xc7c2ba, 16, 6.5, 1.55, 0.8);
+    this.spawnRing(this.pPos, 0x99958d, 0.8, 5.5, 0.6);
+    this.invulnTimer = Math.max(this.invulnTimer, 0.7);
+    sfx.dash();
+    for (const e of this.enemies) {
+      if (e.postNumber <= this.currentPost && Math.hypot(e.pos.x - this.pPos.x, e.pos.z - this.pPos.z) < 8.0) {
+        e.state = 'stagger';
+        e.stateTimer = 1.7;
+      }
+    }
+    this.showBanner('Bom Asap!', 'Musuh kehilangan jejak sesaat', 1.2);
+  }
+
+  private doJutsu(): void {
+    if (this.cdJutsu > 0 || this.pChakra < 26) return;
+    this.cdJutsu = 3.0;
+    this.pChakra -= 26;
+    sfx.jutsu();
+    this.shakeAmp = Math.max(this.shakeAmp, 0.5);
+
+    const el = this.character.element;
+    const accent = this.character.colorAccent;
+    const power = 56 + Math.round(this.character.stats.chakra * 0.52);
+    this.showBanner(this.character.jutsuName, this.character.elementLabel, 1.3);
+    this.spawnRing(this.pPos, accent, 0.8, 9.2, 0.55);
+    this.spawnParticles(this.pPos, accent, 20, 12, 1.25);
+
+    const unlocked = () => this.enemies.filter((e) => e.postNumber <= this.currentPost);
+
+    if (el === 'api') {
+      for (const e of unlocked()) {
+        if (Math.hypot(e.pos.x - this.pPos.x, e.pos.z - this.pPos.z) < 10.5) {
+          this.damageEnemy(e, power + 18, 15, this.pPos, true);
+        }
+      }
+    } else if (el === 'tanah') {
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * Math.PI * 2;
+        this.spawnPillar(this.pPos.x + Math.cos(a) * 4.2, this.pPos.z + Math.sin(a) * 4.2, 0x8b6c46, 4.4, 1.0);
+      }
+      for (const e of unlocked()) {
+        if (Math.hypot(e.pos.x - this.pPos.x, e.pos.z - this.pPos.z) < 10.2) {
+          this.damageEnemy(e, power + 12, 16, this.pPos, true);
+        }
+      }
+    } else if (el === 'air') {
+      this.pHp = Math.min(this.pMaxHp, this.pHp + 38);
+      for (const e of unlocked()) {
+        if (Math.hypot(e.pos.x - this.pPos.x, e.pos.z - this.pPos.z) < 9.8) {
+          this.damageEnemy(e, power, 18, this.pPos, true);
+        }
+      }
+    } else if (el === 'udara') {
+      for (const e of unlocked()) {
+        if (Math.hypot(e.pos.x - this.pPos.x, e.pos.z - this.pPos.z) < 11.5) {
+          this.damageEnemy(e, power + 6, 24, this.pPos, true);
+        }
+      }
+    } else if (el === 'kilat') {
+      const target = this.findNearestUnlockedEnemy(20);
+      if (target) {
+        const tx = target.pos.x - Math.sin(this.pYaw) * 1.4;
+        const tz = target.pos.z - Math.cos(this.pYaw) * 1.4;
+        this.pPos.set(tx, getGroundHeightAt(tx, tz), tz);
+        this.clampPlayerBounds();
+        this.spawnRing(this.pPos, accent, 0.4, 6.2, 0.35);
+      }
+      for (const e of unlocked()) {
+        if (Math.hypot(e.pos.x - this.pPos.x, e.pos.z - this.pPos.z) < 8.8) {
+          this.damageEnemy(e, power + 20, 12, this.pPos, true);
+        }
+      }
+    } else if (el === 'besi') {
+      this.shieldFactor = 0.34;
+      this.buffLabel = 'Perisai Baja';
+      this.buffTimer = 6.5;
+      for (const e of unlocked()) {
+        if (Math.hypot(e.pos.x - this.pPos.x, e.pos.z - this.pPos.z) < 8.8) {
+          this.damageEnemy(e, power + 10, 18, this.pPos, true);
+        }
+      }
+    } else if (el === 'daun') {
+      // Melee leaf cyclone slam around player (no ranged gun spam!)
+      for (const e of unlocked()) {
+        if (Math.hypot(e.pos.x - this.pPos.x, e.pos.z - this.pPos.z) < 11.0) {
+          e.snareTimer = 2.8;
+          this.damageEnemy(e, power + 12, 12, this.pPos, true);
+        }
+      }
+    } else if (el === 'bayangan') {
+      this.stealthTimer = 2.6;
+      this.buffLabel = 'Menghilang';
+      this.buffTimer = 2.6;
+      this.spawnShadowClone();
+    } else if (el === 'raksasa') {
+      this.giantScale = 1.62;
+      this.buffLabel = 'Amukan Raksasa';
+      this.buffTimer = 7.0;
+      for (const e of unlocked()) {
+        if (Math.hypot(e.pos.x - this.pPos.x, e.pos.z - this.pPos.z) < 9.5) {
+          this.damageEnemy(e, power + 18, 19, this.pPos, true);
+        }
+      }
+    } else if (el === 'kayu') {
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * Math.PI * 2;
+        this.spawnPillar(this.pPos.x + Math.cos(a) * 4.5, this.pPos.z + Math.sin(a) * 4.5, 0x4f7836, 4.8, 1.6);
+      }
+      for (const e of unlocked()) {
+        if (Math.hypot(e.pos.x - this.pPos.x, e.pos.z - this.pPos.z) < 10.5) {
+          e.snareTimer = 3.4;
+          this.damageEnemy(e, power + 4, 12, this.pPos, true);
+        }
+      }
+    }
+  }
+
+  private doUltimate(): void {
+    if (this.cdUltimate > 0 || this.pChakra < 65) return;
+    this.cdUltimate = 9.5;
+    this.pChakra -= 65;
+    this.hitstop = 0.095;
+    this.cameraZoomTimer = 0.85;
+    this.shakeAmp = 0.88;
+    sfx.ultimate();
+
+    const accent = this.character.colorAccent;
+    const el = this.character.element;
+    this.showBanner(this.character.ultimateName.toUpperCase(), 'Jurus Pamungkas!', 2.2);
+    this.spawnRing(this.pPos, accent, 1.0, 19, 0.85);
+    this.spawnRing(this.pPos, 0xf0c96f, 0.8, 15, 0.65);
+    this.spawnParticles(this.pPos, accent, 32, 16, 1.45);
+
+    if (el === 'raksasa') {
+      this.giantScale = 1.98;
+      this.buffLabel = 'Wujud Raksasa';
+      this.buffTimer = 10.5;
+    } else if (el === 'kilat') {
+      this.speedFactor = 1.5;
+      this.buffLabel = 'Aura Halintar';
+      this.buffTimer = 9.5;
+    } else if (el === 'besi') {
+      this.shieldFactor = 0.26;
+      this.buffLabel = 'Zirah Emas';
+      this.buffTimer = 9.5;
+    } else if (el === 'air') {
+      this.pHp = Math.min(this.pMaxHp, this.pHp + 75);
+      this.buffLabel = 'Restorasi Samudra';
+      this.buffTimer = 4.5;
+    } else if (el === 'bayangan') {
+      this.stealthTimer = 3.5;
+      this.spawnShadowClone();
+      this.spawnShadowClone();
+      this.buffLabel = 'Gerhana Kembar';
+      this.buffTimer = 6.5;
+    }
+
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2;
+      this.spawnPillar(this.pPos.x + Math.cos(a) * 7.2, this.pPos.z + Math.sin(a) * 7.2, accent, 6.4, 1.25);
+    }
+
+    const dmg = 135 + Math.round(this.character.stats.chakra * 1.05);
+    for (const e of [...this.enemies]) {
+      if (e.postNumber > this.currentPost) continue;
+      if (Math.hypot(e.pos.x - this.pPos.x, e.pos.z - this.pPos.z) < 19.5) {
+        this.damageEnemy(e, dmg, 22, this.pPos, true);
+        if (el === 'kayu' || el === 'daun') e.snareTimer = 3.6;
+      }
+    }
+  }
+
+  private spawnShadowClone(): void {
+    const model = createHeroModel(this.character);
+    model.root.traverse((obj) => {
+      if (obj instanceof THREE.Mesh && obj.material instanceof THREE.MeshStandardMaterial) {
+        obj.material = obj.material.clone();
+        obj.material.transparent = true;
+        obj.material.opacity = 0.58;
+      }
+    });
+    const pos = this.pPos.clone().add(new THREE.Vector3((Math.random() - 0.5) * 3, 0, (Math.random() - 0.5) * 3));
+    model.root.position.copy(pos);
+    this.scene.add(model.root);
+    this.clones.push({ model, pos, yaw: this.pYaw, life: 9.0, attackTimer: 0.4 });
+  }
+
+  private fireBossShotBarrage(boss: EnemyEntity): void {
+    const dx = this.pPos.x - boss.pos.x;
+    const dz = this.pPos.z - boss.pos.z;
+    const baseYaw = Math.atan2(dx, dz);
+    const count = boss.shotCount;
+    const spread = count === 1 ? 0 : Math.min(0.24, 1.15 / Math.max(1, count));
+    const shotSpeed = 14 + boss.postNumber * 0.7 + this.mission.stage * 0.7;
+
+    sfx.bossTelegraph();
+    this.spawnRing(boss.pos, 0xff453a, 0.7, 3.8, 0.35);
+
+    const mat = boss.kind === 'boss' ? this.bossShotMat : this.miniBossShotMat;
+    for (let i = 0; i < count; i++) {
+      const yaw = baseYaw + (i - (count - 1) / 2) * spread;
+      const mesh = new THREE.Mesh(this.bossShotGeo, mat);
+      mesh.position.set(boss.pos.x, boss.pos.y + 1.65, boss.pos.z);
+      this.scene.add(mesh);
+      this.projectiles.push({
+        mesh,
+        pos: mesh.position.clone(),
+        vel: new THREE.Vector3(Math.sin(yaw) * shotSpeed, 0, Math.cos(yaw) * shotSpeed),
+        life: 3.2,
+        damage: Math.max(10, Math.round(boss.damage * 0.78)),
+        radius: 0.62,
+        spin: 9,
+      });
+    }
+  }
+
+  private fireGuardBolt(guard: EnemyEntity): void {
+    const dx = this.pPos.x - guard.pos.x;
+    const dz = this.pPos.z - guard.pos.z;
+    const yaw = Math.atan2(dx, dz);
+    const speed = 11.5 + guard.postNumber * 0.4;
+    const mesh = new THREE.Mesh(this.bossShotGeo, this.guardShotMat);
+    mesh.scale.setScalar(0.68);
+    mesh.position.set(guard.pos.x, guard.pos.y + 1.45, guard.pos.z);
+    this.scene.add(mesh);
+    this.projectiles.push({
+      mesh,
+      pos: mesh.position.clone(),
+      vel: new THREE.Vector3(Math.sin(yaw) * speed, 0, Math.cos(yaw) * speed),
+      life: 2.8,
+      damage: Math.max(7, Math.round(guard.damage * 0.9)),
+      radius: 0.48,
+      spin: 12,
+    });
+    sfx.dash();
+  }
+
+  private tick(): void {
+    if (this.disposed) return;
+
+    const now = performance.now();
+    const rawDt = Math.max(0, (now - this.lastTime) / 1000);
+    this.lastTime = now;
+    const dt = Math.min(rawDt, 0.05);
+
+    if (this.contextLost) {
+      this.scheduleNextFrame();
+      return;
+    }
+
+    if (this.phase === 'playing') {
+      if (this.hitstop > 0) {
+        this.hitstop -= dt;
+      } else {
+        this.updateSimulation(dt);
+      }
+    }
+
+    this.updateCamera(dt);
+    this.animateEnvironment(dt);
+    this.renderer.render(this.scene, this.camera);
+
+    this.hudTimer += dt;
+    if (this.hudTimer >= 0.066) {
+      this.hudTimer = 0;
+      this.emitHud();
+    }
+
+    this.scheduleNextFrame();
+  }
+
+  private animateEnvironment(dt: number): void {
+    if (!this.env) return;
+    const t = this.clockTime;
+    const playerZonePost = getPostNumberAtZ(this.pPos.z);
+    const zone = getZoneInfoForPost(playerZonePost);
+
+    // Swap sky gradient texture cleanly whenever player crosses into a new scenic zone
+    if (playerZonePost !== this.currentWeatherPost) {
+      this.currentWeatherPost = playerZonePost;
+      this.env.skyMat.map = createSkyDomeTexture(zone.skyTop, zone.skyHorizon);
+      this.env.skyMat.needsUpdate = true;
+    }
+
+    // Update dynamic weather particles (rain, wind gusts, sandstorm, falling leaves, heat motes)
+    const gy = getGroundHeightAt(this.pPos.x, this.pPos.z);
+    this.weather?.update(dt, this.pPos.x, gy, this.pPos.z, zone);
+
+    // Smoothly transition lighting & atmospheric fog to match the active zone weather
+    const flash = this.weather ? this.weather.lightningFlash : 0;
+    this._fogColTarget.setHex(zone.fogColor);
+    if (flash > 0.05) this._fogColTarget.lerp(new THREE.Color(0xdceeff), flash * 0.65);
+    if (this.scene.background instanceof THREE.Color) {
+      this.scene.background.lerp(this._fogColTarget, Math.min(1, dt * 2.2));
+    }
+    if (this.scene.fog instanceof THREE.FogExp2) {
+      this.scene.fog.color.lerp(this._fogColTarget, Math.min(1, dt * 2.2));
+      this.scene.fog.density = THREE.MathUtils.damp(this.scene.fog.density, zone.fogDensity, 2.0, dt);
+    }
+
+    this._sunColTarget.setHex(zone.sunColor);
+    this.env.keyLight.color.lerp(this._sunColTarget, Math.min(1, dt * 2.2));
+    this.env.keyLight.intensity = THREE.MathUtils.damp(
+      this.env.keyLight.intensity,
+      zone.sunIntensity + flash * 2.8,
+      flash > 0.1 ? 18 : 2.2,
+      dt,
+    );
+    this._hemiSkyTarget.setHex(zone.hemiSky);
+    this._hemiGndTarget.setHex(zone.hemiGround);
+    this.env.hemiLight.color.lerp(this._hemiSkyTarget, Math.min(1, dt * 2.2));
+    this.env.hemiLight.groundColor.lerp(this._hemiGndTarget, Math.min(1, dt * 2.2));
+
+    // Flicker brazier flames with wind tilt
+    const windTilt = zone.windDirX * zone.windStrength * 0.16;
+    for (let i = 0; i < this.env.flameMeshes.length; i++) {
+      const f = this.env.flameMeshes[i];
+      f.scale.set(1, 0.88 + Math.sin(t * 9 + i * 1.7) * 0.18, 1);
+      f.rotation.z = -windTilt + Math.sin(t * 14 + i) * 0.08;
+    }
+
+    // Sway all Minecraft voxel trees realistically in the wind & gusts!
+    const gust = 1 + Math.sin(t * 1.6) * 0.35 + Math.sin(t * 3.7) * 0.18;
+    for (let i = 0; i < this.env.swayingTrees.length; i++) {
+      const tr = this.env.swayingTrees[i];
+      const sway =
+        Math.sin(t * (1.5 + zone.windStrength * 0.65) + tr.phase) *
+        0.045 *
+        zone.windStrength *
+        gust *
+        tr.flex;
+      tr.group.rotation.z = tr.baseRotZ - (zone.windDirX * 0.035 * zone.windStrength + sway);
+      tr.group.rotation.x = tr.baseRotX + zone.windDirZ * 0.02 * zone.windStrength + sway * 0.35;
+    }
+
+    // Flap village & castle banners dramatically in wind!
+    for (let i = 0; i < this.env.wavingBanners.length; i++) {
+      const b = this.env.wavingBanners[i];
+      const flap = Math.sin(t * (5.5 + zone.windStrength * 3.0) + b.phase) * (0.22 + zone.windStrength * 0.12);
+      b.mesh.rotation.y = b.baseRotY + flap;
+      b.mesh.rotation.z = Math.cos(t * 4.2 + b.phase) * 0.07 * zone.windStrength;
+    }
+
+    // Drift blocky Minecraft clouds steadily overhead
+    for (let i = 0; i < this.env.clouds.length; i++) {
+      const c = this.env.clouds[i];
+      c.position.x += zone.windDirX * (1.6 + zone.windStrength * 1.4) * dt;
+      if (c.position.x > 130) c.position.x = -130;
+      if (c.position.x < -130) c.position.x = 130;
+    }
+
+    // Animate checkpoint energy gates
+    for (const gate of this.env.gates) {
+      if (gate.opened && gate.openProgress < 1) {
+        gate.openProgress = Math.min(1, gate.openProgress + dt * 2.2);
+        const mat = gate.barrierMesh.material as THREE.MeshBasicMaterial;
+        mat.opacity = 0.64 * (1 - gate.openProgress);
+        gate.barrierMesh.position.y = 2.9 - gate.openProgress * 4.2;
+        gate.sealRings.forEach((sr) => {
+          (sr.material as THREE.MeshBasicMaterial).opacity = 0.72 * (1 - gate.openProgress);
+          sr.scale.setScalar(1 + gate.openProgress * 0.8);
+        });
+        if (gate.openProgress >= 1) {
+          gate.barrierMesh.visible = false;
+          gate.sealRings.forEach((sr) => (sr.visible = false));
+        }
+      } else if (!gate.opened) {
+        gate.sealRings.forEach((sr, idx) => {
+          sr.rotation.z += dt * (idx % 2 === 0 ? 0.9 : -0.9);
+        });
+      }
+    }
+
+    this.env.skyDome.position.set(this.pPos.x, gy, this.pPos.z);
+    this.env.keyLight.position.set(this.pPos.x + 28, gy + 44, this.pPos.z + 22);
+    this.env.keyLight.target.position.set(this.pPos.x, gy, this.pPos.z - 8);
+  }
+
+  private updateSimulation(dt: number): void {
+    this.clockTime += dt;
+    this.elapsed += dt;
+
+    // Spawn ongoing guard reinforcements for current active post
+    const activeWave = this.postWaves.get(this.currentPost);
+    if (activeWave && activeWave.remainingGuards > 0) {
+      activeWave.spawnTimer -= dt;
+      const aliveGuards = this.enemies.filter(
+        (e) => e.postNumber === this.currentPost && e.kind !== 'boss' && e.kind !== 'mini_boss',
+      ).length;
+      if (aliveGuards < activeWave.maxActiveGuards && activeWave.spawnTimer <= 0) {
+        this.spawnSingleGuard(this.currentPost, this.pickGuardVariant(this.currentPost));
+        activeWave.spawnTimer = 0.65;
+      }
+    }
+
+    this.cdRush = Math.max(0, this.cdRush - dt);
+    this.cdJutsu = Math.max(0, this.cdJutsu - dt);
+    this.cdUltimate = Math.max(0, this.cdUltimate - dt);
+    this.cdDash = Math.max(0, this.cdDash - dt);
+    this.invulnTimer = Math.max(0, this.invulnTimer - dt);
+    this.pHitFlash = Math.max(0, this.pHitFlash - dt);
+    this.attackTimer = Math.max(0, this.attackTimer - dt);
+    this.stealthTimer = Math.max(0, this.stealthTimer - dt);
+    this.bannerTimer = Math.max(0, this.bannerTimer - dt);
+    this.cameraZoomTimer = Math.max(0, this.cameraZoomTimer - dt);
+    this.blockedWarnCooldown = Math.max(0, this.blockedWarnCooldown - dt);
+    this.shakeAmp = Math.max(0, this.shakeAmp - dt * 1.8);
+
+    if (this.attackResetTimer > 0) {
+      this.attackResetTimer -= dt;
+      if (this.attackResetTimer <= 0) this.attackStep = 0;
+    }
+
+    if (this.comboTimer > 0) {
+      this.comboTimer -= dt;
+      if (this.comboTimer <= 0) this.combo = 0;
+    }
+
+    if (this.buffTimer > 0) {
+      this.buffTimer -= dt;
+      if (this.buffTimer <= 0) {
+        this.buffLabel = '';
+        this.giantScale = 1;
+        this.shieldFactor = 1;
+        this.speedFactor = 1;
+      }
+    }
+
+    this.pChakra = Math.min(this.pMaxChakra, this.pChakra + dt * 7.8);
+
+    if (this.triggers.dash) {
+      this.triggers.dash = false;
+      this.doDash();
+    }
+    if (this.triggers.smoke) {
+      this.triggers.smoke = false;
+      this.doSmokeBomb();
+    }
+    if (this.triggers.ultimate) {
+      this.triggers.ultimate = false;
+      this.doUltimate();
+    }
+    if (this.triggers.jutsu) {
+      this.triggers.jutsu = false;
+      this.doJutsu();
+    }
+    if (this.triggers.attack) {
+      this.triggers.attack = false;
+      this.doMeleeAttack();
+    }
+    if (this.triggers.shuriken) {
+      this.triggers.shuriken = false;
+      this.doRushStrike();
+    }
+
+    let ix = this.touchMove.x;
+    let iz = this.touchMove.y;
+    if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) ix -= 1;
+    if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) ix += 1;
+    if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) iz -= 1;
+    if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) iz += 1;
+
+    const len = Math.hypot(ix, iz);
+    if (len > 1) {
+      ix /= len;
+      iz /= len;
+    }
+
+    const baseMoveSpeed = (8.8 + this.character.stats.speed * 0.05) * this.speedFactor;
+    if (this.rushActiveTimer > 0) {
+      this.rushActiveTimer -= dt;
+      this.pPos.x += this.dashDir.x * 23 * dt;
+      this.pPos.z += this.dashDir.z * 23 * dt;
+      // Deal rush impact while charging through enemies
+      for (const e of [...this.enemies]) {
+        if (e.postNumber <= this.currentPost && e.hitFlash <= 0) {
+          if (Math.hypot(e.pos.x - this.pPos.x, e.pos.z - this.pPos.z) <= 2.9 + e.radius) {
+            this.damageEnemy(e, 18, 9, this.pPos, false);
+          }
+        }
+      }
+    } else if (this.dashTimer > 0) {
+      this.dashTimer -= dt;
+      this.pPos.x += this.dashDir.x * 28 * dt;
+      this.pPos.z += this.dashDir.z * 28 * dt;
+    } else if (len > 0.08 && this.attackTimer <= 0.08) {
+      this.pVel.x = THREE.MathUtils.damp(this.pVel.x, ix * baseMoveSpeed, 14, dt);
+      this.pVel.z = THREE.MathUtils.damp(this.pVel.z, iz * baseMoveSpeed, 14, dt);
+      const targetYaw = Math.atan2(ix, iz);
+      let diff = targetYaw - this.pYaw;
+      while (diff > Math.PI) diff -= Math.PI * 2;
+      while (diff < -Math.PI) diff += Math.PI * 2;
+      this.pYaw += diff * Math.min(1, dt * 15);
+    } else {
+      this.pVel.x = THREE.MathUtils.damp(this.pVel.x, 0, 12, dt);
+      this.pVel.z = THREE.MathUtils.damp(this.pVel.z, 0, 12, dt);
+    }
+
+    if (this.grounded) this.coyoteTimer = 0.12;
+    else this.coyoteTimer = Math.max(0, this.coyoteTimer - dt);
+
+    if (this.triggers.jump) {
+      this.triggers.jump = false;
+      if (this.coyoteTimer > 0 || this.jumpsUsed < 2) {
+        this.pVel.y = this.jumpsUsed === 0 ? 12.2 : 11.2;
+        this.grounded = false;
+        this.coyoteTimer = 0;
+        this.jumpsUsed += 1;
+        sfx.jump();
+        this.spawnParticles(this.pPos, 0xd4c7a9, 5, 4, 0.7, 4);
+      }
+    }
+
+    this.pVel.y -= 30 * dt;
+    this.pPos.addScaledVector(this.pVel, dt);
+
+    const floorY = getGroundHeightAt(this.pPos.x, this.pPos.z);
+    if (this.pPos.y <= floorY) {
+      this.pPos.y = floorY;
+      this.pVel.y = 0;
+      this.grounded = true;
+      this.jumpsUsed = 0;
+    }
+
+    this.clampPlayerBounds();
+
+    const hSpeed = Math.hypot(this.pVel.x, this.pVel.z);
+    const runSwing = hSpeed > 0.6 && this.grounded ? Math.sin(this.clockTime * 13) * 0.72 : 0;
+    this.playerModel.root.position.copy(this.pPos);
+    this.playerModel.root.rotation.y = this.pYaw;
+
+    const curScale = this.playerModel.root.scale.x;
+    this.playerModel.root.scale.setScalar(THREE.MathUtils.damp(curScale, this.giantScale, 6, dt));
+
+    this.playerModel.legL.rotation.x = runSwing;
+    this.playerModel.legR.rotation.x = -runSwing;
+    this.playerModel.armL.rotation.x = this.attackTimer > 0 ? -0.9 : -runSwing * 0.6;
+    if (this.attackTimer > 0 || this.rushActiveTimer > 0) {
+      this.playerModel.armR.rotation.x = -1.7 + (this.attackTimer / 0.25) * 1.1;
+      this.playerModel.weaponPivot.rotation.x = 0.65;
+    } else {
+      this.playerModel.armR.rotation.x = runSwing * 0.55 - 0.15;
+      this.playerModel.weaponPivot.rotation.x = 0;
+    }
+    this.playerModel.sash.rotation.x = 0.2 + Math.min(0.8, hSpeed * 0.06) + Math.sin(this.clockTime * 11) * 0.12;
+    this.playerModel.body.position.y =
+      0.95 + (this.grounded ? Math.abs(Math.sin(this.clockTime * 13)) * Math.min(1, hSpeed / 6) * 0.08 : 0);
+
+    (this.playerModel.auraRing.material as THREE.MeshBasicMaterial).opacity =
+      this.buffTimer > 0 ? 0.55 + Math.sin(this.clockTime * 10) * 0.2 : 0;
+    this.playerModel.auraRing.rotation.z += dt * 2.5;
+    (this.playerModel.shieldDome.material as THREE.MeshBasicMaterial).opacity =
+      this.shieldFactor < 0.9 ? 0.34 : 0;
+    this.playerModel.shieldDome.rotation.y += dt * 1.5;
+
+    this.playerModel.hitMeshes.forEach((m) => {
+      const mat = m.material as THREE.MeshStandardMaterial;
+      if (this.pHitFlash > 0) {
+        mat.emissive.setHex(0xff3b30);
+        mat.emissiveIntensity = 0.85;
+      } else {
+        mat.emissive.setHex(0x000000);
+        mat.emissiveIntensity = 0;
+      }
+      if (this.stealthTimer > 0) {
+        mat.transparent = true;
+        mat.opacity = 0.32;
+      } else if (mat.transparent) {
+        mat.opacity = 1;
+        mat.transparent = false;
+      }
+    });
+
+    if (this.slashTimer > 0) {
+      this.slashTimer -= dt;
+      (this.slashArc.material as THREE.MeshBasicMaterial).opacity = Math.max(0, this.slashTimer / 0.2) * 0.85;
+    } else {
+      (this.slashArc.material as THREE.MeshBasicMaterial).opacity = 0;
+    }
+
+    // Update shadow clones
+    for (let i = this.clones.length - 1; i >= 0; i--) {
+      const c = this.clones[i];
+      c.life -= dt;
+      if (c.life <= 0) {
+        this.scene.remove(c.model.root);
+        this.clones.splice(i, 1);
+        continue;
+      }
+      c.attackTimer -= dt;
+      const target = this.findNearestUnlockedEnemy(24);
+      if (target) {
+        const dx = target.pos.x - c.pos.x;
+        const dz = target.pos.z - c.pos.z;
+        const d = Math.hypot(dx, dz);
+        c.yaw = Math.atan2(dx, dz);
+        if (d > 2.2) {
+          c.pos.x += (dx / d) * 8.6 * dt;
+          c.pos.z += (dz / d) * 8.6 * dt;
+        } else if (c.attackTimer <= 0) {
+          c.attackTimer = 0.65;
+          this.damageEnemy(target, 24, 5, c.pos, false);
+        }
+      }
+      c.pos.y = getGroundHeightAt(c.pos.x, c.pos.z);
+      c.model.root.position.copy(c.pos);
+      c.model.root.rotation.y = c.yaw;
+      c.model.legL.rotation.x = Math.sin(this.clockTime * 14) * 0.6;
+      c.model.legR.rotation.x = -c.model.legL.rotation.x;
+    }
+
+    this.updateEnemies(dt);
+    this.updateProjectiles(dt);
+    this.updateFx(dt);
+
+    if (this.scrollSpawned && !this.scrollCollected && this.scrollMesh) {
+      this.scrollMesh.rotation.y += dt * 1.6;
+      this.scrollMesh.position.y = this.scrollPos.y + Math.sin(this.clockTime * 3.5) * 0.25;
+      if (Math.hypot(this.pPos.x - this.scrollPos.x, this.pPos.z - this.scrollPos.z) < 2.8) {
+        this.scrollCollected = true;
+        this.scene.remove(this.scrollMesh);
+        this.scrollMesh = null;
+        sfx.victory();
+        this.spawnParticles(this.scrollPos, 0xf0c96f, 26, 12, 1.3);
+        const isFinalStage = this.mission.stage >= 5;
+        this.phase = isFinalStage ? 'victory' : 'stage_clear';
+        this.score += 700 + this.mission.stage * 350;
+        this.emitHud();
+        this.callbacks.onStageClear({
+          score: this.score,
+          elapsed: this.elapsed,
+          isFinalStage,
+        });
+      }
+    }
+  }
+
+  private updateEnemies(dt: number): void {
+    // Dynamic north limit: ALL opened gates let guards roam freely anywhere south of the next locked barrier!
+    const currentRemaining = this.getRemainingForPost(this.currentPost);
+    const unlockedNorthZ =
+      this.currentPost < POST_COUNT && currentRemaining > 0
+        ? getPostNorthZ(this.currentPost) + 1.5
+        : FIELD_NORTH_Z + 1.5;
+
+    for (const e of [...this.enemies]) {
+      e.hitFlash = Math.max(0, e.hitFlash - dt);
+      e.snareTimer = Math.max(0, e.snareTimer - dt);
+      e.shieldFlash = Math.max(0, e.shieldFlash - dt);
+      e.attackCooldown = Math.max(0, e.attackCooldown - dt);
+      e.shotCooldown = Math.max(0, e.shotCooldown - dt);
+
+      const isBoss = e.kind === 'boss' || e.kind === 'mini_boss';
+
+      // Partial boss armor shield regeneration if unpressured for 15s
+      if (isBoss && e.shield <= 0 && e.maxShield > 0) {
+        e.shieldRegenTimer -= dt;
+        if (e.shieldRegenTimer <= 0) {
+          e.shield = Math.round(e.maxShield * 0.55);
+          this.spawnRing(e.pos, 0x5ce1ff, 0.7, 5.2, 0.65);
+          this.showBanner(`${e.name}`, 'Perisai armor kembali aktif!', 1.8);
+        }
+      }
+
+      // Animate visible 3D Armor Shield Dome on Raja / Boss
+      if (isBoss) {
+        const domeMat = e.model.shieldDome.material as THREE.MeshBasicMaterial;
+        const activeShield = e.shield > 0;
+        e.model.shieldDome.visible = activeShield;
+        if (activeShield) {
+          e.model.shieldDome.rotation.y += dt * 0.85;
+          const pulse = 0.24 + (e.shield / Math.max(1, e.maxShield)) * 0.14 + Math.sin(this.clockTime * 5 + e.id) * 0.05;
+          domeMat.opacity = e.shieldFlash > 0 ? 0.68 : pulse;
+          domeMat.color.setHex(e.shieldFlash > 0 ? 0xffffff : 0x5ce1ff);
+        }
+      }
+
+      // Future still-locked posts stand guard menacingly behind their closed barrier
+      if (e.postNumber > this.currentPost) {
+        e.model.root.position.copy(e.pos);
+        e.yaw = 0;
+        e.model.root.rotation.y = e.yaw;
+        e.model.body.position.y = 0.9 + Math.sin(this.clockTime * 2.5 + e.id) * 0.04;
+        continue;
+      }
+
+      const dx = this.pPos.x - e.pos.x;
+      const dz = this.pPos.z - e.pos.z;
+      const dist = Math.hypot(dx, dz);
+
+      if (this.stealthTimer <= 0 && e.state !== 'windup') {
+        e.yaw = Math.atan2(dx, dz);
+      }
+
+      if (e.state === 'stagger') {
+        e.stateTimer -= dt;
+        if (e.stateTimer <= 0) e.state = 'chase';
+      } else if (e.state === 'windup') {
+        e.stateTimer -= dt;
+        if (e.telegraphRing) {
+          const mat = e.telegraphRing.material as THREE.MeshBasicMaterial;
+          mat.opacity = 0.52 + Math.sin(this.clockTime * 22) * 0.2;
+          const ty = getGroundHeightAt(e.telegraphTarget.x, e.telegraphTarget.z);
+          e.telegraphRing.position.set(e.telegraphTarget.x, ty + 0.09, e.telegraphTarget.z);
+        }
+        e.model.armR.rotation.x = -2.25;
+        if (e.stateTimer <= 0) {
+          if (e.telegraphRing) (e.telegraphRing.material as THREE.MeshBasicMaterial).opacity = 0;
+          const strikeRadius = e.kind === 'boss' ? 5.6 : e.kind === 'mini_boss' ? 4.2 : 2.55;
+          this.spawnRing(e.telegraphTarget, 0xff453a, 0.5, strikeRadius, 0.42);
+          this.spawnParticles(e.telegraphTarget, 0xff6b35, isBoss ? 14 : 6, 9, 1.1);
+          if (isBoss) this.shakeAmp = Math.max(this.shakeAmp, 0.48);
+
+          const pGround = getGroundHeightAt(this.pPos.x, this.pPos.z);
+          if (
+            Math.hypot(this.pPos.x - e.telegraphTarget.x, this.pPos.z - e.telegraphTarget.z) <= strikeRadius &&
+            this.pPos.y - pGround < 1.7
+          ) {
+            this.damagePlayer(e.damage, e.telegraphTarget);
+          }
+          e.state = 'recover';
+          e.stateTimer = isBoss ? 0.52 : 0.28;
+          e.attackCooldown = e.attackInterval;
+        }
+      } else if (e.state === 'recover') {
+        e.stateTimer -= dt;
+        e.model.armR.rotation.x = -0.3;
+        if (e.stateTimer <= 0) e.state = 'chase';
+      } else if (e.snareTimer <= 0 && this.stealthTimer <= 0) {
+        if (e.kind === 'ranged') {
+          // Ranged Guard: keeps mid-range spacing & fires dodgeable bolts!
+          const desiredMin = 8.5;
+          const desiredMax = 16.5;
+          if (dist > desiredMax) {
+            _v2.set(dx / dist, 0, dz / dist);
+            e.vel.x = THREE.MathUtils.damp(e.vel.x, _v2.x * e.speed, 10, dt);
+            e.vel.z = THREE.MathUtils.damp(e.vel.z, _v2.z * e.speed, 10, dt);
+          } else if (dist < desiredMin && dist > 0.1) {
+            _v2.set(-dx / dist, 0, -dz / dist);
+            e.vel.x = THREE.MathUtils.damp(e.vel.x, _v2.x * (e.speed * 0.72), 8, dt);
+            e.vel.z = THREE.MathUtils.damp(e.vel.z, _v2.z * (e.speed * 0.72), 8, dt);
+          } else {
+            // Subtle strafing sideways while lining up shot
+            _v2.set(-dz / Math.max(0.1, dist), 0, dx / Math.max(0.1, dist));
+            const dir = e.id % 2 === 0 ? 1 : -1;
+            e.vel.x = THREE.MathUtils.damp(e.vel.x, _v2.x * dir * (e.speed * 0.45), 6, dt);
+            e.vel.z = THREE.MathUtils.damp(e.vel.z, _v2.z * dir * (e.speed * 0.45), 6, dt);
+          }
+          if (e.shotCooldown <= 0 && dist > 5.0 && dist < 24) {
+            e.shotCooldown = e.shotInterval;
+            this.fireGuardBolt(e);
+          }
+        } else {
+          // Aggressive Melee Guard & Boss: actively flank & rush player!
+          const flankDist = isBoss ? 0 : Math.min(2.6, Math.max(0, (dist - 3.0) * 0.35));
+          const tx = this.pPos.x + Math.cos(e.flankAngle + this.clockTime * 0.35) * flankDist;
+          const tz = this.pPos.z + Math.sin(e.flankAngle + this.clockTime * 0.35) * flankDist;
+          const fdx = tx - e.pos.x;
+          const fdz = tz - e.pos.z;
+          const fd = Math.hypot(fdx, fdz);
+          const stopDist = e.radius + 1.35;
+          if (dist > stopDist && fd > 0.1) {
+            _v2.set(fdx / fd, 0, fdz / fd);
+            e.vel.x = THREE.MathUtils.damp(e.vel.x, _v2.x * e.speed, 11, dt);
+            e.vel.z = THREE.MathUtils.damp(e.vel.z, _v2.z * e.speed, 11, dt);
+          }
+        }
+
+        // Boss/Raja unique ranged energy barrage attack!
+        if (isBoss && e.shotCooldown <= 0 && dist > 4.5 && dist < 34) {
+          e.shotCooldown = e.shotInterval;
+          this.fireBossShotBarrage(e);
+        }
+
+        // Aggressive close-range melee strike (all guards + bosses)
+        if (e.attackCooldown <= 0) {
+          if (isBoss && dist < 7.4) {
+            e.state = 'windup';
+            e.stateTimer = e.kind === 'boss' ? 0.72 : 0.68;
+            e.telegraphTarget.set(this.pPos.x, 0, this.pPos.z);
+            sfx.bossTelegraph();
+          } else if (!isBoss && dist < e.radius + 2.65) {
+            e.state = 'windup';
+            e.stateTimer = 0.27;
+            e.telegraphTarget.set(this.pPos.x, 0, this.pPos.z);
+          }
+        }
+      }
+
+      // Soft separation between active brawlers
+      for (const other of this.enemies) {
+        if (other.id === e.id || other.postNumber > this.currentPost) continue;
+        const sx = e.pos.x - other.pos.x;
+        const sz = e.pos.z - other.pos.z;
+        const sd = Math.hypot(sx, sz);
+        const minSep = e.radius + other.radius + 0.45;
+        if (sd > 0.001 && sd < minSep) {
+          const push = (minSep - sd) * 4.2 * dt;
+          e.pos.x += (sx / sd) * push;
+          e.pos.z += (sz / sd) * push;
+        }
+      }
+
+      e.vel.x = THREE.MathUtils.damp(e.vel.x, 0, 5.2, dt);
+      e.vel.z = THREE.MathUtils.damp(e.vel.z, 0, 5.2, dt);
+      e.pos.x += e.vel.x * dt;
+      e.pos.z += e.vel.z * dt;
+
+      // NO barrier behind opened gates! Guards roam freely anywhere across the winding unlocked path!
+      e.pos.z = THREE.MathUtils.clamp(e.pos.z, unlockedNorthZ, FIELD_SOUTH_Z - 1.5);
+      const eBounds = getWorldXBoundsAtZ(e.pos.z);
+      e.pos.x = THREE.MathUtils.clamp(e.pos.x, eBounds.minX + 1.6, eBounds.maxX - 1.6);
+      e.pos.y = getGroundHeightAt(e.pos.x, e.pos.z);
+
+      e.model.root.position.copy(e.pos);
+      e.model.root.rotation.y = e.yaw;
+      const spd = Math.hypot(e.vel.x, e.vel.z);
+      const walk = spd > 0.4 ? Math.sin(this.clockTime * 12 + e.id) * 0.58 : 0;
+      e.model.legL.rotation.x = walk;
+      e.model.legR.rotation.x = -walk;
+      if (e.state !== 'windup') e.model.armR.rotation.x = -walk * 0.45;
+
+      e.model.hitMeshes.forEach((m) => {
+        const mat = m.material as THREE.MeshStandardMaterial;
+        if (e.hitFlash > 0) {
+          mat.emissive.setHex(e.shield > 0 && isBoss ? 0x5ce1ff : 0xffffff);
+          mat.emissiveIntensity = 0.78;
+        } else if (e.snareTimer > 0) {
+          mat.emissive.setHex(0x4f9e3d);
+          mat.emissiveIntensity = 0.35;
+        } else {
+          mat.emissive.setHex(0x000000);
+          mat.emissiveIntensity = 0;
+        }
+      });
+    }
+  }
+
+  private updateProjectiles(dt: number): void {
+    // Only Raja Pos / Boss energy shots exist in the game!
+    for (let i = this.projectiles.length - 1; i >= 0; i--) {
+      const p = this.projectiles[i];
+      p.life -= dt;
+      p.pos.addScaledVector(p.vel, dt);
+      p.mesh.position.copy(p.pos);
+      p.mesh.rotation.y += p.spin * dt;
+      p.mesh.rotation.x += p.spin * 0.5 * dt;
+
+      let hit = false;
+      const pGround = getGroundHeightAt(this.pPos.x, this.pPos.z);
+      if (
+        Math.hypot(this.pPos.x - p.pos.x, this.pPos.z - p.pos.z) <= 1.0 + p.radius &&
+        this.pPos.y - pGround < 1.9
+      ) {
+        this.damagePlayer(p.damage, p.pos);
+        hit = true;
+      }
+
+      const shotBounds = getWorldXBoundsAtZ(p.pos.z);
+      if (
+        hit ||
+        p.life <= 0 ||
+        p.pos.x < shotBounds.minX - 6 ||
+        p.pos.x > shotBounds.maxX + 6 ||
+        p.pos.z > FIELD_SOUTH_Z + 10 ||
+        p.pos.z < FIELD_NORTH_Z - 10
+      ) {
+        this.scene.remove(p.mesh);
+        this.projectiles.splice(i, 1);
+      }
+    }
+  }
+
+  private updateFx(dt: number): void {
+    for (let i = this.particles.length - 1; i >= 0; i--) {
+      const p = this.particles[i];
+      p.life -= dt;
+      p.vel.y -= p.gravity * dt;
+      p.mesh.position.addScaledVector(p.vel, dt);
+      const minY = getGroundHeightAt(p.mesh.position.x, p.mesh.position.z) + 0.08;
+      if (p.mesh.position.y < minY) p.mesh.position.y = minY;
+      const ratio = Math.max(0, p.life / p.maxLife);
+      p.mesh.scale.setScalar(Math.max(0.05, p.scale0 * ratio));
+      (p.mesh.material as THREE.MeshBasicMaterial).opacity = ratio;
+      if (p.life <= 0) {
+        this.scene.remove(p.mesh);
+        (p.mesh.material as THREE.Material).dispose();
+        this.particles.splice(i, 1);
+      }
+    }
+
+    for (let i = this.rings.length - 1; i >= 0; i--) {
+      const r = this.rings[i];
+      r.life -= dt;
+      const t = 1 - Math.max(0, r.life / r.maxLife);
+      r.mesh.scale.setScalar(THREE.MathUtils.lerp(r.startScale, r.endScale, t));
+      (r.mesh.material as THREE.MeshBasicMaterial).opacity = (1 - t) * 0.85;
+      if (r.life <= 0) {
+        this.scene.remove(r.mesh);
+        r.mesh.geometry.dispose();
+        (r.mesh.material as THREE.Material).dispose();
+        this.rings.splice(i, 1);
+      }
+    }
+
+    for (let i = this.pillars.length - 1; i >= 0; i--) {
+      const pl = this.pillars[i];
+      pl.life -= dt;
+      const t = 1 - Math.max(0, pl.life / pl.maxLife);
+      const y =
+        t < 0.2
+          ? THREE.MathUtils.lerp(-2, pl.targetY, t / 0.2)
+          : THREE.MathUtils.lerp(pl.targetY, -2.5, (t - 0.2) / 0.8);
+      pl.mesh.position.y = y;
+      if (pl.life <= 0) {
+        this.scene.remove(pl.mesh);
+        (pl.mesh.material as THREE.Material).dispose();
+        this.pillars.splice(i, 1);
+      }
+    }
+  }
+
+  private updateCamera(dt: number): void {
+    const boss = this.enemies.find(
+      (e) => e.postNumber === this.currentPost && (e.kind === 'boss' || e.kind === 'mini_boss'),
+    );
+    this.userZoomCurrent = THREE.MathUtils.damp(this.userZoomCurrent, this.userZoom, 8, dt);
+    const zoom = (this.cameraZoomTimer > 0 ? 0.74 : 1.0) * this.userZoomCurrent;
+
+    const pGround = getGroundHeightAt(this.pPos.x, this.pPos.z);
+    if (boss) {
+      _v3.addVectors(this.pPos, boss.pos).multiplyScalar(0.5);
+      const dist = Math.min(28, Math.max(11, this.pPos.distanceTo(boss.pos) * 0.62 + 9.5)) * zoom;
+      _camGoal.set(
+        this.pPos.x * 0.64 + boss.pos.x * 0.36,
+        pGround + (8.8 + dist * 0.25) * zoom,
+        Math.max(this.pPos.z, boss.pos.z) + dist * 0.88,
+      );
+      _camLook.set(_v3.x, _v3.y + 1.8, _v3.z);
+    } else {
+      const pathCX = getPathCenterX(this.pPos.z);
+      _camGoal.set(
+        this.pPos.x * 0.84 + pathCX * 0.16,
+        pGround + 11.4 * zoom + (this.pPos.y - pGround) * 0.35,
+        this.pPos.z + 16.5 * zoom,
+      );
+      _camLook.set(this.pPos.x * 0.88 + pathCX * 0.12, pGround + 1.6 + (this.pPos.y - pGround) * 0.25, this.pPos.z - 6.0);
+    }
+
+    this.camCurrentPos.x = THREE.MathUtils.damp(this.camCurrentPos.x, _camGoal.x, 6.5, dt);
+    this.camCurrentPos.y = THREE.MathUtils.damp(this.camCurrentPos.y, _camGoal.y, 6.5, dt);
+    this.camCurrentPos.z = THREE.MathUtils.damp(this.camCurrentPos.z, _camGoal.z, 6.5, dt);
+
+    this.camCurrentLook.x = THREE.MathUtils.damp(this.camCurrentLook.x, _camLook.x, 9, dt);
+    this.camCurrentLook.y = THREE.MathUtils.damp(this.camCurrentLook.y, _camLook.y, 9, dt);
+    this.camCurrentLook.z = THREE.MathUtils.damp(this.camCurrentLook.z, _camLook.z, 9, dt);
+
+    const sx = (Math.random() - 0.5) * this.shakeAmp;
+    const sy = (Math.random() - 0.5) * this.shakeAmp;
+    this.camera.position.set(this.camCurrentPos.x + sx, this.camCurrentPos.y + sy, this.camCurrentPos.z);
+    this.camera.lookAt(this.camCurrentLook);
+
+    const targetFov = this.dashTimer > 0 || this.rushActiveTimer > 0 ? 63 : this.cameraZoomTimer > 0 ? 47 : 56;
+    if (Math.abs(this.camera.fov - targetFov) > 0.1) {
+      this.camera.fov = THREE.MathUtils.damp(this.camera.fov, targetFov, 10, dt);
+      this.camera.updateProjectionMatrix();
+    }
+  }
+
+  private emitHud(): void {
+    const activeWave = this.postWaves.get(this.currentPost);
+    const activeEnemies = this.enemies.filter((e) => e.postNumber <= this.currentPost);
+    const boss = activeEnemies.find((e) => e.kind === 'boss' || e.kind === 'mini_boss');
+    const centerZ = getPostCenterZ(this.currentPost);
+    const centerBounds = getWorldXBoundsAtZ(centerZ);
+    const halfSpanZ = POST_SPACING * 0.72;
+    const zone = getZoneInfoForPost(getPostNumberAtZ(this.pPos.z));
+
+    const blips: MiniMapBlip[] = [
+      {
+        x: THREE.MathUtils.clamp((this.pPos.x - centerBounds.centerX) / centerBounds.halfW, -1, 1),
+        z: THREE.MathUtils.clamp((this.pPos.z - centerZ) / halfSpanZ, -1, 1),
+        kind: 'player',
+        yaw: this.pYaw,
+      },
+    ];
+    for (const e of activeEnemies) {
+      blips.push({
+        x: THREE.MathUtils.clamp((e.pos.x - centerBounds.centerX) / centerBounds.halfW, -1, 1),
+        z: THREE.MathUtils.clamp((e.pos.z - centerZ) / halfSpanZ, -1, 1),
+        kind: e.kind === 'boss' || e.kind === 'mini_boss' ? 'boss' : 'enemy',
+      });
+    }
+    for (const c of this.clones) {
+      blips.push({
+        x: THREE.MathUtils.clamp((c.pos.x - centerBounds.centerX) / centerBounds.halfW, -1, 1),
+        z: THREE.MathUtils.clamp((c.pos.z - centerZ) / halfSpanZ, -1, 1),
+        kind: 'clone',
+      });
+    }
+    if (this.scrollSpawned && !this.scrollCollected) {
+      blips.push({
+        x: THREE.MathUtils.clamp((this.scrollPos.x - centerBounds.centerX) / centerBounds.halfW, -1, 1),
+        z: THREE.MathUtils.clamp((this.scrollPos.z - centerZ) / halfSpanZ, -1, 1),
+        kind: 'scroll',
+      });
+    }
+
+    const postClearedCount = this.postStates.filter((s) => s === 'done').length;
+
+    this.callbacks.onHudUpdate({
+      phase: this.phase,
+      hp: Math.round(this.pHp),
+      maxHp: this.pMaxHp,
+      chakra: Math.round(this.pChakra),
+      maxChakra: this.pMaxChakra,
+      combo: this.combo,
+      comboTimer: this.comboTimer,
+      score: Math.round(this.score),
+      elapsed: this.elapsed,
+      enemiesRemaining: this.totalEnemiesAllPosts - this.defeatedEnemiesAll,
+      totalEnemies: this.totalEnemiesAllPosts,
+      scrollSpawned: this.scrollSpawned,
+      scrollCollected: this.scrollCollected,
+      scrollDistance: Math.round(Math.hypot(this.pPos.x - this.scrollPos.x, this.pPos.z - this.scrollPos.z)),
+      bossActive: Boolean(boss),
+      bossName: boss?.name ?? '',
+      bossTitle: boss?.title ?? '',
+      bossHp: boss ? Math.max(0, Math.round(boss.hp)) : 0,
+      bossMaxHp: boss?.maxHp ?? 1,
+      bossShield: boss ? Math.max(0, Math.round(boss.shield)) : 0,
+      bossMaxShield: boss?.maxShield ?? 0,
+      bossIsMini: boss?.kind === 'mini_boss',
+      bossTelegraph: boss && boss.state === 'windup' ? boss.attackName : '',
+      cameraZoom: this.userZoom,
+      graphicsQuality: this.graphicsQuality,
+      currentPost: this.currentPost,
+      totalPosts: POST_COUNT,
+      postClearedCount,
+      postStates: [...this.postStates],
+      postEnemiesRemaining: this.getRemainingForPost(this.currentPost),
+      postEnemiesTotal: activeWave?.totalEntities ?? 1,
+      cooldowns: {
+        shuriken: this.cdRush,
+        jutsu: this.cdJutsu,
+        ultimate: this.cdUltimate,
+        dash: this.cdDash,
+      },
+      activeBuff: this.buffLabel,
+      activeBuffTime: this.buffTimer,
+      zoneName: zone.zoneName,
+      weatherKind: zone.weatherKind,
+      weatherLabel: zone.weatherLabel,
+      bannerText: this.bannerTimer > 0 ? this.bannerText : '',
+      bannerSub: this.bannerTimer > 0 ? this.bannerSub : '',
+      bannerTimer: this.bannerTimer,
+      blips,
+    });
+  }
+
+  dispose(): void {
+    this.disposed = true;
+    cancelAnimationFrame(this.frameId);
+    clearTimeout(this.frameId);
+    window.removeEventListener('resize', this.handleResize);
+    window.removeEventListener('keydown', this.handleKeyDown);
+    window.removeEventListener('keyup', this.handleKeyUp);
+    window.removeEventListener('blur', this.handleBlur);
+    document.removeEventListener('visibilitychange', this.handleVisibility);
+    this.renderer.domElement.removeEventListener('wheel', this.handleWheel);
+    this.renderer.domElement.removeEventListener('touchstart', this.handleTouchStart);
+    this.renderer.domElement.removeEventListener('touchmove', this.handleTouchMove);
+    this.renderer.domElement.removeEventListener('touchend', this.handleTouchEnd);
+    this.renderer.domElement.removeEventListener('webglcontextlost', this.handleContextLost);
+    this.renderer.domElement.removeEventListener('webglcontextrestored', this.handleContextRestored);
+    this.weather?.dispose(this.scene);
+    this.env?.dispose();
+    this.enemies.forEach((e) => this.disposeEnemyVisuals(e.model.root));
+    this.disposeEnemyVisuals(this.playerModel.root);
+    this.bossShotMat.dispose();
+    this.miniBossShotMat.dispose();
+    this.guardShotMat.dispose();
+    this.particleGeo.dispose();
+    this.bossShotGeo.dispose();
+    this.pillarGeo.dispose();
+    this.scene.environment?.dispose();
+    this.renderer.dispose();
+    this.container.innerHTML = '';
+  }
+}

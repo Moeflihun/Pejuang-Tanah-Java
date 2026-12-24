@@ -1,0 +1,248 @@
+export type BiomeId =
+  | 'hutan_jati'
+  | 'benteng_kolonial'
+  | 'pesisir_jawa'
+  | 'desa_gunung'
+  | 'keraton_kuno';
+
+export type ElementId =
+  | 'api'
+  | 'tanah'
+  | 'air'
+  | 'udara'
+  | 'kilat'
+  | 'besi'
+  | 'daun'
+  | 'bayangan'
+  | 'raksasa'
+  | 'kayu';
+
+export type HeadgearStyle =
+  | 'blangkon'
+  | 'udeng'
+  | 'caping'
+  | 'ikat_kepala'
+  | 'mahkota'
+  | 'tudung';
+
+export type WeaponStyle =
+  | 'keris_katana'
+  | 'tombak_cadas'
+  | 'cambuk_air'
+  | 'pedang_angin'
+  | 'belati_petir'
+  | 'gada_besi'
+  | 'kipas_daun'
+  | 'clurit_bayangan'
+  | 'palu_raksasa'
+  | 'tombak_kayu';
+
+export interface BiomeDefinition {
+  id: BiomeId;
+  name: string;
+  subtitle: string;
+  image: string;
+  skyTop: number;
+  skyHorizon: number;
+  fogColor: number;
+  fogDensity: number;
+  groundBase: string;
+  groundAccent: string;
+  sunColor: number;
+  sunIntensity: number;
+  hemiSky: number;
+  hemiGround: number;
+  ambientTint: string;
+}
+
+export interface BossDefinition {
+  id: string;
+  name: string;
+  title: string;
+  colorPrimary: number;
+  colorAccent: number;
+  colorGlow: number;
+  weaponType: 'cannon_sabre' | 'mace' | 'halberd' | 'rapier' | 'war_hammer' | 'twin_blades' | 'staff' | 'greatsword';
+  scale: number;
+  hpBase: number;
+  damage: number;
+  attackName: string;
+  description: string;
+}
+
+export interface MissionDefinition {
+  stage: number; // 1..5
+  title: string;
+  objective: string;
+  biome: BiomeId;
+  storyText: string;
+  enemyCount: number;
+  rangedCount: number;
+  eliteCount: number;
+  hasMiniBoss: boolean;
+  hasBoss: boolean;
+  scrollName: string;
+  difficultyLabel: string;
+}
+
+export interface CharacterDefinition {
+  id: string;
+  order: number;
+  name: string;
+  title: string;
+  region: string;
+  element: ElementId;
+  elementLabel: string;
+  weaponName: string;
+  weaponStyle: WeaponStyle;
+  jutsuName: string;
+  jutsuDesc: string;
+  ultimateName: string;
+  ultimateDesc: string;
+  colorPrimary: number;
+  colorSecondary: number;
+  colorAccent: number;
+  colorHex: string;
+  accentHex: string;
+  skinColor: number;
+  headgear: HeadgearStyle;
+  stats: {
+    attack: number;   // 1-100
+    speed: number;    // 1-100
+    defense: number;  // 1-100
+    chakra: number;   // 1-100
+  };
+  introStory: string;
+  boss: BossDefinition;
+  missions: MissionDefinition[];
+}
+
+export interface MiniMapBlip {
+  x: number; // normalized -1..1
+  z: number; // normalized -1..1
+  kind: 'player' | 'enemy' | 'boss' | 'scroll' | 'clone';
+  yaw?: number;
+}
+
+export interface HudSnapshot {
+  phase: 'playing' | 'paused' | 'stage_clear' | 'game_over' | 'victory';
+  hp: number;
+  maxHp: number;
+  chakra: number;
+  maxChakra: number;
+  combo: number;
+  comboTimer: number;
+  score: number;
+  elapsed: number;
+  enemiesRemaining: number;
+  totalEnemies: number;
+  scrollSpawned: boolean;
+  scrollCollected: boolean;
+  scrollDistance: number;
+  bossActive: boolean;
+  bossName: string;
+  bossTitle: string;
+  bossHp: number;
+  bossMaxHp: number;
+  bossShield: number;
+  bossMaxShield: number;
+  bossIsMini: boolean;
+  bossTelegraph: string;
+  cameraZoom: number;
+  graphicsQuality: GraphicsQuality;
+  currentPost: number; // 1..10
+  totalPosts: number;  // 10
+  postClearedCount: number;
+  postStates: ('done' | 'active' | 'locked')[];
+  postEnemiesRemaining: number;
+  postEnemiesTotal: number;
+  cooldowns: {
+    shuriken: number;
+    jutsu: number;
+    ultimate: number;
+    dash: number;
+  };
+  activeBuff: string;
+  activeBuffTime: number;
+  zoneName: string;
+  weatherKind: WeatherKind;
+  weatherLabel: string;
+  bannerText: string;
+  bannerSub: string;
+  bannerTimer: number;
+  blips: MiniMapBlip[];
+}
+
+export type WeatherKind =
+  | 'cerah_panas'
+  | 'hujan_deras'
+  | 'angin_kencang'
+  | 'badai_pasir'
+  | 'daun_gugur';
+
+export interface PurchaseOrder {
+  id: string;
+  buyerName: string;
+  whatsapp: string;
+  note: string;
+  amount: string;
+  createdAt: string;
+  status: 'menunggu' | 'terverifikasi' | 'ditolak';
+  issuedCode?: string;
+}
+
+export interface AccessCodeRecord {
+  code: string;
+  label: string;
+  createdAt: string;
+  active: boolean;
+  usedBy?: string;
+  usedAt?: string;
+}
+
+export interface PaymentSettings {
+  bankName: string;
+  accountNumber: string;
+  accountHolder: string;
+  ewalletName: string;
+  ewalletNumber: string;
+  whatsappAdmin: string; // digits only e.g. 6281234567890
+  priceLabel: string;
+}
+
+export type GraphicsQuality = 'hemat' | 'seimbang' | 'tinggi';
+
+export interface GameProgress {
+  accessGranted: boolean;
+  activatedCode?: string;
+  adminTestMode: boolean;
+  /** Map characterId -> array of completed stage numbers (1..5) */
+  completedStages: Record<string, number[]>;
+  /** Best score per characterId */
+  bestScores: Record<string, number>;
+  /** Best completion time in seconds for full 5-stage clear */
+  bestTimes: Record<string, number>;
+  lastCharacterId?: string;
+  muted: boolean;
+  /** Offline localStorage graphics & camera preferences */
+  graphicsQuality: GraphicsQuality;
+  cameraZoom: number;
+}
+
+export type AppScreen =
+  | 'title'
+  | 'roster'
+  | 'story_intro'
+  | 'playing';
+
+export type EndReason = 'stage_clear' | 'victory' | 'game_over';
+
+export interface EngineActionTriggers {
+  jump: boolean;
+  attack: boolean;
+  shuriken: boolean;
+  jutsu: boolean;
+  ultimate: boolean;
+  dash: boolean;
+  smoke: boolean;
+}

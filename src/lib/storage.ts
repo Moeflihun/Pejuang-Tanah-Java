@@ -1,0 +1,257 @@
+import type {
+  AccessCodeRecord,
+  GameProgress,
+  PaymentSettings,
+  PurchaseOrder,
+} from '../types/game';
+
+/**
+ * Storage adapter interface structured cleanly so Firebase Firestore
+ * can be swapped in without changing any UI component.
+ */
+const KEYS = {
+  progress: 'ptj_progress_v1',
+  orders: 'ptj_orders_v1',
+  codes: 'ptj_codes_v1',
+  payment: 'ptj_payment_v1',
+};
+
+export const ADMIN_PASSWORD = 'Adel' + '2023';
+
+export const DEFAULT_PAYMENT: PaymentSettings = {
+  bankName: 'BCA / BRI',
+  accountNumber: '1234-5678-9012',
+  accountHolder: 'Admin Pejuang Tanah Java',
+  ewalletName: 'DANA / GoPay / OVO',
+  ewalletNumber: '0812-3456-7890',
+  whatsappAdmin: '6281234567890',
+  priceLabel: 'Rp 35.000 (Akses Penuh Permanen)',
+};
+
+export const DEFAULT_PROGRESS: GameProgress = {
+  accessGranted: false,
+  adminTestMode: false,
+  completedStages: {},
+  bestScores: {},
+  bestTimes: {},
+  lastCharacterId: 'raden-agni',
+  muted: false,
+  graphicsQuality: 'seimbang',
+  cameraZoom: 1.0,
+};
+
+const SEED_CODES: AccessCodeRecord[] = [
+  {
+    code: 'JAVA-MERDEKA-45',
+    label: 'Kode Perdana Admin',
+    createdAt: new Date().toISOString(),
+    active: true,
+  },
+];
+
+function safeRead<T>(key: string, fallback: T): T {
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return fallback;
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+function safeWrite(key: string, value: unknown): void {
+  try {
+    window.localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // ignore quota errors
+  }
+}
+
+export const storage = {
+  getProgress(): GameProgress {
+    const saved = safeRead<Partial<GameProgress>>(KEYS.progress, {});
+    return {
+      ...DEFAULT_PROGRESS,
+      ...saved,
+      completedStages: saved.completedStages ?? {},
+      bestScores: saved.bestScores ?? {},
+      bestTimes: saved.bestTimes ?? {},
+      graphicsQuality: saved.graphicsQuality ?? 'seimbang',
+      cameraZoom: typeof saved.cameraZoom === 'number' ? Math.max(0.58, Math.min(1.65, saved.cameraZoom)) : 1.0,
+    };
+  },
+
+  saveProgress(next: GameProgress): void {
+    safeWrite(KEYS.progress, next);
+  },
+
+  saveGraphicsPrefs(graphicsQuality?: GameProgress['graphicsQuality'], cameraZoom?: number): GameProgress {
+    const p = this.getProgress();
+    if (graphicsQuality) p.graphicsQuality = graphicsQuality;
+    if (typeof cameraZoom === 'number') {
+      p.cameraZoom = Math.max(0.58, Math.min(1.65, Math.round(cameraZoom * 100) / 100));
+    }
+    this.saveProgress(p);
+    return p;
+  },
+
+  markStageComplete(
+    charId: string,
+    stage: number,
+    score: number,
+    elapsedSeconds?: number,
+  ): GameProgress {
+    const p = this.getProgress();
+    const list = new Set(p.completedStages[charId] ?? []);
+    list.add(stage);
+    p.completedStages[charId] = Array.from(list).sort((a, b) => a - b);
+    p.bestScores[charId] = Math.max(p.bestScores[charId] ?? 0, Math.round(score));
+    if (elapsedSeconds && stage === 5) {
+      const prev = p.bestTimes[charId];
+      if (!prev || elapsedSeconds < prev) {
+        p.bestTimes[charId] = elapsedSeconds;
+      }
+    }
+    p.lastCharacterId = charId;
+    this.saveProgress(p);
+    return p;
+  },
+
+  getPaymentSettings(): PaymentSettings {
+    const saved = safeRead<Partial<PaymentSettings>>(KEYS.payment, {});
+    return { ...DEFAULT_PAYMENT, ...saved };
+  },
+
+  savePaymentSettings(next: PaymentSettings): void {
+    safeWrite(KEYS.payment, next);
+  },
+
+  getOrders(): PurchaseOrder[] {
+    return safeRead<PurchaseOrder[]>(KEYS.orders, []);
+  },
+
+  addOrder(buyerName: string, whatsapp: string, note: string): PurchaseOrder {
+    const payment = this.getPaymentSettings();
+    const order: PurchaseOrder = {
+      id: `ORD-${Date.now().toString(36).toUpperCase()}`,
+      buyerName: buyerName.trim(),
+      whatsapp: whatsapp.trim(),
+      note: note.trim(),
+      amount: payment.priceLabel,
+      createdAt: new Date().toISOString(),
+      status: 'menunggu',
+    };
+    const orders = [order, ...this.getOrders()];
+    safeWrite(KEYS.orders, orders);
+    return order;
+  },
+
+  updateOrderStatus(
+    orderId: string,
+    status: PurchaseOrder['status'],
+    issuedCode?: string,
+  ): PurchaseOrder[] {
+    const orders = this.getOrders().map((o) =>
+      o.id === orderId
+        ? { ...o, status, issuedCode: issuedCode ?? o.issuedCode }
+        : o,
+    );
+    safeWrite(KEYS.orders, orders);
+    return orders;
+  },
+
+  deleteOrder(orderId: string): PurchaseOrder[] {
+    const orders = this.getOrders().filter((o) => o.id !== orderId);
+    safeWrite(KEYS.orders, orders);
+    return orders;
+  },
+
+  getCodes(): AccessCodeRecord[] {
+    const existing = safeRead<AccessCodeRecord[] | null>(KEYS.codes, null);
+    if (!existing) {
+      safeWrite(KEYS.codes, SEED_CODES);
+      return SEED_CODES;
+    }
+    return existing;
+  },
+
+  generateCodeString(): string {
+    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    const part = (len: number) =>
+      Array.from({ length: len }, () =>
+        chars.charAt(Math.floor(Math.random() * chars.length)),
+      ).join('');
+    return `PTJ-${part(4)}-${part(4)}`;
+  },
+
+  addCode(code: string, label: string): { ok: boolean; error?: string; codes: AccessCodeRecord[] } {
+    const normalized = code.trim().toUpperCase();
+    const codes = this.getCodes();
+    if (!normalized || normalized.length < 4) {
+      return { ok: false, error: 'Kode minimal 4 karakter.', codes };
+    }
+    if (codes.some((c) => c.code === normalized)) {
+      return { ok: false, error: 'Kode sudah terdaftar.', codes };
+    }
+    const next: AccessCodeRecord[] = [
+      {
+        code: normalized,
+        label: label.trim() || 'Akses Penuh',
+        createdAt: new Date().toISOString(),
+        active: true,
+      },
+      ...codes,
+    ];
+    safeWrite(KEYS.codes, next);
+    return { ok: true, codes: next };
+  },
+
+  toggleCodeActive(code: string): AccessCodeRecord[] {
+    const next = this.getCodes().map((c) =>
+      c.code === code ? { ...c, active: !c.active } : c,
+    );
+    safeWrite(KEYS.codes, next);
+    return next;
+  },
+
+  deleteCode(code: string): AccessCodeRecord[] {
+    const next = this.getCodes().filter((c) => c.code !== code);
+    safeWrite(KEYS.codes, next);
+    return next;
+  },
+
+  redeemCode(inputCode: string): { ok: boolean; message: string; progress?: GameProgress } {
+    const normalized = inputCode.trim().toUpperCase();
+    if (!normalized) {
+      return { ok: false, message: 'Masukkan kode akses terlebih dahulu.' };
+    }
+    const codes = this.getCodes();
+    const found = codes.find((c) => c.code === normalized);
+    if (!found) {
+      return { ok: false, message: 'Kode akses tidak ditemukan.' };
+    }
+    if (!found.active) {
+      return { ok: false, message: 'Kode akses sudah dicabut atau tidak berlaku.' };
+    }
+    const updatedCodes = codes.map((c) =>
+      c.code === normalized
+        ? { ...c, usedAt: new Date().toISOString() }
+        : c,
+    );
+    safeWrite(KEYS.codes, updatedCodes);
+
+    const progress = this.getProgress();
+    progress.accessGranted = true;
+    progress.activatedCode = normalized;
+    this.saveProgress(progress);
+    return {
+      ok: true,
+      message: 'Akses penuh berhasil dibuka secara permanen di perangkat ini!',
+      progress,
+    };
+  },
+
+  canPlay(progress: GameProgress): boolean {
+    return progress.accessGranted || progress.adminTestMode;
+  },
+};

@@ -1,0 +1,469 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { CHARACTERS, getCharacterById } from './data/characters';
+import { PejuangEngine } from './game/engine';
+import { sfx } from './lib/audio';
+import { storage } from './lib/storage';
+import type {
+  AppScreen,
+  CharacterDefinition,
+  EngineActionTriggers,
+  GameProgress,
+  HudSnapshot,
+  MissionDefinition,
+  PaymentSettings,
+} from './types/game';
+import { AccessModal } from './components/AccessModal';
+import { AdminPanel } from './components/AdminPanel';
+import { CharacterSelect } from './components/CharacterSelect';
+import { GameHUD } from './components/GameHUD';
+import { GameOverModal, PauseModal, StageClearModal, VictoryModal } from './components/Modals';
+import { OrientationGuard } from './components/OrientationGuard';
+import { StoryIntro } from './components/StoryIntro';
+import { TitleScreen } from './components/TitleScreen';
+import { TouchControls } from './components/TouchControls';
+
+const EMPTY_HUD: HudSnapshot = {
+  phase: 'playing',
+  hp: 150,
+  maxHp: 150,
+  chakra: 70,
+  maxChakra: 100,
+  combo: 0,
+  comboTimer: 0,
+  score: 0,
+  elapsed: 0,
+  enemiesRemaining: 0,
+  totalEnemies: 0,
+  scrollSpawned: false,
+  scrollCollected: false,
+  scrollDistance: 0,
+  bossActive: false,
+  bossName: '',
+  bossTitle: '',
+  bossHp: 0,
+  bossMaxHp: 1,
+  bossShield: 0,
+  bossMaxShield: 0,
+  bossIsMini: false,
+  bossTelegraph: '',
+  currentPost: 1,
+  totalPosts: 10,
+  postClearedCount: 0,
+  postStates: ['active', 'locked', 'locked', 'locked', 'locked', 'locked', 'locked', 'locked', 'locked', 'locked'],
+  postEnemiesRemaining: 0,
+  postEnemiesTotal: 0,
+  cooldowns: { shuriken: 0, jutsu: 0, ultimate: 0, dash: 0 },
+  activeBuff: '',
+  activeBuffTime: 0,
+  zoneName: 'Lembah Hijau',
+  weatherKind: 'cerah_panas',
+  weatherLabel: 'Cerah Panas',
+  cameraZoom: 1.0,
+  graphicsQuality: 'seimbang',
+  bannerText: '',
+  bannerSub: '',
+  bannerTimer: 0,
+  blips: [],
+};
+
+export default function App() {
+  const [progress, setProgress] = useState<GameProgress>(() => storage.getProgress());
+  const [payment, setPayment] = useState<PaymentSettings>(() => storage.getPaymentSettings());
+  const [screen, setScreen] = useState<AppScreen>('title');
+  const [selectedChar, setSelectedChar] = useState<CharacterDefinition>(() =>
+    getCharacterById(storage.getProgress().lastCharacterId ?? 'raden-agni'),
+  );
+  const [selectedStage, setSelectedStage] = useState<number>(1);
+  const [activeMission, setActiveMission] = useState<MissionDefinition>(
+    () => CHARACTERS[0].missions[0],
+  );
+  const [runKey, setRunKey] = useState(0);
+
+  const [hud, setHud] = useState<HudSnapshot>(EMPTY_HUD);
+  const [endStats, setEndStats] = useState<{ score: number; elapsed: number }>({
+    score: 0,
+    elapsed: 0,
+  });
+  const [webglLost, setWebglLost] = useState(false);
+
+  const [accessModal, setAccessModal] = useState<{ open: boolean; tab: 'buy' | 'code' }>({
+    open: false,
+    tab: 'buy',
+  });
+  const [adminOpen, setAdminOpen] = useState(false);
+  const [isTouch, setIsTouch] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+
+  const canvasMountRef = useRef<HTMLDivElement>(null);
+  const engineRef = useRef<PejuangEngine | null>(null);
+  const prefsRef = useRef({
+    graphicsQuality: progress.graphicsQuality,
+    cameraZoom: progress.cameraZoom,
+  });
+  prefsRef.current = {
+    graphicsQuality: progress.graphicsQuality,
+    cameraZoom: progress.cameraZoom,
+  };
+
+  const canPlay = storage.canPlay(progress);
+
+  // Sync mute state
+  useEffect(() => {
+    sfx.setMuted(progress.muted);
+  }, [progress.muted]);
+
+  // Detect touch device / coarse pointer for virtual controls
+  useEffect(() => {
+    const check = () => {
+      const coarse = window.matchMedia('(pointer: coarse)').matches;
+      setIsTouch(coarse || 'ontouchstart' in window || navigator.maxTouchPoints > 0);
+    };
+    check();
+    window.addEventListener('resize', check);
+    const onFs = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    document.addEventListener('fullscreenchange', onFs);
+    return () => {
+      window.removeEventListener('resize', check);
+      document.removeEventListener('fullscreenchange', onFs);
+    };
+  }, []);
+
+  const requestLandscapeFullscreen = useCallback(async () => {
+    try {
+      if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
+        await document.documentElement.requestFullscreen();
+      }
+      const orientation = screenRefOrientation();
+      if (orientation && typeof orientation.lock === 'function') {
+        await orientation.lock('landscape').catch(() => {});
+      }
+    } catch {
+      // Orientation lock optional in desktop/iframe browsers
+    }
+  }, []);
+
+  const toggleFullscreen = useCallback(async () => {
+    try {
+      if (document.fullscreenElement && document.exitFullscreen) {
+        await document.exitFullscreen();
+      } else {
+        await requestLandscapeFullscreen();
+      }
+    } catch {
+      // ignore
+    }
+  }, [requestLandscapeFullscreen]);
+
+  const toggleMute = useCallback(() => {
+    setProgress((prev) => {
+      const next = { ...prev, muted: !prev.muted };
+      storage.saveProgress(next);
+      return next;
+    });
+  }, []);
+
+  // Mount & tear down 3D engine only while screen === 'playing'
+  useEffect(() => {
+    if (screen !== 'playing' || !canvasMountRef.current) return;
+    setWebglLost(false);
+    setHud(EMPTY_HUD);
+
+    const engine = new PejuangEngine(
+      canvasMountRef.current,
+      selectedChar,
+      activeMission,
+      {
+        onHudUpdate: (snap) => setHud(snap),
+        onStageClear: ({ score, elapsed, isFinalStage }) => {
+          setEndStats({ score, elapsed });
+          const updated = storage.markStageComplete(
+            selectedChar.id,
+            activeMission.stage,
+            score,
+            isFinalStage ? elapsed : undefined,
+          );
+          setProgress(updated);
+        },
+        onGameOver: ({ score, elapsed }) => {
+          setEndStats({ score, elapsed });
+        },
+        onWebglLost: (lost) => setWebglLost(lost),
+        onPrefsChange: ({ cameraZoom, graphicsQuality }) => {
+          const updated = storage.saveGraphicsPrefs(graphicsQuality, cameraZoom);
+          setProgress(updated);
+        },
+      },
+      prefsRef.current,
+    );
+    engineRef.current = engine;
+
+    return () => {
+      engine.dispose();
+      engineRef.current = null;
+    };
+  }, [screen, selectedChar, activeMission, runKey]);
+
+  // Global shortcuts: Enter/Space starts from title screen, Escape pauses active game
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (adminOpen || accessModal.open) return;
+      if (e.code === 'Escape' && screen === 'playing' && engineRef.current) {
+        if (hud.phase === 'playing') engineRef.current.setPaused(true);
+        else if (hud.phase === 'paused') engineRef.current.setPaused(false);
+      } else if (screen === 'title' && (e.code === 'Enter' || e.code === 'Space')) {
+        e.preventDefault();
+        sfx.click();
+        if (canPlay) {
+          const completed = progress.completedStages[selectedChar.id] ?? [];
+          const nextStage = Math.min(5, completed.length + 1);
+          const mission =
+            selectedChar.missions.find((m) => m.stage === nextStage) ?? selectedChar.missions[0];
+          setSelectedStage(mission.stage);
+          setActiveMission(mission);
+          setScreen('story_intro');
+        } else {
+          setScreen('roster');
+        }
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [screen, hud.phase, adminOpen, accessModal.open, canPlay, progress.completedStages, selectedChar]);
+
+  const handleLaunchMission = (char: CharacterDefinition, mission: MissionDefinition) => {
+    sfx.click();
+    if (!canPlay) {
+      setAccessModal({ open: true, tab: 'buy' });
+      return;
+    }
+    setSelectedChar(char);
+    setSelectedStage(mission.stage);
+    setActiveMission(mission);
+    setScreen('story_intro');
+  };
+
+  const handleStartBattle = () => {
+    sfx.click();
+    if (isTouch) requestLandscapeFullscreen();
+    setRunKey((k) => k + 1);
+    setScreen('playing');
+  };
+
+  const handleQuickPlay = () => {
+    sfx.click();
+    const completed = progress.completedStages[selectedChar.id] ?? [];
+    const nextStage = Math.min(5, completed.length + 1);
+    const mission =
+      selectedChar.missions.find((m) => m.stage === nextStage) ?? selectedChar.missions[0];
+    setSelectedStage(mission.stage);
+    setActiveMission(mission);
+    setScreen('story_intro');
+  };
+
+  const handleNextStage = () => {
+    const nextStage = Math.min(5, activeMission.stage + 1);
+    const mission =
+      selectedChar.missions.find((m) => m.stage === nextStage) ?? selectedChar.missions[0];
+    setSelectedStage(mission.stage);
+    setActiveMission(mission);
+    setScreen('story_intro');
+  };
+
+  const handleNextHero = () => {
+    const idx = CHARACTERS.findIndex((c) => c.id === selectedChar.id);
+    const nextChar = CHARACTERS[(idx + 1) % CHARACTERS.length];
+    setSelectedChar(nextChar);
+    setSelectedStage(1);
+    setScreen('roster');
+  };
+
+  const handleTouchMove = useCallback((x: number, y: number) => {
+    engineRef.current?.setTouchMove(x, y);
+  }, []);
+
+  const handleTouchAction = useCallback((action: keyof EngineActionTriggers) => {
+    engineRef.current?.triggerAction(action);
+  }, []);
+
+  const collectedCount = (progress.completedStages[selectedChar.id] ?? []).length;
+
+  return (
+    <div className="relative w-full h-full overflow-hidden bg-[#0F0D0C]">
+      {screen === 'title' && (
+        <TitleScreen
+          progress={progress}
+          canPlay={canPlay}
+          onStartRoster={() => {
+            sfx.click();
+            setScreen('roster');
+          }}
+          onQuickPlay={handleQuickPlay}
+          onOpenAccess={(tab) => {
+            sfx.click();
+            setAccessModal({ open: true, tab });
+          }}
+          onOpenAdmin={() => {
+            sfx.click();
+            setAdminOpen(true);
+          }}
+        />
+      )}
+
+      {screen === 'roster' && (
+        <CharacterSelect
+          selectedChar={selectedChar}
+          selectedStage={selectedStage}
+          progress={progress}
+          canPlay={canPlay}
+          onSelectChar={(c) => {
+            sfx.click();
+            setSelectedChar(c);
+          }}
+          onSelectStage={(s) => {
+            sfx.click();
+            setSelectedStage(s);
+          }}
+          onBack={() => {
+            sfx.click();
+            setScreen('title');
+          }}
+          onLaunchMission={handleLaunchMission}
+          onOpenAccess={(tab) => {
+            sfx.click();
+            setAccessModal({ open: true, tab });
+          }}
+        />
+      )}
+
+      {screen === 'story_intro' && (
+        <StoryIntro
+          character={selectedChar}
+          mission={activeMission}
+          onStart={handleStartBattle}
+          onBack={() => {
+            sfx.click();
+            setScreen('roster');
+          }}
+        />
+      )}
+
+      {screen === 'playing' && (
+        <div className="relative w-full h-full overflow-hidden bg-[#0F0D0C]">
+          {/* Isolated WebGL canvas mount */}
+          <div ref={canvasMountRef} className="w-full h-full" />
+
+          {webglLost && (
+            <div className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#0F0D0C]/95 text-center p-6">
+              <h2 className="font-display text-xl text-[#F0C96F] mb-2">
+                Menyambungkan Ulang Grafik...
+              </h2>
+              <p className="text-xs text-[#C9BFA9] mb-4 max-w-xs">
+                Koneksi grafis sempat terhenti. Arena sedang dipulihkan otomatis dari penyimpanan perangkat.
+              </p>
+              <button
+                onClick={() => setRunKey((k) => k + 1)}
+                className="px-5 py-2.5 bg-[#8F1D26] text-[#F5EFE2] rounded-lg border border-[#D4A243]"
+              >
+                Muat Ulang Arena
+              </button>
+            </div>
+          )}
+
+          <GameHUD
+            hud={hud}
+            character={selectedChar}
+            mission={activeMission}
+            collectedCount={collectedCount}
+            muted={progress.muted}
+            isFullscreen={isFullscreen}
+            onPause={() => engineRef.current?.setPaused(true)}
+            onToggleMute={toggleMute}
+            onToggleFullscreen={toggleFullscreen}
+            onZoomIn={() => engineRef.current?.adjustCameraZoom(-0.14)}
+            onZoomOut={() => engineRef.current?.adjustCameraZoom(0.14)}
+          />
+
+          {isTouch && hud.phase === 'playing' && (
+            <TouchControls
+              hud={hud}
+              onMove={handleTouchMove}
+              onAction={handleTouchAction}
+            />
+          )}
+
+          {hud.phase === 'paused' && (
+            <PauseModal
+              graphicsQuality={progress.graphicsQuality}
+              onChangeQuality={(q) => engineRef.current?.setGraphicsQuality(q)}
+              onResume={() => engineRef.current?.setPaused(false)}
+              onRestart={() => setRunKey((k) => k + 1)}
+              onRoster={() => setScreen('roster')}
+              onHome={() => setScreen('title')}
+            />
+          )}
+
+          {hud.phase === 'stage_clear' && (
+            <StageClearModal
+              character={selectedChar}
+              mission={activeMission}
+              score={endStats.score}
+              elapsed={endStats.elapsed}
+              onNextStage={handleNextStage}
+              onRoster={() => setScreen('roster')}
+            />
+          )}
+
+          {hud.phase === 'victory' && (
+            <VictoryModal
+              character={selectedChar}
+              score={endStats.score}
+              elapsed={endStats.elapsed}
+              onNextHero={handleNextHero}
+              onRoster={() => setScreen('roster')}
+            />
+          )}
+
+          {hud.phase === 'game_over' && (
+            <GameOverModal
+              score={endStats.score}
+              elapsed={endStats.elapsed}
+              onRetry={() => setRunKey((k) => k + 1)}
+              onRoster={() => setScreen('roster')}
+            />
+          )}
+
+          <OrientationGuard onRequestLandscape={requestLandscapeFullscreen} />
+        </div>
+      )}
+
+      {accessModal.open && (
+        <AccessModal
+          initialTab={accessModal.tab}
+          payment={payment}
+          onClose={() => setAccessModal({ open: false, tab: 'buy' })}
+          onUnlocked={(updated) => {
+            setProgress(updated);
+            setAccessModal({ open: false, tab: 'buy' });
+          }}
+        />
+      )}
+
+      {adminOpen && (
+        <AdminPanel
+          progress={progress}
+          payment={payment}
+          onClose={() => setAdminOpen(false)}
+          onProgressChange={setProgress}
+          onPaymentChange={setPayment}
+        />
+      )}
+    </div>
+  );
+}
+
+function screenRefOrientation(): (ScreenOrientation & { lock?: (o: string) => Promise<void> }) | null {
+  if (typeof window !== 'undefined' && window.screen && window.screen.orientation) {
+    return window.screen.orientation as ScreenOrientation & { lock?: (o: string) => Promise<void> };
+  }
+  return null;
+}
