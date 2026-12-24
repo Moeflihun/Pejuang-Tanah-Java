@@ -8,6 +8,14 @@ import {
 import { PejuangEngine } from './game/engine';
 import { sfx } from './lib/audio';
 import { getCachedGlobalConfig, subscribeGlobalConfig } from './lib/cloudSync';
+import {
+  leaveCoopRoom,
+  pushCoopPlayerState,
+  subscribeCoopPartner,
+  subscribeCoopRoom,
+  type ActiveCoopSession,
+  type CoopRoom,
+} from './lib/coop';
 import { storage } from './lib/storage';
 import type {
   AppScreen,
@@ -22,6 +30,7 @@ import { pickHadithForPost } from './data/hadith';
 import { AccessModal } from './components/AccessModal';
 import { AdminPanel } from './components/AdminPanel';
 import { CharacterSelect } from './components/CharacterSelect';
+import { CoopModal } from './components/CoopModal';
 import { GameHUD } from './components/GameHUD';
 import { HadithGateModal } from './components/HadithGateModal';
 import { HadithHistoryModal } from './components/HadithHistoryModal';
@@ -103,6 +112,8 @@ export default function App() {
     tab: 'buy',
   });
   const [adminOpen, setAdminOpen] = useState(false);
+  const [coopModalOpen, setCoopModalOpen] = useState(false);
+  const [activeCoop, setActiveCoop] = useState<ActiveCoopSession | null>(null);
   const [hadithHistoryOpen, setHadithHistoryOpen] = useState(false);
   const [hadithGatePost, setHadithGatePost] = useState<number | null>(null);
   const [trialExpiredOpen, setTrialExpiredOpen] = useState(false);
@@ -111,6 +122,11 @@ export default function App() {
 
   const canvasMountRef = useRef<HTMLDivElement>(null);
   const engineRef = useRef<PejuangEngine | null>(null);
+  const activeCoopRef = useRef<ActiveCoopSession | null>(null);
+  const coopRoomRef = useRef<CoopRoom | null>(null);
+  const selectedCharIdRef = useRef<string>(selectedChar.id);
+  activeCoopRef.current = activeCoop;
+  selectedCharIdRef.current = selectedChar.id;
   const prefsRef = useRef({
     graphicsQuality: progress.graphicsQuality,
     cameraZoom: progress.cameraZoom,
@@ -255,6 +271,23 @@ export default function App() {
         onHadithGate: (postNumber) => {
           setHadithGatePost(postNumber);
         },
+        onCoopStateEmit: (st) => {
+          const session = activeCoopRef.current;
+          if (!session) return;
+          void pushCoopPlayerState(session.roomCode, session.role, {
+            playerId: session.playerId,
+            name: session.playerName,
+            charId: selectedCharIdRef.current,
+            x: st.x,
+            y: st.y,
+            z: st.z,
+            yaw: st.yaw,
+            hp: st.hp,
+            maxHp: st.maxHp,
+            action: st.action,
+            actionSeq: st.actionSeq,
+          });
+        },
       },
       prefsRef.current,
     );
@@ -266,10 +299,34 @@ export default function App() {
     };
   }, [screen, selectedChar, activeMission, runKey]);
 
+  // Real-time online 2-player partner sync during active co-op match
+  useEffect(() => {
+    if (screen !== 'playing' || !activeCoop) {
+      engineRef.current?.setPartnerState(null);
+      return;
+    }
+    const partnerRole = activeCoop.role === 'host' ? 'guest' : 'host';
+    const unsubPartner = subscribeCoopPartner(activeCoop.roomCode, partnerRole, (st) => {
+      engineRef.current?.setPartnerState(st);
+    });
+    const unsubRoom = subscribeCoopRoom(activeCoop.roomCode, (live) => {
+      if (!live || live.status === 'ended') {
+        coopRoomRef.current = null;
+        engineRef.current?.setPartnerState(null);
+        return;
+      }
+      coopRoomRef.current = live;
+    });
+    return () => {
+      unsubPartner();
+      unsubRoom();
+    };
+  }, [screen, activeCoop]);
+
   // Global shortcuts: Enter/Space starts from title screen, Escape pauses active game
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (adminOpen || accessModal.open || hadithHistoryOpen || hadithGatePost !== null) return;
+      if (adminOpen || coopModalOpen || accessModal.open || hadithHistoryOpen || hadithGatePost !== null) return;
       if (e.code === 'Escape' && screen === 'playing' && engineRef.current) {
         if (hud.phase === 'playing') engineRef.current.setPaused(true);
         else if (hud.phase === 'paused') engineRef.current.setPaused(false);
@@ -293,7 +350,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [screen, hud.phase, adminOpen, accessModal.open, hadithHistoryOpen, hadithGatePost, canPlay, progress.completedStages, selectedChar]);
+  }, [screen, hud.phase, adminOpen, coopModalOpen, accessModal.open, hadithHistoryOpen, hadithGatePost, canPlay, progress.completedStages, selectedChar]);
 
   const handleStartTrial = () => {
     sfx.click();
@@ -365,7 +422,55 @@ export default function App() {
     setScreen('story_intro');
   };
 
+  const leaveCoopIfActive = useCallback(() => {
+    const session = activeCoopRef.current;
+    const room = coopRoomRef.current;
+    if (session && room) {
+      void leaveCoopRoom(room, session.role);
+    }
+    coopRoomRef.current = null;
+    setActiveCoop(null);
+    engineRef.current?.setPartnerState(null);
+  }, []);
+
+  const handleOpenCoop = () => {
+    sfx.click();
+    if (globalConfig.maintenanceMode && !progress.adminTestMode) {
+      setMaintenanceNotice('Game sedang dalam perawatan Admin. Silakan coba lagi sebentar.');
+      return;
+    }
+    if (!canPlay) {
+      if (progress.trialExhausted) {
+        setTrialExpiredOpen(true);
+      } else {
+        setAccessModal({ open: true, tab: 'buy' });
+      }
+      return;
+    }
+    setCoopModalOpen(true);
+  };
+
+  const handleStartCoopMatch = (session: ActiveCoopSession, room: CoopRoom) => {
+    const missionHero = getCharacterById(room.characterId);
+    const mission = missionHero.missions.find((m) => m.stage === room.stage) ?? missionHero.missions[0];
+    const myHeroId = session.role === 'host' ? room.hostCharId : room.guestCharId;
+    const myHero = getCharacterById(myHeroId || room.characterId);
+
+    setCoopModalOpen(false);
+    setActiveCoop(session);
+    coopRoomRef.current = room;
+    setSelectedChar(myHero);
+    setSelectedStage(mission.stage);
+    setActiveMission(mission);
+    setHadithGatePost(null);
+    enterFullscreenIfTouch();
+    sfx.startHeroMusic(myHero.id, 'battle');
+    setRunKey((k) => k + 1);
+    setScreen('playing');
+  };
+
   const handleNextHero = () => {
+    leaveCoopIfActive();
     const nextChar = getNextCharacter(selectedChar.id);
     if (nextChar && isCharacterUnlocked(nextChar.id, progress)) {
       setSelectedChar(nextChar);
@@ -406,6 +511,7 @@ export default function App() {
             enterFullscreenIfTouch();
             handleQuickPlay();
           }}
+          onOpenCoop={handleOpenCoop}
           onOpenAccess={(tab) => {
             sfx.click();
             setAccessModal({ open: true, tab });
@@ -517,8 +623,14 @@ export default function App() {
               onOpenHadithHistory={() => setHadithHistoryOpen(true)}
               onResume={() => engineRef.current?.setPaused(false)}
               onRestart={() => setRunKey((k) => k + 1)}
-              onRoster={() => setScreen('roster')}
-              onHome={() => setScreen('title')}
+              onRoster={() => {
+                leaveCoopIfActive();
+                setScreen('roster');
+              }}
+              onHome={() => {
+                leaveCoopIfActive();
+                setScreen('title');
+              }}
             />
           )}
 
@@ -545,7 +657,10 @@ export default function App() {
               score={endStats.score}
               elapsed={endStats.elapsed}
               onNextStage={handleNextStage}
-              onRoster={() => setScreen('roster')}
+              onRoster={() => {
+                leaveCoopIfActive();
+                setScreen('roster');
+              }}
             />
           )}
 
@@ -556,7 +671,10 @@ export default function App() {
               elapsed={endStats.elapsed}
               unlockedNextHeroName={getNextCharacter(selectedChar.id)?.name}
               onNextHero={handleNextHero}
-              onRoster={() => setScreen('roster')}
+              onRoster={() => {
+                leaveCoopIfActive();
+                setScreen('roster');
+              }}
             />
           )}
 
@@ -565,7 +683,10 @@ export default function App() {
               score={endStats.score}
               elapsed={endStats.elapsed}
               onRetry={() => setRunKey((k) => k + 1)}
-              onRoster={() => setScreen('roster')}
+              onRoster={() => {
+                leaveCoopIfActive();
+                setScreen('roster');
+              }}
             />
           )}
         </div>
@@ -613,6 +734,16 @@ export default function App() {
           onClose={() => setAdminOpen(false)}
           onProgressChange={setProgress}
           onGlobalConfigChange={setGlobalConfig}
+        />
+      )}
+
+      {coopModalOpen && (
+        <CoopModal
+          progress={progress}
+          defaultCharId={selectedChar.id}
+          defaultStage={selectedStage}
+          onClose={() => setCoopModalOpen(false)}
+          onStartCoopMatch={handleStartCoopMatch}
         />
       )}
     </div>

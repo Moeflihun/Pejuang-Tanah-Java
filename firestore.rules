@@ -157,6 +157,113 @@ service cloud.firestore {
       allow list, create, update, delete: if false;
     }
 
+    function isValidRoomCode(code) {
+      return code is string && code.size() == 6 && code.matches('^[A-Z0-9]{6}$');
+    }
+
+    function isValidCoopRoom(data) {
+      return data.keys().hasAll([
+          'code', 'status', 'characterId', 'stage',
+          'hostId', 'hostName', 'hostCharId', 'hostUnlocked',
+          'guestId', 'guestName', 'guestCharId', 'guestUnlocked',
+          'currentPost', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'code', 'status', 'characterId', 'stage',
+          'hostId', 'hostName', 'hostCharId', 'hostUnlocked',
+          'guestId', 'guestName', 'guestCharId', 'guestUnlocked',
+          'currentPost', 'updatedAt'
+        ])
+        && isValidRoomCode(data.code)
+        && data.status in ['waiting', 'playing', 'ended']
+        && data.characterId is string && data.characterId.size() >= 1 && data.characterId.size() <= 40
+        && data.stage is number && data.stage >= 1 && data.stage <= 5
+        && data.hostId is string && data.hostId.size() >= 4 && data.hostId.size() <= 64
+        && data.hostName is string && data.hostName.size() >= 1 && data.hostName.size() <= 32
+        && data.hostCharId is string && data.hostCharId.size() >= 1 && data.hostCharId.size() <= 40
+        && data.hostUnlocked is bool
+        && data.guestId is string && data.guestId.size() <= 64
+        && data.guestName is string && data.guestName.size() <= 32
+        && data.guestCharId is string && data.guestCharId.size() <= 40
+        && data.guestUnlocked is bool
+        && data.currentPost is number && data.currentPost >= 1 && data.currentPost <= 10
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCoopPlayerState(data) {
+      return data.keys().hasAll([
+          'playerId', 'name', 'charId', 'x', 'y', 'z', 'yaw',
+          'hp', 'maxHp', 'action', 'actionSeq', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'playerId', 'name', 'charId', 'x', 'y', 'z', 'yaw',
+          'hp', 'maxHp', 'action', 'actionSeq', 'updatedAt'
+        ])
+        && data.playerId is string && data.playerId.size() >= 4 && data.playerId.size() <= 64
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 32
+        && data.charId is string && data.charId.size() >= 1 && data.charId.size() <= 40
+        && data.x is number && data.x >= -200 && data.x <= 200
+        && data.y is number && data.y >= -50 && data.y <= 150
+        && data.z is number && data.z >= -800 && data.z <= 200
+        && data.yaw is number && data.yaw >= -20 && data.yaw <= 20
+        && data.hp is number && data.hp >= 0 && data.hp <= 20000
+        && data.maxHp is number && data.maxHp >= 1 && data.maxHp <= 20000
+        && data.action in ['idle', 'run', 'jump', 'attack', 'rush', 'jutsu', 'ultimate', 'hurt']
+        && data.actionSeq is number && data.actionSeq >= 0
+        && data.updatedAt is timestamp;
+    }
+
+    // Online 2-player co-op rooms: exact room code lookup, max 2 players, BOTH must have mission unlocked to play!
+    match /coopRooms/{roomCode} {
+      allow get: if isValidRoomCode(roomCode);
+      allow list: if false;
+      allow create: if isValidRoomCode(roomCode)
+        && isValidCoopRoom(incoming())
+        && incoming().code == roomCode
+        && incoming().status == 'waiting'
+        && incoming().hostUnlocked == true
+        && incoming().guestId == ''
+        && incoming().guestUnlocked == false
+        && incoming().currentPost == 1
+        && incoming().updatedAt == request.time;
+      allow update: if isValidRoomCode(roomCode)
+        && isValidCoopRoom(incoming())
+        && incoming().code == existing().code
+        && incoming().hostId == existing().hostId
+        && incoming().updatedAt == request.time
+        // Enforce maximum 2 players: a 3rd player cannot replace an occupied guestId
+        && (
+          existing().guestId == ''
+          || incoming().guestId == existing().guestId
+          || incoming().guestId == ''
+        )
+        // Enforce mutual mission unlock before starting online match!
+        && (
+          incoming().status != 'playing'
+          || (
+            incoming().hostUnlocked == true
+            && incoming().guestUnlocked == true
+            && incoming().guestId != ''
+          )
+        );
+      allow delete: if isValidRoomCode(roomCode) && isAdmin();
+
+      match /players/{role} {
+        allow get: if isValidRoomCode(roomCode) && role in ['host', 'guest'];
+        allow list: if false;
+        allow create: if isValidRoomCode(roomCode)
+          && role in ['host', 'guest']
+          && isValidCoopPlayerState(incoming())
+          && incoming().updatedAt == request.time;
+        allow update: if isValidRoomCode(roomCode)
+          && role in ['host', 'guest']
+          && isValidCoopPlayerState(incoming())
+          && incoming().playerId == existing().playerId
+          && incoming().updatedAt == request.time;
+        allow delete: if isValidRoomCode(roomCode) && role in ['host', 'guest'];
+      }
+    }
+
     // Health check document
     match /test/connection {
       allow get: if true;

@@ -82,6 +82,63 @@
         "role": { "type": "string", "enum": ["admin"] }
       },
       "required": ["role"]
+    },
+    "CoopRoom": {
+      "title": "CoopRoom",
+      "description": "Ruangan multiplayer online maksimal 2 pemain (host + guest) dengan validasi misi terbuka di kedua pemain.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "maxLength": 6, "pattern": "^[A-Z0-9]{6}$" },
+        "status": { "type": "string", "enum": ["waiting", "playing", "ended"] },
+        "characterId": { "type": "string", "maxLength": 40 },
+        "stage": { "type": "number" },
+        "hostId": { "type": "string", "maxLength": 64 },
+        "hostName": { "type": "string", "maxLength": 32 },
+        "hostCharId": { "type": "string", "maxLength": 40 },
+        "hostUnlocked": { "type": "boolean" },
+        "guestId": { "type": "string", "maxLength": 64 },
+        "guestName": { "type": "string", "maxLength": 32 },
+        "guestCharId": { "type": "string", "maxLength": 40 },
+        "guestUnlocked": { "type": "boolean" },
+        "currentPost": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "code",
+        "status",
+        "characterId",
+        "stage",
+        "hostId",
+        "hostName",
+        "hostCharId",
+        "hostUnlocked",
+        "guestId",
+        "guestName",
+        "guestCharId",
+        "guestUnlocked",
+        "currentPost",
+        "updatedAt"
+      ]
+    },
+    "CoopPlayerState": {
+      "title": "CoopPlayerState",
+      "description": "Posisi dan aksi real-time pemain dalam ruangan co-op 2 pemain.",
+      "type": "object",
+      "properties": {
+        "playerId": { "type": "string", "maxLength": 64 },
+        "name": { "type": "string", "maxLength": 32 },
+        "charId": { "type": "string", "maxLength": 40 },
+        "x": { "type": "number" },
+        "y": { "type": "number" },
+        "z": { "type": "number" },
+        "yaw": { "type": "number" },
+        "hp": { "type": "number" },
+        "maxHp": { "type": "number" },
+        "action": { "type": "string", "enum": ["idle", "run", "jump", "attack", "rush", "jutsu", "ultimate", "hurt"] },
+        "actionSeq": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["playerId", "name", "charId", "x", "y", "z", "yaw", "hp", "maxHp", "action", "actionSeq", "updatedAt"]
     }
   },
   "firestore": {
@@ -100,6 +157,14 @@
     "/admins/{uid}": {
       "schema": { "$ref": "#/entities/AdminMember" },
       "description": "Role admin terpercaya; hanya dibaca oleh security rules."
+    },
+    "/coopRooms/{roomCode}": {
+      "schema": { "$ref": "#/entities/CoopRoom" },
+      "description": "Ruangan multiplayer online 2 pemain; exact-code lookup, list ditolak, max 2 pemain & status 'playing' wajib hostUnlocked && guestUnlocked."
+    },
+    "/coopRooms/{roomCode}/players/{role}": {
+      "schema": { "$ref": "#/entities/CoopPlayerState" },
+      "description": "Sinkronisasi posisi dan jurus real-time pasangan co-op (role: host atau guest)."
     }
   }
 }

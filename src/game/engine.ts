@@ -11,6 +11,8 @@ import type {
 } from '../types/game';
 import { sfx } from '../lib/audio';
 import { DEFAULT_GLOBAL_CONFIG } from '../lib/cloudSync';
+import { getCharacterById } from '../data/characters';
+import type { CoopActionKind, CoopPlayerState } from '../lib/coop';
 import {
   buildArenaEnvironment,
   FIELD_NORTH_Z,
@@ -43,6 +45,16 @@ export interface EngineCallbacks {
   onWebglLost: (lost: boolean) => void;
   onPrefsChange?: (prefs: { cameraZoom?: number; graphicsQuality?: GraphicsQuality }) => void;
   onHadithGate?: (postNumber: number) => void;
+  onCoopStateEmit?: (state: {
+    x: number;
+    y: number;
+    z: number;
+    yaw: number;
+    hp: number;
+    maxHp: number;
+    action: CoopActionKind;
+    actionSeq: number;
+  }) => void;
 }
 
 interface EnemyEntity {
@@ -258,6 +270,24 @@ export class PejuangEngine {
   private clones: ShadowClone[] = [];
   private slashArc: THREE.Mesh;
   private slashTimer = 0;
+
+  // Online 2-player co-op partner state
+  private partnerModel: ArticulatedFighter | null = null;
+  private partnerCharId = '';
+  private partnerState: CoopPlayerState | null = null;
+  private partnerPos = new THREE.Vector3();
+  private partnerPrevPos = new THREE.Vector3();
+  private partnerYaw = Math.PI;
+  private partnerLastActionSeq = -1;
+  private partnerActionTimer = 0;
+  private partnerLabelSprite: THREE.Sprite | null = null;
+  private partnerLabelName = '';
+  private coopEmitTimer = 0;
+  private coopActionSeq = 0;
+  private lastEmitAction: CoopActionKind = 'idle';
+  private lastEmitPos = new THREE.Vector3(9999, 9999, 9999);
+  private lastEmitHp = -1;
+  private coopEmitDirty = false;
 
   // Scroll (spawns at Pos 10 after final boss + wave cleared)
   private scrollMesh: THREE.Group | null = null;
@@ -837,6 +867,100 @@ export class PejuangEngine {
     }
   }
 
+  private createPartnerLabelSprite(name: string, accentHex: string): THREE.Sprite {
+    const canvas = document.createElement('canvas');
+    canvas.width = 320;
+    canvas.height = 68;
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.fillStyle = 'rgba(15, 13, 12, 0.82)';
+      ctx.strokeStyle = '#38BDF8';
+      ctx.lineWidth = 3;
+      const r = 20;
+      ctx.beginPath();
+      ctx.roundRect(10, 8, canvas.width - 20, canvas.height - 16, r);
+      ctx.fill();
+      ctx.stroke();
+      ctx.font = 'bold 26px system-ui, -apple-system, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = accentHex || '#7DD3FC';
+      const label = `P2 · ${name.slice(0, 14)}`;
+      ctx.fillText(label, canvas.width / 2, canvas.height / 2 + 1);
+    }
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false });
+    const sprite = new THREE.Sprite(mat);
+    sprite.scale.set(3.1, 0.66, 1);
+    sprite.renderOrder = 10;
+    return sprite;
+  }
+
+  private removePartnerModel(): void {
+    if (this.partnerModel) {
+      this.scene.remove(this.partnerModel.root);
+      this.disposeEnemyVisuals(this.partnerModel.root);
+      this.partnerModel = null;
+      this.partnerCharId = '';
+    }
+    if (this.partnerLabelSprite) {
+      this.scene.remove(this.partnerLabelSprite);
+      const mat = this.partnerLabelSprite.material as THREE.SpriteMaterial;
+      mat.map?.dispose();
+      mat.dispose();
+      this.partnerLabelSprite = null;
+      this.partnerLabelName = '';
+    }
+  }
+
+  setPartnerState(state: CoopPlayerState | null): void {
+    if (this.disposed) return;
+    if (!state) {
+      this.partnerState = null;
+      this.partnerLastActionSeq = -1;
+      this.removePartnerModel();
+      return;
+    }
+
+    const isFirst = !this.partnerModel || this.partnerCharId !== state.charId;
+    this.partnerState = state;
+    const charDef = getCharacterById(state.charId);
+
+    if (isFirst) {
+      this.removePartnerModel();
+      this.partnerModel = createHeroModel(charDef);
+      this.partnerCharId = state.charId;
+      this.partnerPos.set(state.x, state.y, state.z);
+      this.partnerPrevPos.copy(this.partnerPos);
+      this.partnerYaw = state.yaw;
+      this.partnerLastActionSeq = state.actionSeq;
+      this.partnerModel.root.position.copy(this.partnerPos);
+      this.partnerModel.root.rotation.y = this.partnerYaw;
+      this.scene.add(this.partnerModel.root);
+    }
+
+    if (!this.partnerLabelSprite || this.partnerLabelName !== state.name) {
+      if (this.partnerLabelSprite) {
+        this.scene.remove(this.partnerLabelSprite);
+        const mat = this.partnerLabelSprite.material as THREE.SpriteMaterial;
+        mat.map?.dispose();
+        mat.dispose();
+      }
+      this.partnerLabelName = state.name;
+      this.partnerLabelSprite = this.createPartnerLabelSprite(state.name, '#7DD3FC');
+      this.partnerLabelSprite.position.set(this.partnerPos.x, this.partnerPos.y + 2.85, this.partnerPos.z);
+      this.scene.add(this.partnerLabelSprite);
+    }
+  }
+
+  private markCoopAction(action: CoopActionKind): void {
+    this.coopActionSeq += 1;
+    this.lastEmitAction = action;
+    this.coopEmitDirty = true;
+  }
+
   private handleResize = (): void => {
     const w = this.container.clientWidth || window.innerWidth;
     const h = this.container.clientHeight || window.innerHeight;
@@ -1118,6 +1242,7 @@ export class PejuangEngine {
     this.pVel.z += _v1.z * 7.5;
 
     this.spawnParticles(this.pPos, 0xd43b3b, 8, 7, 0.85);
+    this.markCoopAction('hurt');
 
     if (this.pHp <= 0) {
       this.phase = 'game_over';
@@ -1185,6 +1310,7 @@ export class PejuangEngine {
     this.slashArc.scale.setScalar((step === 3 ? 1.55 : 1.05 + step * 0.1) * this.giantScale);
 
     sfx.slash(step % 3);
+    this.markCoopAction('attack');
 
     const baseDmg = 24 + Math.round(this.character.stats.attack * 0.28);
     const dmg = Math.round(baseDmg * (step === 3 ? 1.72 : 1.0 + step * 0.12) * (this.giantScale > 1.2 ? 1.65 : 1));
@@ -1211,6 +1337,7 @@ export class PejuangEngine {
     }
     this.dashDir.set(Math.sin(this.pYaw), 0, Math.cos(this.pYaw));
     sfx.slash(2);
+    this.markCoopAction('rush');
     this.spawnRing(this.pPos, this.character.colorAccent, 0.5, 3.6, 0.3);
     this.spawnParticles(this.pPos, 0xf0c96f, 8, 9, 1.0);
 
@@ -1239,6 +1366,7 @@ export class PejuangEngine {
     this.cdJutsu = 3.0;
     this.pChakra -= 26;
     sfx.jutsu(this.character.element);
+    this.markCoopAction('jutsu');
     this.shakeAmp = Math.max(this.shakeAmp, 0.5);
 
     const el = this.character.element;
@@ -1345,6 +1473,7 @@ export class PejuangEngine {
     this.cameraZoomTimer = 0.9;
     this.shakeAmp = 0.92;
     sfx.ultimate(this.character.element);
+    this.markCoopAction('ultimate');
     this.showBanner(this.character.ultimateName, '', 1.6);
 
     const accent = this.character.colorAccent;
@@ -2004,9 +2133,11 @@ export class PejuangEngine {
       c.model.legR.rotation.x = -c.model.legL.rotation.x;
     }
 
+    this.updatePartner(dt);
     this.updateEnemies(dt);
     this.updateProjectiles(dt);
     this.updateFx(dt);
+    this.emitCoopStateIfNeeded(dt);
 
     if (this.scrollSpawned && !this.scrollCollected && this.scrollMesh) {
       this.scrollMesh.rotation.y += dt * 1.6;
@@ -2029,6 +2160,137 @@ export class PejuangEngine {
         });
       }
     }
+  }
+
+  private updatePartner(dt: number): void {
+    const st = this.partnerState;
+    const model = this.partnerModel;
+    if (!st || !model) return;
+
+    this.partnerPrevPos.copy(this.partnerPos);
+    const jumpDist = Math.hypot(st.x - this.partnerPos.x, st.z - this.partnerPos.z);
+    if (jumpDist > 24) {
+      this.partnerPos.set(st.x, st.y, st.z);
+    } else {
+      this.partnerPos.x = THREE.MathUtils.damp(this.partnerPos.x, st.x, 10, dt);
+      this.partnerPos.z = THREE.MathUtils.damp(this.partnerPos.z, st.z, 10, dt);
+      this.partnerPos.y = THREE.MathUtils.damp(this.partnerPos.y, st.y, 12, dt);
+    }
+
+    let yawDiff = st.yaw - this.partnerYaw;
+    while (yawDiff > Math.PI) yawDiff -= Math.PI * 2;
+    while (yawDiff < -Math.PI) yawDiff += Math.PI * 2;
+    this.partnerYaw += yawDiff * Math.min(1, dt * 12);
+
+    model.root.position.copy(this.partnerPos);
+    model.root.rotation.y = this.partnerYaw;
+
+    const hSpeed = Math.hypot(this.partnerPos.x - this.partnerPrevPos.x, this.partnerPos.z - this.partnerPrevPos.z) / Math.max(0.001, dt);
+    const runSwing = hSpeed > 0.6 || st.action === 'run' ? Math.sin(this.clockTime * 13) * 0.68 : 0;
+    model.legL.rotation.x = runSwing;
+    model.legR.rotation.x = -runSwing;
+    this.partnerActionTimer = Math.max(0, this.partnerActionTimer - dt);
+    if (this.partnerActionTimer > 0) {
+      model.armR.rotation.x = -1.75;
+      model.weaponPivot.rotation.x = 0.65;
+    } else {
+      model.armR.rotation.x = runSwing * 0.5 - 0.12;
+      model.weaponPivot.rotation.x = 0;
+    }
+    model.sash.rotation.x = 0.2 + Math.min(0.75, hSpeed * 0.05) + Math.sin(this.clockTime * 11) * 0.1;
+
+    if (this.partnerLabelSprite) {
+      this.partnerLabelSprite.position.set(this.partnerPos.x, this.partnerPos.y + 2.85, this.partnerPos.z);
+    }
+
+    // Trigger remote partner visual FX & shared co-op splash damage on discrete actionSeq bumps
+    if (st.actionSeq !== this.partnerLastActionSeq) {
+      this.partnerLastActionSeq = st.actionSeq;
+      const charDef = getCharacterById(st.charId);
+      const unlocked = this.enemies.filter((e) => e.postNumber <= this.currentPost);
+      if (st.action === 'attack') {
+        this.partnerActionTimer = 0.25;
+        this.spawnRing(this.partnerPos, charDef.colorAccent, 0.5, 2.9, 0.28);
+        for (const e of [...unlocked]) {
+          if (Math.hypot(e.pos.x - this.partnerPos.x, e.pos.z - this.partnerPos.z) <= 4.6 + e.radius) {
+            this.damageEnemy(e, 18, 6, this.partnerPos, false);
+          }
+        }
+      } else if (st.action === 'rush') {
+        this.partnerActionTimer = 0.3;
+        this.spawnRing(this.partnerPos, charDef.colorAccent, 0.6, 4.0, 0.35);
+        this.spawnParticles(this.partnerPos, 0x7dd3fc, 8, 9, 1.0);
+        for (const e of [...unlocked]) {
+          if (Math.hypot(e.pos.x - this.partnerPos.x, e.pos.z - this.partnerPos.z) <= 6.0 + e.radius) {
+            this.damageEnemy(e, 26, 10, this.partnerPos, true);
+          }
+        }
+      } else if (st.action === 'jutsu') {
+        this.partnerActionTimer = 0.45;
+        this.spawnRing(this.partnerPos, charDef.colorAccent, 0.8, 9.2, 0.55);
+        this.spawnParticles(this.partnerPos, charDef.colorAccent, 16, 11, 1.2);
+        for (const e of [...unlocked]) {
+          if (Math.hypot(e.pos.x - this.partnerPos.x, e.pos.z - this.partnerPos.z) < 10.2) {
+            this.damageEnemy(e, 48, 14, this.partnerPos, true);
+          }
+        }
+      } else if (st.action === 'ultimate') {
+        this.partnerActionTimer = 0.7;
+        this.spawnRing(this.partnerPos, charDef.colorAccent, 1.2, 20, 0.85);
+        this.spawnRing(this.partnerPos, 0x38bdf8, 0.8, 14, 0.65);
+        this.spawnParticles(this.partnerPos, charDef.colorAccent, 24, 16, 1.45);
+        for (let i = 0; i < 6; i++) {
+          const a = (i / 6) * Math.PI * 2;
+          this.spawnPillar(this.partnerPos.x + Math.cos(a) * 6.4, this.partnerPos.z + Math.sin(a) * 6.4, charDef.colorAccent, 6.8, 1.1);
+        }
+        this.showBanner(`${st.name}: ${charDef.ultimateName}`, '', 1.5);
+        for (const e of [...unlocked]) {
+          if (Math.hypot(e.pos.x - this.partnerPos.x, e.pos.z - this.partnerPos.z) < 20) {
+            this.damageEnemy(e, 95, 22, this.partnerPos, true);
+          }
+        }
+      } else if (st.action === 'hurt') {
+        this.spawnParticles(this.partnerPos, 0xd43b3b, 6, 6, 0.8);
+      }
+    }
+  }
+
+  private emitCoopStateIfNeeded(dt: number): void {
+    const emitter = this.callbacks.onCoopStateEmit;
+    if (!emitter) return;
+    this.coopEmitTimer += dt;
+
+    const hSpeed = Math.hypot(this.pVel.x, this.pVel.z);
+    const moved = this.pPos.distanceTo(this.lastEmitPos) > 0.35;
+    const hpChanged = Math.abs(Math.round(this.pHp) - this.lastEmitHp) >= 2;
+    const urgent = this.coopEmitDirty && this.coopEmitTimer >= 0.18;
+    const periodic = (moved || hpChanged) && this.coopEmitTimer >= 0.68;
+
+    if (!urgent && !periodic) return;
+
+    const action: CoopActionKind = this.coopEmitDirty
+      ? this.lastEmitAction
+      : !this.grounded
+        ? 'jump'
+        : hSpeed > 0.6
+          ? 'run'
+          : 'idle';
+
+    this.coopEmitTimer = 0;
+    this.coopEmitDirty = false;
+    this.lastEmitPos.copy(this.pPos);
+    this.lastEmitHp = Math.round(this.pHp);
+
+    emitter({
+      x: this.pPos.x,
+      y: this.pPos.y,
+      z: this.pPos.z,
+      yaw: this.pYaw,
+      hp: Math.round(this.pHp),
+      maxHp: this.pMaxHp,
+      action,
+      actionSeq: this.coopActionSeq,
+    });
   }
 
   private updateEnemies(dt: number): void {
@@ -2385,6 +2647,14 @@ export class PejuangEngine {
         yaw: this.pYaw,
       },
     ];
+    if (this.partnerState) {
+      blips.push({
+        x: THREE.MathUtils.clamp((this.partnerPos.x - centerBounds.centerX) / centerBounds.halfW, -1, 1),
+        z: THREE.MathUtils.clamp((this.partnerPos.z - centerZ) / halfSpanZ, -1, 1),
+        kind: 'partner',
+        yaw: this.partnerYaw,
+      });
+    }
     for (const e of activeEnemies) {
       blips.push({
         x: THREE.MathUtils.clamp((e.pos.x - centerBounds.centerX) / centerBounds.halfW, -1, 1),
@@ -2457,6 +2727,10 @@ export class PejuangEngine {
       bannerSub: this.bannerTimer > 0 ? this.bannerSub : '',
       bannerTimer: this.bannerTimer,
       blips,
+      partnerOnline: Boolean(this.partnerState),
+      partnerName: this.partnerState?.name,
+      partnerHp: this.partnerState ? Math.round(this.partnerState.hp) : undefined,
+      partnerMaxHp: this.partnerState ? Math.max(1, Math.round(this.partnerState.maxHp)) : undefined,
     });
   }
 
@@ -2479,6 +2753,7 @@ export class PejuangEngine {
     this.weather?.dispose(this.scene);
     this.env?.dispose();
     this.enemies.forEach((e) => this.disposeEnemyVisuals(e.model.root));
+    this.removePartnerModel();
     this.disposeEnemyVisuals(this.playerModel.root);
     this.bossShotMat.dispose();
     this.miniBossShotMat.dispose();

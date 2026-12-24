@@ -120,7 +120,7 @@ export interface CharacterDefinition {
 export interface MiniMapBlip {
   x: number; // normalized -1..1
   z: number; // normalized -1..1
-  kind: 'player' | 'enemy' | 'boss' | 'scroll' | 'clone';
+  kind: 'player' | 'partner' | 'enemy' | 'boss' | 'scroll' | 'clone';
   yaw?: number;
 }
 
@@ -172,6 +172,10 @@ export interface HudSnapshot {
   bannerSub: string;
   bannerTimer: number;
   blips: MiniMapBlip[];
+  partnerOnline?: boolean;
+  partnerName?: string;
+  partnerHp?: number;
+  partnerMaxHp?: number;
 }
 
 export type WeatherKind =

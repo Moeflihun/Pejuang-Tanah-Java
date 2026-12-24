@@ -1,4 +1,4 @@
-import { BookOpen, CheckCircle2, Clock, KeyRound, Lock, Maximize2, Minimize2, Play, Shield, ShoppingBag, Users } from 'lucide-react';
+import { BookOpen, CheckCircle2, Clock, KeyRound, Lock, Maximize2, Minimize2, Play, Shield, ShoppingBag, Users, Wifi } from 'lucide-react';
 import { TITLE_HERO_IMAGE } from '../data/characters';
 import type { GameProgress } from '../types/game';
 import { TitleLockup } from './Icons';
@@ -17,6 +17,7 @@ interface TitleScreenProps {
   onOpenAccess: (tab: 'buy' | 'code') => void;
   onOpenAdmin: () => void;
   onQuickPlay: () => void;
+  onOpenCoop?: () => void;
   onOpenHadithHistory: () => void;
 }
 
@@ -40,6 +41,7 @@ export function TitleScreen({
   onOpenAccess,
   onOpenAdmin,
   onQuickPlay,
+  onOpenCoop,
   onOpenHadithHistory,
 }: TitleScreenProps) {
   const totalScrolls = Object.values(progress.completedStages).reduce(
@@ -138,6 +140,16 @@ export function TitleScreen({
             >
               <Users className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
               <span>Pilih Pejuang</span>
+            </button>
+          )}
+
+          {onOpenCoop && (
+            <button
+              onClick={onOpenCoop}
+              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 sm:px-5 sm:py-3.5 landscape:px-4 landscape:py-2 lg:landscape:px-5 lg:landscape:py-3.5 bg-[#0F2230]/88 hover:bg-[#143044] text-[#7DD3FC] text-sm landscape:text-xs lg:landscape:text-sm font-medium rounded-lg border border-[#38BDF8]/50 transition-colors whitespace-nowrap"
+            >
+              <Wifi className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+              <span>Main Online (2P)</span>
             </button>
           )}
         </div>

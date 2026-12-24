@@ -56,48 +56,72 @@ export function GameHUD({
     <div className="pointer-events-none absolute inset-0 z-10 flex flex-col justify-between p-2 sm:p-3 safe-pad-top safe-pad-x">
       {/* Top Row: Minimal HP/Chakra | Slim Boss Bar | Compact Icon Controls + Radar */}
       <div className="flex items-start justify-between gap-2">
-        {/* Top-left: Compact Player HP & Chakra */}
-        <div className="flex items-center gap-2 bg-[#0F0D0C]/72 border border-[#D4A243]/35 rounded-xl px-2 py-1.5 w-[138px] sm:w-[196px]">
-          <div
-            className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg flex items-center justify-center border border-[#F0C96F]/45 shrink-0"
-            style={{ backgroundColor: character.colorHex }}
-          >
-            <ElementCrest element={character.element} color={character.accentHex} size={16} />
+        {/* Top-left: Compact Player HP & Chakra + Optional Online P2 Partner Bar */}
+        <div className="flex flex-col gap-1.5">
+          <div className="flex items-center gap-2 bg-[#0F0D0C]/72 border border-[#D4A243]/35 rounded-xl px-2 py-1.5 w-[138px] sm:w-[196px]">
+            <div
+              className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg flex items-center justify-center border border-[#F0C96F]/45 shrink-0"
+              style={{ backgroundColor: character.colorHex }}
+            >
+              <ElementCrest element={character.element} color={character.accentHex} size={16} />
+            </div>
+            <div className="flex-1 min-w-0">
+              <div className="flex items-center justify-between text-[10px] leading-none mb-1">
+                <span className="font-mono-tab text-[#E7DDC7] font-semibold">
+                  {hud.hp}
+                </span>
+                <span className="inline-flex items-center gap-1 text-[#C9BFA9]">
+                  <WeatherIcon kind={hud.weatherKind} />
+                  <span className="font-mono-tab">{hud.currentPost}/{hud.totalPosts}</span>
+                </span>
+              </div>
+              {/* HP Bar */}
+              <div className="h-2 rounded bg-black/70 overflow-hidden mb-1">
+                <div
+                  className="h-full transition-all duration-100"
+                  style={{
+                    width: `${hpPct}%`,
+                    background:
+                      hpPct < 30
+                        ? 'linear-gradient(90deg, #8F1D26, #E5484D)'
+                        : 'linear-gradient(90deg, #2E5A3C, #58B372)',
+                  }}
+                />
+              </div>
+              {/* Chakra Bar */}
+              <div className="h-1.5 rounded bg-black/70 overflow-hidden">
+                <div
+                  className="h-full transition-all duration-100"
+                  style={{
+                    width: `${chakraPct}%`,
+                    background: 'linear-gradient(90deg, #A97B23, #F0C96F)',
+                  }}
+                />
+              </div>
+            </div>
           </div>
-          <div className="flex-1 min-w-0">
-            <div className="flex items-center justify-between text-[10px] leading-none mb-1">
-              <span className="font-mono-tab text-[#E7DDC7] font-semibold">
-                {hud.hp}
-              </span>
-              <span className="inline-flex items-center gap-1 text-[#C9BFA9]">
-                <WeatherIcon kind={hud.weatherKind} />
-                <span className="font-mono-tab">{hud.currentPost}/{hud.totalPosts}</span>
-              </span>
+
+          {hud.partnerOnline && (
+            <div className="bg-[#0F0D0C]/72 border border-[#38BDF8]/45 rounded-lg px-2 py-1 w-[138px] sm:w-[196px]">
+              <div className="flex items-center justify-between text-[9px] sm:text-[10px] leading-none mb-1">
+                <span className="text-[#7DD3FC] font-semibold truncate mr-1">
+                  P2 · {hud.partnerName || 'Rekan'}
+                </span>
+                <span className="font-mono-tab text-[#E0F2FE] shrink-0">
+                  {hud.partnerHp ?? 0}
+                </span>
+              </div>
+              <div className="h-1.5 rounded bg-black/70 overflow-hidden">
+                <div
+                  className="h-full transition-all duration-150"
+                  style={{
+                    width: `${Math.max(0, Math.min(100, ((hud.partnerHp ?? 0) / Math.max(1, hud.partnerMaxHp ?? 1)) * 100))}%`,
+                    background: 'linear-gradient(90deg, #0284C7, #38BDF8)',
+                  }}
+                />
+              </div>
             </div>
-            {/* HP Bar */}
-            <div className="h-2 rounded bg-black/70 overflow-hidden mb-1">
-              <div
-                className="h-full transition-all duration-100"
-                style={{
-                  width: `${hpPct}%`,
-                  background:
-                    hpPct < 30
-                      ? 'linear-gradient(90deg, #8F1D26, #E5484D)'
-                      : 'linear-gradient(90deg, #2E5A3C, #58B372)',
-                }}
-              />
-            </div>
-            {/* Chakra Bar */}
-            <div className="h-1.5 rounded bg-black/70 overflow-hidden">
-              <div
-                className="h-full transition-all duration-100"
-                style={{
-                  width: `${chakraPct}%`,
-                  background: 'linear-gradient(90deg, #A97B23, #F0C96F)',
-                }}
-              />
-            </div>
-          </div>
+          )}
         </div>
 
         {/* Top-center: Slim Boss HP & Shield Bar (desktop/landscape) */}
@@ -202,14 +226,19 @@ export function GameHUD({
               const color =
                 b.kind === 'player'
                   ? '#58D68D'
-                  : b.kind === 'scroll'
-                    ? '#F0C96F'
-                    : b.kind === 'boss'
-                      ? '#FF4D4D'
-                      : b.kind === 'clone'
-                        ? '#C27CE6'
-                        : '#E67E22';
-              const sz = b.kind === 'scroll' || b.kind === 'boss' ? 6 : b.kind === 'player' ? 6 : 4;
+                  : b.kind === 'partner'
+                    ? '#38BDF8'
+                    : b.kind === 'scroll'
+                      ? '#F0C96F'
+                      : b.kind === 'boss'
+                        ? '#FF4D4D'
+                        : b.kind === 'clone'
+                          ? '#C27CE6'
+                          : '#E67E22';
+              const sz =
+                b.kind === 'scroll' || b.kind === 'boss' || b.kind === 'player' || b.kind === 'partner'
+                  ? 6
+                  : 4;
               return (
                 <div
                   key={i}
