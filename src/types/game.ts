@@ -156,6 +156,7 @@ export interface HudSnapshot {
   postStates: ('done' | 'active' | 'locked')[];
   postEnemiesRemaining: number;
   postEnemiesTotal: number;
+  pendingHadithPost: number | null;
   cooldowns: {
     shuriken: number;
     jutsu: number;
@@ -245,4 +246,26 @@ export interface EngineActionTriggers {
   ultimate: boolean;
   dash: boolean;
   smoke: boolean;
+}
+
+export interface HadithItem {
+  id: string;
+  title: string;
+  text: string;
+  source: string;
+}
+
+export interface HadithRecording {
+  id: string;
+  hadithId: string;
+  hadithTitle: string;
+  hadithText: string;
+  hadithSource: string;
+  characterName: string;
+  postNumber: number;
+  stage: number;
+  durationSec: number;
+  createdAt: string;
+  /** Offline Base64 audio data URL saved in localStorage (may be omitted if quota pruned) */
+  audioDataUrl?: string;
 }

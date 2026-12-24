@@ -1,6 +1,7 @@
 import type {
   AccessCodeRecord,
   GameProgress,
+  HadithRecording,
   PaymentSettings,
   PurchaseOrder,
 } from '../types/game';
@@ -14,6 +15,7 @@ const KEYS = {
   orders: 'ptj_orders_v1',
   codes: 'ptj_codes_v1',
   payment: 'ptj_payment_v1',
+  hadithRecordings: 'ptj_hadith_recordings_v1',
 };
 
 export const ADMIN_PASSWORD = 'Adel' + '2023';
@@ -253,5 +255,68 @@ export const storage = {
 
   canPlay(progress: GameProgress): boolean {
     return progress.accessGranted || progress.adminTestMode;
+  },
+
+  getHadithRecordings(): HadithRecording[] {
+    return safeRead<HadithRecording[]>(KEYS.hadithRecordings, []);
+  },
+
+  /**
+   * Simpan rekaman suara bacaan hadis secara offline di localStorage.
+   * Jika memori browser penuh, audio terlama otomatis dikosongkan dulu
+   * agar rekaman terbaru tetap tersimpan aman tanpa merusak progres game.
+   */
+  saveHadithRecording(recording: HadithRecording): {
+    ok: boolean;
+    trimmedOld: boolean;
+    recordings: HadithRecording[];
+  } {
+    const existing = this.getHadithRecordings();
+    const list: HadithRecording[] = [recording, ...existing].slice(0, 40);
+    let trimmedOld = false;
+
+    const tryWrite = (arr: HadithRecording[]): boolean => {
+      try {
+        window.localStorage.setItem(KEYS.hadithRecordings, JSON.stringify(arr));
+        return true;
+      } catch {
+        return false;
+      }
+    };
+
+    if (tryWrite(list)) {
+      return { ok: true, trimmedOld: false, recordings: list };
+    }
+
+    // Strip oldest audio blobs first until write succeeds
+    for (let i = list.length - 1; i >= 1; i--) {
+      if (list[i].audioDataUrl) {
+        list[i] = { ...list[i], audioDataUrl: undefined };
+        trimmedOld = true;
+        if (tryWrite(list)) {
+          return { ok: true, trimmedOld, recordings: list };
+        }
+      }
+    }
+
+    // Last resort: drop oldest records entirely
+    while (list.length > 1) {
+      list.pop();
+      trimmedOld = true;
+      if (tryWrite(list)) {
+        return { ok: true, trimmedOld, recordings: list };
+      }
+    }
+
+    // Still too large: save metadata only
+    const metaOnly = [{ ...recording, audioDataUrl: undefined }];
+    tryWrite(metaOnly);
+    return { ok: false, trimmedOld: true, recordings: metaOnly };
+  },
+
+  deleteHadithRecording(id: string): HadithRecording[] {
+    const next = this.getHadithRecordings().filter((r) => r.id !== id);
+    safeWrite(KEYS.hadithRecordings, next);
+    return next;
   },
 };

@@ -24,8 +24,11 @@
   html,
   body,
   #root {
+    position: fixed;
+    inset: 0;
     width: 100%;
     height: 100%;
+    height: 100dvh;
     margin: 0;
     padding: 0;
     overflow: hidden;
@@ -34,6 +37,7 @@
     font-family: var(--font-sans);
     -webkit-tap-highlight-color: transparent;
     overscroll-behavior: none;
+    touch-action: manipulation;
   }
 
   button {
@@ -116,4 +120,19 @@
   touch-action: none;
   user-select: none;
   -webkit-user-select: none;
+}
+
+.safe-pad-top {
+  padding-top: max(0.5rem, env(safe-area-inset-top));
+}
+.safe-pad-bottom {
+  padding-bottom: max(0.65rem, env(safe-area-inset-bottom));
+}
+.safe-pad-x {
+  padding-left: max(0.6rem, env(safe-area-inset-left));
+  padding-right: max(0.6rem, env(safe-area-inset-right));
+}
+.safe-pad-y {
+  padding-top: max(0.5rem, env(safe-area-inset-top));
+  padding-bottom: max(0.65rem, env(safe-area-inset-bottom));
 }

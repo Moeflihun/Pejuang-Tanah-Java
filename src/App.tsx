@@ -12,12 +12,14 @@ import type {
   MissionDefinition,
   PaymentSettings,
 } from './types/game';
+import { pickHadithForPost } from './data/hadith';
 import { AccessModal } from './components/AccessModal';
 import { AdminPanel } from './components/AdminPanel';
 import { CharacterSelect } from './components/CharacterSelect';
 import { GameHUD } from './components/GameHUD';
+import { HadithGateModal } from './components/HadithGateModal';
+import { HadithHistoryModal } from './components/HadithHistoryModal';
 import { GameOverModal, PauseModal, StageClearModal, VictoryModal } from './components/Modals';
-import { OrientationGuard } from './components/OrientationGuard';
 import { StoryIntro } from './components/StoryIntro';
 import { TitleScreen } from './components/TitleScreen';
 import { TouchControls } from './components/TouchControls';
@@ -52,6 +54,7 @@ const EMPTY_HUD: HudSnapshot = {
   postStates: ['active', 'locked', 'locked', 'locked', 'locked', 'locked', 'locked', 'locked', 'locked', 'locked'],
   postEnemiesRemaining: 0,
   postEnemiesTotal: 0,
+  pendingHadithPost: null,
   cooldowns: { shuriken: 0, jutsu: 0, ultimate: 0, dash: 0 },
   activeBuff: '',
   activeBuffTime: 0,
@@ -91,6 +94,8 @@ export default function App() {
     tab: 'buy',
   });
   const [adminOpen, setAdminOpen] = useState(false);
+  const [hadithHistoryOpen, setHadithHistoryOpen] = useState(false);
+  const [hadithGatePost, setHadithGatePost] = useState<number | null>(null);
   const [isTouch, setIsTouch] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
 
@@ -166,6 +171,7 @@ export default function App() {
   useEffect(() => {
     if (screen !== 'playing' || !canvasMountRef.current) return;
     setWebglLost(false);
+    setHadithGatePost(null);
     setHud(EMPTY_HUD);
 
     const engine = new PejuangEngine(
@@ -192,6 +198,9 @@ export default function App() {
           const updated = storage.saveGraphicsPrefs(graphicsQuality, cameraZoom);
           setProgress(updated);
         },
+        onHadithGate: (postNumber) => {
+          setHadithGatePost(postNumber);
+        },
       },
       prefsRef.current,
     );
@@ -206,7 +215,7 @@ export default function App() {
   // Global shortcuts: Enter/Space starts from title screen, Escape pauses active game
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (adminOpen || accessModal.open) return;
+      if (adminOpen || accessModal.open || hadithHistoryOpen || hadithGatePost !== null) return;
       if (e.code === 'Escape' && screen === 'playing' && engineRef.current) {
         if (hud.phase === 'playing') engineRef.current.setPaused(true);
         else if (hud.phase === 'paused') engineRef.current.setPaused(false);
@@ -228,7 +237,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [screen, hud.phase, adminOpen, accessModal.open, canPlay, progress.completedStages, selectedChar]);
+  }, [screen, hud.phase, adminOpen, accessModal.open, hadithHistoryOpen, hadithGatePost, canPlay, progress.completedStages, selectedChar]);
 
   const handleLaunchMission = (char: CharacterDefinition, mission: MissionDefinition) => {
     sfx.click();
@@ -244,7 +253,7 @@ export default function App() {
 
   const handleStartBattle = () => {
     sfx.click();
-    if (isTouch) requestLandscapeFullscreen();
+    setHadithGatePost(null);
     setRunKey((k) => k + 1);
     setScreen('playing');
   };
@@ -305,6 +314,10 @@ export default function App() {
           onOpenAdmin={() => {
             sfx.click();
             setAdminOpen(true);
+          }}
+          onOpenHadithHistory={() => {
+            sfx.click();
+            setHadithHistoryOpen(true);
           }}
         />
       )}
@@ -391,14 +404,30 @@ export default function App() {
             />
           )}
 
-          {hud.phase === 'paused' && (
+          {hud.phase === 'paused' && hadithGatePost === null && (
             <PauseModal
               graphicsQuality={progress.graphicsQuality}
               onChangeQuality={(q) => engineRef.current?.setGraphicsQuality(q)}
+              onOpenHadithHistory={() => setHadithHistoryOpen(true)}
               onResume={() => engineRef.current?.setPaused(false)}
               onRestart={() => setRunKey((k) => k + 1)}
               onRoster={() => setScreen('roster')}
               onHome={() => setScreen('title')}
+            />
+          )}
+
+          {hadithGatePost !== null && (
+            <HadithGateModal
+              postNumber={hadithGatePost}
+              totalPosts={hud.totalPosts}
+              stage={activeMission.stage}
+              characterName={selectedChar.name}
+              hadith={pickHadithForPost(`${selectedChar.id}-${activeMission.stage}`, hadithGatePost)}
+              onUnlockGate={() => {
+                const post = hadithGatePost;
+                setHadithGatePost(null);
+                engineRef.current?.unlockGateAfterHadith(post);
+              }}
             />
           )}
 
@@ -431,9 +460,11 @@ export default function App() {
               onRoster={() => setScreen('roster')}
             />
           )}
-
-          <OrientationGuard onRequestLandscape={requestLandscapeFullscreen} />
         </div>
+      )}
+
+      {hadithHistoryOpen && (
+        <HadithHistoryModal onClose={() => setHadithHistoryOpen(false)} />
       )}
 
       {accessModal.open && (

@@ -1,4 +1,4 @@
-import { ArrowRight, Home, Play, RotateCcw, ScrollText, Trophy, Users } from 'lucide-react';
+import { ArrowRight, Home, Mic, Play, RotateCcw, ScrollText, Trophy, Users } from 'lucide-react';
 import type { CharacterDefinition, GraphicsQuality, MissionDefinition } from '../types/game';
 
 function formatTime(sec: number): string {
@@ -10,6 +10,7 @@ function formatTime(sec: number): string {
 export function PauseModal({
   graphicsQuality,
   onChangeQuality,
+  onOpenHadithHistory,
   onResume,
   onRestart,
   onRoster,
@@ -17,6 +18,7 @@ export function PauseModal({
 }: {
   graphicsQuality: GraphicsQuality;
   onChangeQuality: (q: GraphicsQuality) => void;
+  onOpenHadithHistory: () => void;
   onResume: () => void;
   onRestart: () => void;
   onRoster: () => void;
@@ -74,6 +76,13 @@ export function PauseModal({
           >
             <RotateCcw className="w-4 h-4" />
             <span>Ulangi Misi</span>
+          </button>
+          <button
+            onClick={onOpenHadithHistory}
+            className="inline-flex items-center justify-center gap-2 py-2.5 bg-[#221C19] hover:bg-[#2E2622] text-[#7DD196] text-sm font-medium rounded-lg border border-white/10"
+          >
+            <Mic className="w-4 h-4" />
+            <span>Rekaman Hadis Offline</span>
           </button>
           <button
             onClick={onRoster}

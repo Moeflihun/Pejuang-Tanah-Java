@@ -56,7 +56,7 @@ export function TouchControls({ hud, onMove, onAction }: TouchControlsProps) {
     'touch-none-strict rounded-full flex flex-col items-center justify-center font-semibold border active:scale-95 transition-transform select-none';
 
   return (
-    <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex items-end justify-between p-4 sm:p-6">
+    <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex items-end justify-between px-3 pb-3 safe-pad-bottom safe-pad-x portrait:px-2.5 portrait:pb-4 landscape:px-5 landscape:pb-3">
       {/* Virtual Analog Stick (Left) */}
       <div
         ref={padRef}
@@ -64,30 +64,30 @@ export function TouchControls({ hud, onMove, onAction }: TouchControlsProps) {
         onPointerMove={handleMove}
         onPointerUp={handleUp}
         onPointerCancel={handleUp}
-        className="pointer-events-auto touch-none-strict relative w-28 h-28 sm:w-32 sm:h-32 rounded-full bg-[#0F0D0C]/70 border-2 border-[#D4A243]/50 flex items-center justify-center"
+        className="pointer-events-auto touch-none-strict relative rounded-full bg-[#0F0D0C]/55 border-2 border-[#D4A243]/45 flex items-center justify-center w-[96px] h-[96px] portrait:w-[92px] portrait:h-[92px] landscape:w-[112px] landscape:h-[112px] shrink-0"
         aria-label="Analog Arah"
       >
         <div
-          className="w-12 h-12 rounded-full bg-[#781720]/90 border-2 border-[#F0C96F]"
+          className="rounded-full bg-[#781720]/85 border-2 border-[#F0C96F] w-10 h-10 landscape:w-12 landscape:h-12"
           style={{ transform: `translate(${knob.x}px, ${knob.y}px)` }}
         />
       </div>
 
-      {/* Circular Action Buttons (Right) */}
-      <div className="pointer-events-auto touch-none-strict relative w-48 h-44 sm:w-56 sm:h-48">
+      {/* Circular Action Buttons (Right) — scaled cleanly for portrait & landscape */}
+      <div className="pointer-events-auto touch-none-strict relative shrink-0 portrait:w-[164px] portrait:h-[152px] landscape:w-[200px] landscape:h-[168px]">
         {/* Main Attack */}
         <button
           onPointerDown={() => onAction('attack')}
-          className={`${btnBase} absolute right-1 bottom-1 w-16 h-16 sm:w-20 sm:h-20 bg-[#8F1D26]/92 border-[#F0C96F] text-[#F5EFE2] text-xs`}
+          className={`${btnBase} absolute right-0 bottom-0 bg-[#8F1D26]/88 border-[#F0C96F] text-[#F5EFE2] portrait:w-[58px] portrait:h-[58px] landscape:w-[68px] landscape:h-[68px] text-[11px]`}
         >
           Serang
         </button>
 
-        {/* Close-range Ninja Rush Strike */}
+        {/* Close-range Rush */}
         <button
           onPointerDown={() => onAction('shuriken')}
-          className={`${btnBase} absolute right-20 bottom-2 w-12 h-12 sm:w-14 sm:h-14 bg-[#1F1917]/90 border-[#D4A243]/70 text-[#F5EFE2] text-[10px] ${
-            hud.cooldowns.shuriken > 0 ? 'opacity-50' : ''
+          className={`${btnBase} absolute bg-[#1F1917]/82 border-[#D4A243]/65 text-[#F5EFE2] portrait:right-[66px] portrait:bottom-0 portrait:w-[44px] portrait:h-[44px] landscape:right-[78px] landscape:bottom-1 landscape:w-[50px] landscape:h-[50px] text-[9px] ${
+            hud.cooldowns.shuriken > 0 ? 'opacity-45' : ''
           }`}
         >
           Serbu
@@ -96,7 +96,7 @@ export function TouchControls({ hud, onMove, onAction }: TouchControlsProps) {
         {/* Jump */}
         <button
           onPointerDown={() => onAction('jump')}
-          className={`${btnBase} absolute right-2 bottom-20 w-12 h-12 sm:w-14 sm:h-14 bg-[#2E5A3C]/90 border-[#9CE070]/80 text-[#F5EFE2] text-[10px]`}
+          className={`${btnBase} absolute bg-[#2E5A3C]/82 border-[#9CE070]/75 text-[#F5EFE2] portrait:right-1 portrait:bottom-[66px] portrait:w-[44px] portrait:h-[44px] landscape:right-1 landscape:bottom-[76px] landscape:w-[50px] landscape:h-[50px] text-[9px]`}
         >
           Lompat
         </button>
@@ -104,8 +104,8 @@ export function TouchControls({ hud, onMove, onAction }: TouchControlsProps) {
         {/* Dash */}
         <button
           onPointerDown={() => onAction('dash')}
-          className={`${btnBase} absolute right-32 bottom-12 w-11 h-11 sm:w-13 sm:h-13 bg-[#1A1614]/90 border-white/40 text-[#E7DDC7] text-[10px] ${
-            hud.cooldowns.dash > 0 ? 'opacity-50' : ''
+          className={`${btnBase} absolute bg-[#1A1614]/82 border-white/35 text-[#E7DDC7] portrait:right-[114px] portrait:bottom-[14px] portrait:w-[40px] portrait:h-[40px] landscape:right-[136px] landscape:bottom-[20px] landscape:w-[44px] landscape:h-[44px] text-[9px] ${
+            hud.cooldowns.dash > 0 ? 'opacity-45' : ''
           }`}
         >
           Dash
@@ -114,33 +114,33 @@ export function TouchControls({ hud, onMove, onAction }: TouchControlsProps) {
         {/* Elemental Jutsu */}
         <button
           onPointerDown={() => onAction('jutsu')}
-          className={`${btnBase} absolute right-16 bottom-16 w-14 h-14 sm:w-16 sm:h-16 bg-[#7A4B16]/92 border-[#F0C96F] text-[#F5EFE2] text-[10px] ${
-            !canJutsu ? 'opacity-45' : ''
+          className={`${btnBase} absolute bg-[#7A4B16]/88 border-[#F0C96F] text-[#F5EFE2] portrait:right-[54px] portrait:bottom-[52px] portrait:w-[48px] portrait:h-[48px] landscape:right-[64px] landscape:bottom-[60px] landscape:w-[56px] landscape:h-[56px] text-[9px] ${
+            !canJutsu ? 'opacity-40' : ''
           }`}
         >
           <span>Jurus</span>
           {hud.cooldowns.jutsu > 0 && (
-            <span className="font-mono-tab text-[9px]">{Math.ceil(hud.cooldowns.jutsu)}</span>
+            <span className="font-mono-tab text-[8px]">{Math.ceil(hud.cooldowns.jutsu)}</span>
           )}
         </button>
 
         {/* Ultimate */}
         <button
           onPointerDown={() => onAction('ultimate')}
-          className={`${btnBase} absolute right-20 bottom-32 w-12 h-12 sm:w-14 sm:h-14 bg-[#4A1C59]/92 border-[#F0C96F] text-[#F0C96F] text-[10px] ${
-            !canUlt ? 'opacity-45' : ''
+          className={`${btnBase} absolute bg-[#4A1C59]/88 border-[#F0C96F] text-[#F0C96F] portrait:right-[66px] portrait:bottom-[104px] portrait:w-[42px] portrait:h-[42px] landscape:right-[76px] landscape:bottom-[120px] landscape:w-[46px] landscape:h-[46px] text-[9px] ${
+            !canUlt ? 'opacity-40' : ''
           }`}
         >
           <span>Ulti</span>
           {hud.cooldowns.ultimate > 0 && (
-            <span className="font-mono-tab text-[9px]">{Math.ceil(hud.cooldowns.ultimate)}</span>
+            <span className="font-mono-tab text-[8px]">{Math.ceil(hud.cooldowns.ultimate)}</span>
           )}
         </button>
 
         {/* Smoke Bomb */}
         <button
           onPointerDown={() => onAction('smoke')}
-          className={`${btnBase} absolute right-36 bottom-26 w-10 h-10 bg-[#2C2826]/90 border-white/30 text-[#DDD2BD] text-[9px]`}
+          className={`${btnBase} absolute bg-[#2C2826]/82 border-white/25 text-[#DDD2BD] portrait:right-[112px] portrait:bottom-[66px] portrait:w-[38px] portrait:h-[38px] landscape:right-[130px] landscape:bottom-[78px] landscape:w-[42px] landscape:h-[42px] text-[8px]`}
         >
           Asap
         </button>

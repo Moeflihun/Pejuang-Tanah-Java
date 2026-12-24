@@ -40,6 +40,7 @@ export interface EngineCallbacks {
   onGameOver: (result: { score: number; elapsed: number }) => void;
   onWebglLost: (lost: boolean) => void;
   onPrefsChange?: (prefs: { cameraZoom?: number; graphicsQuality?: GraphicsQuality }) => void;
+  onHadithGate?: (postNumber: number) => void;
 }
 
 interface EnemyEntity {
@@ -197,6 +198,7 @@ export class PejuangEngine {
   );
   private postWaves = new Map<number, PostWaveState>();
   private postClearedFlags = new Set<number>();
+  private pendingHadithPost: number | null = null;
   private blockedWarnCooldown = 0;
 
   // Player state
@@ -377,11 +379,7 @@ export class PejuangEngine {
     this.spawnSingleGuard(2, 'ranged', p2cx + 6, p2z + 8);
     this.spawnPostRaja(2);
 
-    this.showBanner(
-      'Pos 1/10: Lembah Hijau',
-      'Cuaca: Cerah Panas · Kalahkan penjaga & Raja Pos 1!',
-      3.5,
-    );
+    this.showBanner(`Pos 1/${POST_COUNT}`, '', 1.6);
 
     window.addEventListener('resize', this.handleResize);
     window.addEventListener('keydown', this.handleKeyDown, { passive: false });
@@ -628,6 +626,27 @@ export class PejuangEngine {
     this.postClearedFlags.add(postNumber);
     this.postStates[postNumber - 1] = 'done';
 
+    // Recovery after clearing the post wave
+    const healAmt = postNumber === 5 ? 60 : 38;
+    this.pHp = Math.min(this.pMaxHp, this.pHp + healAmt);
+    this.pChakra = Math.min(this.pMaxChakra, this.pChakra + 35);
+    this.score += 320 + postNumber * 95;
+
+    // Keep gate sealed until player reads 1 Sahih Hadith in Bahasa Indonesia
+    this.pendingHadithPost = postNumber;
+    this.phase = 'paused';
+    this.keys.clear();
+    this.touchMove.x = 0;
+    this.touchMove.y = 0;
+    sfx.scrollPickup();
+    this.callbacks.onHadithGate?.(postNumber);
+    this.emitHud();
+  }
+
+  unlockGateAfterHadith(postNumber: number): void {
+    if (this.pendingHadithPost !== postNumber) return;
+    this.pendingHadithPost = null;
+
     const gate = this.env?.gates.find((g) => g.postNumber === postNumber);
     if (gate && !gate.opened) {
       gate.opened = true;
@@ -638,12 +657,6 @@ export class PejuangEngine {
       });
       this.spawnRing(new THREE.Vector3(gate.centerX, gate.groundY + 0.2, gate.z), 0x7dd196, 1.8, 18, 0.75);
     }
-
-    // Generous recovery after surviving a long multi-wave post!
-    const healAmt = postNumber === 5 ? 60 : 38;
-    this.pHp = Math.min(this.pMaxHp, this.pHp + healAmt);
-    this.pChakra = Math.min(this.pMaxChakra, this.pChakra + 35);
-    this.score += 320 + postNumber * 95;
 
     if (postNumber < POST_COUNT) {
       const nextPost = postNumber + 1;
@@ -660,16 +673,14 @@ export class PejuangEngine {
         this.spawnPostRaja(nextPost + 1);
       }
 
-      const nextZone = getZoneInfoForPost(nextPost);
-      sfx.scrollPickup();
-      this.showBanner(
-        `Pos ${postNumber} Selesai!`,
-        `Gerbang terbuka · Maju ke ${nextZone.zoneName} (${nextZone.weatherLabel}) · +${healAmt} HP`,
-        3.6,
-      );
+      this.showBanner(`Pos ${nextPost}/${POST_COUNT}`, '', 1.6);
     } else {
       this.spawnScroll();
     }
+
+    this.phase = 'playing';
+    this.lastTime = performance.now();
+    this.emitHud();
   }
 
   private scheduleNextFrame(): void {
@@ -822,6 +833,7 @@ export class PejuangEngine {
   };
 
   setPaused(paused: boolean): void {
+    if (this.pendingHadithPost !== null) return;
     if (this.phase === 'playing' && paused) {
       this.phase = 'paused';
       this.keys.clear();
@@ -942,7 +954,7 @@ export class PejuangEngine {
         this.shakeAmp = Math.max(this.shakeAmp, 0.72);
         this.spawnRing(e.pos, 0x5ce1ff, 0.9, 6.2, 0.55);
         this.spawnParticles(e.pos, 0x5ce1ff, 20, 12, 1.3);
-        this.showBanner(`PERISAI ${e.name.toUpperCase()} HANCUR!`, 'Serang penuh selagi terbuka!', 2.2);
+        this.showBanner('Perisai Hancur!', '', 1.2);
       }
     } else {
       e.hp -= dmg;
@@ -1018,7 +1030,7 @@ export class PejuangEngine {
     if (e.kind === 'boss' || e.kind === 'mini_boss') {
       this.hitstop = 0.085;
       this.shakeAmp = 0.72;
-      this.showBanner(`${e.name} Tumbang!`, 'Selesaikan sisa penjaga pos ini!', 2.2);
+      this.showBanner('Raja Tumbang!', '', 1.3);
     }
 
     // Check if current post is 100% cleared (no active enemies + no remaining wave reinforcements!)
@@ -1038,11 +1050,7 @@ export class PejuangEngine {
     this.scene.add(this.scrollMesh);
     sfx.scrollPickup();
     this.spawnRing(this.scrollPos, 0xf0c96f, 1.0, 12, 1.1);
-    this.showBanner(
-      'Pos 10 Selesai! Gulungan Muncul!',
-      `Ambil ${this.mission.scrollName} di tengah pelataran`,
-      4.5,
-    );
+    this.showBanner('Gulungan Muncul!', '', 1.8);
   }
 
   private damagePlayer(dmg: number, fromPos: THREE.Vector3): void {
@@ -1092,11 +1100,7 @@ export class PejuangEngine {
             0.85,
             4,
           );
-          this.showBanner(
-            `Gerbang Pos ${this.currentPost} Terkunci!`,
-            `Masih tersisa ${remaining} penjaga & raja pos`,
-            1.8,
-          );
+          this.showBanner(`Terkunci · ${remaining}`, '', 1.0);
         }
       }
     } else {
@@ -1191,7 +1195,6 @@ export class PejuangEngine {
         e.stateTimer = 1.7;
       }
     }
-    this.showBanner('Bom Asap!', 'Musuh kehilangan jejak sesaat', 1.2);
   }
 
   private doJutsu(): void {
@@ -1204,7 +1207,6 @@ export class PejuangEngine {
     const el = this.character.element;
     const accent = this.character.colorAccent;
     const power = 56 + Math.round(this.character.stats.chakra * 0.52);
-    this.showBanner(this.character.jutsuName, this.character.elementLabel, 1.3);
     this.spawnRing(this.pPos, accent, 0.8, 9.2, 0.55);
     this.spawnParticles(this.pPos, accent, 20, 12, 1.25);
 
@@ -1309,7 +1311,6 @@ export class PejuangEngine {
 
     const accent = this.character.colorAccent;
     const el = this.character.element;
-    this.showBanner(this.character.ultimateName.toUpperCase(), 'Jurus Pamungkas!', 2.2);
     this.spawnRing(this.pPos, accent, 1.0, 19, 0.85);
     this.spawnRing(this.pPos, 0xf0c96f, 0.8, 15, 0.65);
     this.spawnParticles(this.pPos, accent, 32, 16, 1.45);
@@ -1841,7 +1842,7 @@ export class PejuangEngine {
         if (e.shieldRegenTimer <= 0) {
           e.shield = Math.round(e.maxShield * 0.55);
           this.spawnRing(e.pos, 0x5ce1ff, 0.7, 5.2, 0.65);
-          this.showBanner(`${e.name}`, 'Perisai armor kembali aktif!', 1.8);
+          this.showBanner('Perisai Aktif', '', 1.1);
         }
       }
 
@@ -2108,15 +2109,19 @@ export class PejuangEngine {
       (e) => e.postNumber === this.currentPost && (e.kind === 'boss' || e.kind === 'mini_boss'),
     );
     this.userZoomCurrent = THREE.MathUtils.damp(this.userZoomCurrent, this.userZoom, 8, dt);
-    const zoom = (this.cameraZoomTimer > 0 ? 0.74 : 1.0) * this.userZoomCurrent;
+    const isPortrait = this.camera.aspect < 1.0;
+    const aspectBoost = isPortrait
+      ? THREE.MathUtils.clamp(Math.sqrt(1 / Math.max(0.45, this.camera.aspect)), 1.0, 1.48)
+      : 1.0;
+    const zoom = (this.cameraZoomTimer > 0 ? 0.74 : 1.0) * this.userZoomCurrent * aspectBoost;
 
     const pGround = getGroundHeightAt(this.pPos.x, this.pPos.z);
     if (boss) {
       _v3.addVectors(this.pPos, boss.pos).multiplyScalar(0.5);
-      const dist = Math.min(28, Math.max(11, this.pPos.distanceTo(boss.pos) * 0.62 + 9.5)) * zoom;
+      const dist = Math.min(34, Math.max(11, this.pPos.distanceTo(boss.pos) * 0.62 + 9.5)) * zoom;
       _camGoal.set(
         this.pPos.x * 0.64 + boss.pos.x * 0.36,
-        pGround + (8.8 + dist * 0.25) * zoom,
+        pGround + (8.8 + dist * 0.25) * (isPortrait ? 1.08 : zoom),
         Math.max(this.pPos.z, boss.pos.z) + dist * 0.88,
       );
       _camLook.set(_v3.x, _v3.y + 1.8, _v3.z);
@@ -2143,7 +2148,8 @@ export class PejuangEngine {
     this.camera.position.set(this.camCurrentPos.x + sx, this.camCurrentPos.y + sy, this.camCurrentPos.z);
     this.camera.lookAt(this.camCurrentLook);
 
-    const targetFov = this.dashTimer > 0 || this.rushActiveTimer > 0 ? 63 : this.cameraZoomTimer > 0 ? 47 : 56;
+    const baseFov = isPortrait ? 62 : 56;
+    const targetFov = this.dashTimer > 0 || this.rushActiveTimer > 0 ? baseFov + 7 : this.cameraZoomTimer > 0 ? baseFov - 9 : baseFov;
     if (Math.abs(this.camera.fov - targetFov) > 0.1) {
       this.camera.fov = THREE.MathUtils.damp(this.camera.fov, targetFov, 10, dt);
       this.camera.updateProjectionMatrix();
@@ -2223,6 +2229,7 @@ export class PejuangEngine {
       postStates: [...this.postStates],
       postEnemiesRemaining: this.getRemainingForPost(this.currentPost),
       postEnemiesTotal: activeWave?.totalEntities ?? 1,
+      pendingHadithPost: this.pendingHadithPost,
       cooldowns: {
         shuriken: this.cdRush,
         jutsu: this.cdJutsu,

@@ -3,11 +3,11 @@ import type { CharacterDefinition, HudSnapshot, MissionDefinition, WeatherKind }
 import { ElementCrest } from './Icons';
 
 function WeatherIcon({ kind }: { kind: WeatherKind }) {
-  if (kind === 'hujan_deras') return <CloudRain className="w-3.5 h-3.5 text-[#7CC4FA] shrink-0" />;
-  if (kind === 'angin_kencang') return <Wind className="w-3.5 h-3.5 text-[#C6E6F2] shrink-0" />;
-  if (kind === 'badai_pasir') return <Wind className="w-3.5 h-3.5 text-[#F0C16F] shrink-0" />;
-  if (kind === 'daun_gugur') return <Leaf className="w-3.5 h-3.5 text-[#9CE070] shrink-0" />;
-  return <Sun className="w-3.5 h-3.5 text-[#F7D046] shrink-0" />;
+  if (kind === 'hujan_deras') return <CloudRain className="w-3 h-3 text-[#7CC4FA] shrink-0" />;
+  if (kind === 'angin_kencang') return <Wind className="w-3 h-3 text-[#C6E6F2] shrink-0" />;
+  if (kind === 'badai_pasir') return <Wind className="w-3 h-3 text-[#F0C16F] shrink-0" />;
+  if (kind === 'daun_gugur') return <Leaf className="w-3 h-3 text-[#9CE070] shrink-0" />;
+  return <Sun className="w-3 h-3 text-[#F7D046] shrink-0" />;
 }
 
 interface GameHUDProps {
@@ -24,16 +24,9 @@ interface GameHUDProps {
   onZoomOut: () => void;
 }
 
-function fmtTime(sec: number): string {
-  const m = Math.floor(sec / 60);
-  const s = Math.floor(sec % 60);
-  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
-}
-
 export function GameHUD({
   hud,
   character,
-  mission,
   collectedCount,
   muted,
   isFullscreen,
@@ -50,29 +43,31 @@ export function GameHUD({
     hud.bossMaxShield > 0
       ? Math.max(0, Math.min(100, (hud.bossShield / hud.bossMaxShield) * 100))
       : 0;
-  const zoomPct = Math.round((1 / Math.max(0.5, hud.cameraZoom || 1)) * 100);
 
   return (
-    <div className="pointer-events-none absolute inset-0 z-10 flex flex-col justify-between p-2.5 sm:p-4">
-      {/* Top Row: Player Status | Boss Bar | Objective + Mini-map */}
-      <div className="flex items-start justify-between gap-3">
-        {/* Top-left: Player HP & Chakra */}
-        <div className="flex items-center gap-2.5 bg-[#0F0D0C]/85 border border-[#D4A243]/45 rounded-xl px-3 py-2 min-w-[205px] sm:min-w-[250px]">
+    <div className="pointer-events-none absolute inset-0 z-10 flex flex-col justify-between p-2 sm:p-3 safe-pad-top safe-pad-x">
+      {/* Top Row: Minimal HP/Chakra | Slim Boss Bar | Compact Icon Controls + Radar */}
+      <div className="flex items-start justify-between gap-2">
+        {/* Top-left: Compact Player HP & Chakra */}
+        <div className="flex items-center gap-2 bg-[#0F0D0C]/72 border border-[#D4A243]/35 rounded-xl px-2 py-1.5 w-[138px] sm:w-[196px]">
           <div
-            className="w-10 h-10 rounded-lg flex items-center justify-center border border-[#F0C96F]/55 shrink-0"
+            className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg flex items-center justify-center border border-[#F0C96F]/45 shrink-0"
             style={{ backgroundColor: character.colorHex }}
           >
-            <ElementCrest element={character.element} color={character.accentHex} size={22} />
+            <ElementCrest element={character.element} color={character.accentHex} size={16} />
           </div>
           <div className="flex-1 min-w-0">
-            <div className="flex items-center justify-between gap-2 text-xs mb-1">
-              <span className="font-semibold text-[#F5EFE2] truncate">{character.name}</span>
-              <span className="font-mono-tab text-[11px] text-[#E7DDC7]">
-                {hud.hp}/{hud.maxHp}
+            <div className="flex items-center justify-between text-[10px] leading-none mb-1">
+              <span className="font-mono-tab text-[#E7DDC7] font-semibold">
+                {hud.hp}
+              </span>
+              <span className="inline-flex items-center gap-1 text-[#C9BFA9]">
+                <WeatherIcon kind={hud.weatherKind} />
+                <span className="font-mono-tab">{hud.currentPost}/{hud.totalPosts}</span>
               </span>
             </div>
             {/* HP Bar */}
-            <div className="h-2.5 rounded bg-black/70 overflow-hidden mb-1.5">
+            <div className="h-2 rounded bg-black/70 overflow-hidden mb-1">
               <div
                 className="h-full transition-all duration-100"
                 style={{
@@ -94,31 +89,23 @@ export function GameHUD({
                 }}
               />
             </div>
-            {hud.activeBuff && (
-              <div className="mt-1 text-[10px] font-medium text-[#F0C96F]">
-                {hud.activeBuff} · {hud.activeBuffTime.toFixed(1)}d
-              </div>
-            )}
-            <div className="mt-1 flex items-center gap-1.5 text-[10px] text-[#DDD2BD] truncate">
-              <WeatherIcon kind={hud.weatherKind} />
-              <span className="truncate">{hud.zoneName} · {hud.weatherLabel}</span>
-            </div>
           </div>
         </div>
 
-        {/* Top-center: Boss HP bar (Stage 5 Boss / Stage 3 Mini-Boss) */}
+        {/* Top-center: Slim Boss HP & Shield Bar (desktop/landscape) */}
         {hud.bossActive && (
-          <div className="hidden md:flex flex-col items-center w-[340px] lg:w-[420px] bg-[#0F0D0C]/88 border border-[#9E222D]/80 rounded-xl px-4 py-2">
-            <div className="w-full flex items-center justify-between text-xs mb-1">
+          <div
+            className={`hidden md:flex flex-col items-center w-[280px] lg:w-[340px] bg-[#0F0D0C]/76 rounded-xl px-3 py-1.5 border ${
+              hud.bossTelegraph ? 'border-[#FF6B6B]' : 'border-[#9E222D]/65'
+            }`}
+          >
+            <div className="w-full flex items-center justify-between text-[11px] mb-0.5">
               <span className="font-display font-bold text-[#F5EFE2] truncate">
                 {hud.bossName}
-                {hud.bossIsMini ? ' (Mini-Boss)' : ''}
               </span>
-              <span className="font-mono-tab text-[#FFABA3]">
-                {hud.bossHp}/{hud.bossMaxHp}
-              </span>
+              <span className="font-mono-tab text-[#FFABA3]">{hud.bossHp}</span>
             </div>
-            <div className="w-full h-3 rounded bg-black/75 overflow-hidden">
+            <div className="w-full h-2.5 rounded bg-black/75 overflow-hidden">
               <div
                 className="h-full transition-all duration-100"
                 style={{
@@ -127,18 +114,10 @@ export function GameHUD({
                 }}
               />
             </div>
-            {hud.bossMaxShield > 0 && (
-              <div className="w-full mt-1.5">
-                <div className="flex items-center justify-between text-[10px] mb-0.5">
-                  <span className="inline-flex items-center gap-1 text-[#8CEBFF] font-medium">
-                    <Shield className="w-3 h-3" />
-                    {hud.bossShield > 0 ? 'Perisai Armor' : 'Perisai Hancur'}
-                  </span>
-                  <span className="font-mono-tab text-[#B6F3FF]">
-                    {hud.bossShield}/{hud.bossMaxShield}
-                  </span>
-                </div>
-                <div className="w-full h-1.5 rounded bg-black/75 overflow-hidden">
+            {hud.bossMaxShield > 0 && hud.bossShield > 0 && (
+              <div className="w-full flex items-center gap-1.5 mt-1">
+                <Shield className="w-2.5 h-2.5 text-[#8CEBFF] shrink-0" />
+                <div className="flex-1 h-1.5 rounded bg-black/75 overflow-hidden">
                   <div
                     className="h-full transition-all duration-100"
                     style={{
@@ -149,70 +128,56 @@ export function GameHUD({
                 </div>
               </div>
             )}
-            {hud.bossTelegraph && (
-              <span className="mt-1 text-[11px] font-semibold text-[#FFABA3]">
-                Awas: {hud.bossTelegraph}!
-              </span>
-            )}
           </div>
         )}
 
-        {/* Top-right: Controls, Scroll Counter, Mini-map */}
-        <div className="flex flex-col items-end gap-2">
-          <div className="pointer-events-auto flex items-center gap-1.5 bg-[#0F0D0C]/85 border border-[#D4A243]/40 rounded-lg px-2.5 py-1.5 text-xs">
-            <ScrollText className="w-3.5 h-3.5 text-[#F0C96F] shrink-0" />
-            <span className="font-mono-tab text-[#F5EFE2] font-semibold">
+        {/* Top-right: Compact Icon Controls & Mini Radar */}
+        <div className="flex flex-col items-end gap-1.5">
+          <div className="pointer-events-auto flex items-center gap-0.5 sm:gap-1 bg-[#0F0D0C]/72 border border-[#D4A243]/35 rounded-lg px-1.5 py-1 text-[11px]">
+            <ScrollText className="w-3 h-3 text-[#F0C96F] shrink-0 ml-0.5" />
+            <span className="font-mono-tab text-[#F5EFE2] font-semibold mr-1">
               {collectedCount}/5
             </span>
-            <span aria-hidden="true" className="text-[#8C6A2B]">·</span>
-            <span className="font-mono-tab text-[#C9BFA9]">M{mission.stage}</span>
-            <span aria-hidden="true" className="text-[#8C6A2B]">·</span>
-            <span className="font-mono-tab text-[#C9BFA9]">{fmtTime(hud.elapsed)}</span>
             <button
               onClick={onZoomOut}
-              className="ml-1 p-1 text-[#E7DDC7] hover:text-[#F0C96F] rounded"
-              aria-label="Zoom Out Kamera"
-              title="Zoom Out Kamera"
+              className="p-1 text-[#E7DDC7] hover:text-[#F0C96F] rounded"
+              aria-label="Zoom Out"
             >
               <ZoomOut className="w-3.5 h-3.5" />
             </button>
-            <span className="font-mono-tab text-[10px] text-[#C9BFA9] min-w-[30px] text-center hidden sm:inline">
-              {zoomPct}%
-            </span>
             <button
               onClick={onZoomIn}
               className="p-1 text-[#E7DDC7] hover:text-[#F0C96F] rounded"
-              aria-label="Zoom In Kamera"
-              title="Zoom In Kamera"
+              aria-label="Zoom In"
             >
               <ZoomIn className="w-3.5 h-3.5" />
             </button>
             <button
               onClick={onToggleMute}
-              className="ml-0.5 p-1 text-[#E7DDC7] hover:text-[#F0C96F] rounded"
+              className="p-1 text-[#E7DDC7] hover:text-[#F0C96F] rounded"
               aria-label={muted ? 'Nyalakan Suara' : 'Matikan Suara'}
             >
-              {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+              {muted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
             </button>
             <button
               onClick={onToggleFullscreen}
               className="p-1 text-[#E7DDC7] hover:text-[#F0C96F] rounded"
               aria-label="Layar Penuh"
             >
-              {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
+              {isFullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
             </button>
             <button
               onClick={onPause}
               className="p-1 text-[#E7DDC7] hover:text-[#F0C96F] rounded"
               aria-label="Jeda"
             >
-              <Pause className="w-4 h-4" />
+              <Pause className="w-3.5 h-3.5" />
             </button>
           </div>
 
-          {/* Mini-map radar */}
-          <div className="relative w-20 h-20 sm:w-24 sm:h-24 rounded-full bg-[#0F0D0C]/85 border border-[#D4A243]/50 overflow-hidden">
-            <div className="absolute inset-2 rounded-full border border-[#D4A243]/20" />
+          {/* Mini-map radar (compact on mobile so view stays wide open) */}
+          <div className="relative w-14 h-14 sm:w-[74px] sm:h-[74px] rounded-full bg-[#0F0D0C]/68 border border-[#D4A243]/40 overflow-hidden">
+            <div className="absolute inset-1.5 rounded-full border border-[#D4A243]/15" />
             {hud.blips.map((b, i) => {
               const left = 50 + b.x * 42;
               const top = 50 + b.z * 42;
@@ -226,7 +191,7 @@ export function GameHUD({
                       : b.kind === 'clone'
                         ? '#C27CE6'
                         : '#E67E22';
-              const sz = b.kind === 'scroll' || b.kind === 'boss' ? 8 : b.kind === 'player' ? 7 : 5;
+              const sz = b.kind === 'scroll' || b.kind === 'boss' ? 6 : b.kind === 'player' ? 6 : 4;
               return (
                 <div
                   key={i}
@@ -243,21 +208,25 @@ export function GameHUD({
                 />
               );
             })}
-            <span className="absolute bottom-1 left-1/2 -translate-x-1/2 text-[9px] font-mono-tab text-[#C9BFA9]">
-              {hud.scrollSpawned ? `${hud.scrollDistance}m` : `${hud.enemiesRemaining}`}
+            <span className="absolute bottom-0.5 left-1/2 -translate-x-1/2 text-[8px] font-mono-tab text-[#C9BFA9]">
+              {hud.scrollSpawned ? `${hud.scrollDistance}m` : `${hud.postEnemiesRemaining}`}
             </span>
           </div>
         </div>
       </div>
 
-      {/* Mobile Boss HP bar */}
+      {/* Mobile Portrait Boss HP Bar (slim, sits cleanly under top row) */}
       {hud.bossActive && (
-        <div className="md:hidden mx-auto w-[92%] max-w-sm bg-[#0F0D0C]/88 border border-[#9E222D]/80 rounded-lg px-3 py-1.5 -mt-4">
-          <div className="flex justify-between text-[11px] mb-1">
+        <div
+          className={`md:hidden mx-auto w-[84%] max-w-xs bg-[#0F0D0C]/74 rounded-lg px-2.5 py-1 border ${
+            hud.bossTelegraph ? 'border-[#FF6B6B]' : 'border-[#9E222D]/60'
+          } mt-1`}
+        >
+          <div className="flex justify-between text-[10px] mb-0.5">
             <span className="font-display font-bold text-[#F5EFE2] truncate">{hud.bossName}</span>
             <span className="font-mono-tab text-[#FFABA3]">{hud.bossHp}</span>
           </div>
-          <div className="w-full h-2 rounded bg-black/75 overflow-hidden">
+          <div className="w-full h-1.5 rounded bg-black/75 overflow-hidden">
             <div
               className="h-full"
               style={{
@@ -266,68 +235,48 @@ export function GameHUD({
               }}
             />
           </div>
-          {hud.bossMaxShield > 0 && (
-            <div className="w-full mt-1">
-              <div className="flex justify-between text-[9px] text-[#8CEBFF] mb-0.5">
-                <span className="inline-flex items-center gap-0.5">
-                  <Shield className="w-2.5 h-2.5" />
-                  {hud.bossShield > 0 ? 'Perisai' : 'Hancur'}
-                </span>
-                <span className="font-mono-tab">{hud.bossShield}</span>
-              </div>
-              <div className="w-full h-1 rounded bg-black/75 overflow-hidden">
-                <div
-                  className="h-full"
-                  style={{
-                    width: `${bossShieldPct}%`,
-                    background: 'linear-gradient(90deg, #0E7490, #38BDF8, #A5F3FC)',
-                  }}
-                />
-              </div>
+          {hud.bossMaxShield > 0 && hud.bossShield > 0 && (
+            <div className="w-full h-1 mt-0.5 rounded bg-black/75 overflow-hidden">
+              <div
+                className="h-full"
+                style={{
+                  width: `${bossShieldPct}%`,
+                  background: 'linear-gradient(90deg, #0E7490, #38BDF8, #A5F3FC)',
+                }}
+              />
             </div>
           )}
         </div>
       )}
 
-      {/* Cinematic Center Callout Banner */}
-      {hud.bannerText && (
-        <div className="mx-auto text-center px-5 py-2.5 bg-[#0F0D0C]/86 border border-[#D4A243]/60 rounded-xl max-w-md">
-          <div className="font-display text-lg sm:text-xl font-bold text-[#F0C96F]">
+      {/* Subtle micro-toast (only short key events, never blocks combat) */}
+      <div className="flex-1 flex flex-col items-center justify-start pt-2 pointer-events-none">
+        {hud.bannerText && (
+          <div className="px-3 py-1 rounded-full bg-[#0F0D0C]/72 border border-[#D4A243]/45 text-xs font-display font-bold text-[#F0C96F]">
             {hud.bannerText}
           </div>
-          {hud.bannerSub && (
-            <div className="text-xs text-[#E7DDC7] mt-0.5">{hud.bannerSub}</div>
-          )}
-        </div>
-      )}
+        )}
+      </div>
 
-      {/* Bottom Desktop Strip: Score, Pos & Key Hint */}
-      <div className="flex items-end justify-between gap-2">
-        <div className="hidden lg:flex items-center gap-4 bg-[#0F0D0C]/82 border border-white/10 rounded-lg px-3.5 py-2 text-xs text-[#D6CBB3]">
+      {/* Bottom Row: Desktop-only ultra-compact controls + Combo badge */}
+      <div className="flex items-end justify-between gap-2 pb-1">
+        <div className="hidden xl:flex items-center gap-3 bg-[#0F0D0C]/70 border border-white/10 rounded-lg px-3 py-1.5 text-[11px] text-[#C9BFA9]">
           <span>
-            Skor <strong className="font-mono-tab text-[#F0C96F]">{hud.score}</strong>
+            <strong className="font-mono-tab text-[#F0C96F]">{hud.score}</strong> pts
           </span>
           <span aria-hidden="true">·</span>
           <span>
             Pos <strong className="font-mono-tab text-[#F0C96F]">{hud.currentPost}/{hud.totalPosts}</strong>
           </span>
           <span aria-hidden="true">·</span>
-          <span>
-            Penjaga Pos <strong className="font-mono-tab text-[#F5EFE2]">{hud.postEnemiesRemaining}/{hud.postEnemiesTotal}</strong>
-          </span>
-          <span aria-hidden="true">·</span>
-          <span>
-            M{mission.stage} · J Serang · K Serbu · L Jurus · U Ultimate · Q Asap · Shift Dash · Space Lompat
-          </span>
+          <span>J · K · L · U · Q · Shift · Space</span>
         </div>
 
-        {/* Combo Pop */}
         {hud.combo >= 2 && (
-          <div className="ml-auto bg-[#781720]/90 border border-[#F0C96F]/70 rounded-lg px-3.5 py-1.5 text-right">
-            <div className="font-mono-tab text-xl font-bold text-[#F0C96F] leading-none">
+          <div className="ml-auto mb-[162px] sm:mb-[176px] md:mb-0 bg-[#781720]/82 border border-[#F0C96F]/60 rounded-lg px-2.5 py-1 text-right">
+            <div className="font-mono-tab text-base sm:text-lg font-bold text-[#F0C96F] leading-none">
               {hud.combo}x
             </div>
-            <div className="text-[10px] text-[#F5EFE2]">Kombo</div>
           </div>
         )}
       </div>

@@ -1,4 +1,4 @@
-import { Lock, Play, Shield, ShoppingBag, Users, KeyRound, CheckCircle2 } from 'lucide-react';
+import { Lock, Mic, Play, Shield, ShoppingBag, Users, KeyRound, CheckCircle2 } from 'lucide-react';
 import { TITLE_HERO_IMAGE } from '../data/characters';
 import type { GameProgress } from '../types/game';
 import { TitleLockup } from './Icons';
@@ -10,6 +10,7 @@ interface TitleScreenProps {
   onOpenAccess: (tab: 'buy' | 'code') => void;
   onOpenAdmin: () => void;
   onQuickPlay: () => void;
+  onOpenHadithHistory: () => void;
 }
 
 export function TitleScreen({
@@ -19,6 +20,7 @@ export function TitleScreen({
   onOpenAccess,
   onOpenAdmin,
   onQuickPlay,
+  onOpenHadithHistory,
 }: TitleScreenProps) {
   const totalScrolls = Object.values(progress.completedStages).reduce(
     (sum, arr) => sum + arr.length,
@@ -114,15 +116,25 @@ export function TitleScreen({
         </p>
       </main>
 
-      {/* Subtle corner admin login button */}
-      <button
-        onClick={onOpenAdmin}
-        className="absolute bottom-3 right-4 z-20 inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] text-[#9E927B] hover:text-[#F0C96F] transition-colors rounded whitespace-nowrap"
-        aria-label="Login Admin"
-      >
-        <Shield className="w-3.5 h-3.5 shrink-0" />
-        <span>Login Admin</span>
-      </button>
+      {/* Subtle corner admin & offline hadith buttons */}
+      <div className="absolute bottom-3 right-4 z-20 flex items-center gap-2 safe-pad-bottom safe-pad-x">
+        <button
+          onClick={onOpenHadithHistory}
+          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] text-[#C9BFA9] hover:text-[#F0C96F] transition-colors rounded whitespace-nowrap"
+          aria-label="Rekaman Hadis"
+        >
+          <Mic className="w-3.5 h-3.5 shrink-0" />
+          <span>Rekaman Hadis</span>
+        </button>
+        <button
+          onClick={onOpenAdmin}
+          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] text-[#9E927B] hover:text-[#F0C96F] transition-colors rounded whitespace-nowrap"
+          aria-label="Login Admin"
+        >
+          <Shield className="w-3.5 h-3.5 shrink-0" />
+          <span>Login Admin</span>
+        </button>
+      </div>
 
       {/* Subtle bottom-left credit line */}
       <div className="hidden sm:block absolute bottom-3 left-6 z-10 text-[11px] text-[#8A7F6B]">
