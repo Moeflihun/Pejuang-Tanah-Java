@@ -20,6 +20,7 @@ import {
   CHARACTERS,
   getPreviousCharacter,
   getUnlockedCount,
+  hasAllUnlocked,
   isCharacterUnlocked,
 } from '../data/characters';
 import type { CharacterDefinition, GameProgress, MissionDefinition } from '../types/game';
@@ -97,7 +98,7 @@ export function CharacterSelect({
   const unlockedCount = getUnlockedCount(progress);
 
   const isStageUnlocked = (stage: number) => {
-    if (progress.adminTestMode) return true;
+    if (hasAllUnlocked(progress)) return true;
     if (!charUnlocked) return false;
     if (stage === 1) return true;
     return completed.includes(stage - 1);

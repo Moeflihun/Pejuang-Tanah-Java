@@ -721,12 +721,27 @@ export function isCharacterComplete(charId: string, progress: GameProgress): boo
 }
 
 /**
- * Only the 1st character (Raden Agni) is unlocked initially for BOTH paid & trial players.
- * Each subsequent character unlocks only after completing all 5 missions of the previous character.
- * Admin Test Mode unlocks all 10 characters for testing.
+ * Returns true when ALL characters and ALL missions are unlocked:
+ * - Admin Test Mode, OR
+ * - Active Trial player (uji coba).
+ * Paid accounts follow sequential 1-at-a-time unlock progression.
+ */
+export function hasAllUnlocked(progress: GameProgress): boolean {
+  const isTrialPlaying =
+    !progress.accessGranted &&
+    progress.trialActive &&
+    !progress.trialExhausted &&
+    progress.trialRemainingSec > 0;
+  return progress.adminTestMode || isTrialPlaying;
+}
+
+/**
+ * - Active Trial players & Admin Test Mode: all 10 characters unlocked.
+ * - Paid accounts: only the 1st character (Raden Agni) is unlocked initially;
+ *   each subsequent character unlocks after completing all 5 missions of the previous character.
  */
 export function isCharacterUnlocked(charId: string, progress: GameProgress): boolean {
-  if (progress.adminTestMode) return true;
+  if (hasAllUnlocked(progress)) return true;
   const idx = CHARACTERS.findIndex((c) => c.id === charId);
   if (idx <= 0) return true;
   return isCharacterComplete(CHARACTERS[idx - 1].id, progress);

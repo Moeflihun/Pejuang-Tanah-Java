@@ -10,7 +10,7 @@ import {
   type Unsubscribe,
 } from 'firebase/firestore';
 import { db } from '../firebase';
-import { getCharacterById, isCharacterUnlocked } from '../data/characters';
+import { getCharacterById, hasAllUnlocked, isCharacterUnlocked } from '../data/characters';
 import type { GameProgress } from '../types/game';
 
 export type CoopRole = 'host' | 'guest';
@@ -97,7 +97,7 @@ export function isMissionUnlockedLocally(
   stage: number,
   progress: GameProgress,
 ): boolean {
-  if (progress.adminTestMode) return true;
+  if (hasAllUnlocked(progress)) return true;
   if (!isCharacterUnlocked(characterId, progress)) return false;
   if (stage <= 1) return true;
   const done = progress.completedStages[characterId] ?? [];
