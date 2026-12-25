@@ -65,15 +65,21 @@ export function useCoopComms(identity: CoopCommsIdentity | null, isChatOpen: boo
   const [voiceState, setVoiceState] = useState<VoiceCallState>('idle');
   const [voiceError, setVoiceError] = useState('');
   const [micMuted, setMicMuted] = useState(false);
+  const [micYielded, setMicYielded] = useState(false);
   const [callDurationSec, setCallDurationSec] = useState(0);
   const [remoteSpeaking, setRemoteSpeaking] = useState(false);
 
   const remoteAudioRef = useRef<HTMLAudioElement | null>(null);
   const pcRef = useRef<RTCPeerConnection | null>(null);
+  const audioSenderRef = useRef<RTCRtpSender | null>(null);
   const localStreamRef = useRef<MediaStream | null>(null);
   const activeCallIdRef = useRef<string>('');
   const ignoredCallIdRef = useRef<string>('');
   const voiceStateRef = useRef<VoiceCallState>('idle');
+  const micMutedRef = useRef(false);
+  const micSuspendedRef = useRef(false);
+  const mutedBeforeYieldRef = useRef(false);
+  const resumeInFlightRef = useRef<Promise<void> | null>(null);
   const incomingOfferRef = useRef<{ callId: string; sdp: RTCSessionDescriptionInit } | null>(null);
   const localIceListRef = useRef<RTCIceCandidateInit[]>([]);
   const appliedIceCountRef = useRef<number>(0);
@@ -85,6 +91,8 @@ export function useCoopComms(identity: CoopCommsIdentity | null, isChatOpen: boo
   const audioCtxRef = useRef<AudioContext | null>(null);
   const meterTimerRef = useRef<number | null>(null);
   const mountTimeRef = useRef<number>(Date.now());
+
+  micMutedRef.current = micMuted;
 
   voiceStateRef.current = voiceState;
   isChatOpenRef.current = isChatOpen;
@@ -123,18 +131,22 @@ export function useCoopComms(identity: CoopCommsIdentity | null, isChatOpen: boo
       }
       pcRef.current = null;
     }
+    audioSenderRef.current = null;
     if (localStreamRef.current) {
       localStreamRef.current.getTracks().forEach((t) => t.stop());
       localStreamRef.current = null;
     }
     if (remoteAudioRef.current) {
+      remoteAudioRef.current.muted = false;
       remoteAudioRef.current.srcObject = null;
     }
     localIceListRef.current = [];
     appliedIceCountRef.current = 0;
     appliedIceCallIdRef.current = '';
     incomingOfferRef.current = null;
+    mutedBeforeYieldRef.current = false;
     setMicMuted(false);
+    setMicYielded(false);
     setCallDurationSec(0);
   }, [stopMeter]);
 
@@ -261,18 +273,27 @@ export function useCoopComms(identity: CoopCommsIdentity | null, isChatOpen: boo
 
   const createPeer = useCallback(
     async (targetCode: string, callId: string): Promise<RTCPeerConnection> => {
-      let stream: MediaStream;
-      try {
-        stream = await navigator.mediaDevices.getUserMedia({
-          audio: {
-            echoCancellation: true,
-            noiseSuppression: true,
-            autoGainControl: true,
-          },
-          video: false,
-        });
-      } catch {
-        throw new Error('Izin mikrofon ditolak atau mikrofon tidak tersedia.');
+      let stream: MediaStream | null = null;
+      if (!micSuspendedRef.current) {
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({
+            audio: {
+              echoCancellation: true,
+              noiseSuppression: true,
+              autoGainControl: true,
+            },
+            video: false,
+          });
+        } catch {
+          throw new Error('Izin mikrofon ditolak atau mikrofon tidak tersedia.');
+        }
+      }
+
+      // If Hadith opened while waiting for getUserMedia permission, release immediately
+      if (stream && micSuspendedRef.current) {
+        stream.getTracks().forEach((t) => t.stop());
+        stream = null;
+        setMicYielded(true);
       }
 
       localStreamRef.current = stream;
@@ -283,15 +304,27 @@ export function useCoopComms(identity: CoopCommsIdentity | null, isChatOpen: boo
       const pc = new RTCPeerConnection(RTC_CONFIG);
       pcRef.current = pc;
 
-      stream.getTracks().forEach((track) => {
-        pc.addTrack(track, stream);
-      });
+      if (stream) {
+        stream.getTracks().forEach((track) => {
+          const sender = pc.addTrack(track, stream!);
+          if (track.kind === 'audio') {
+            audioSenderRef.current = sender;
+          }
+        });
+      } else {
+        // Reserve bidirectional audio slot without locking hardware mic during Hadith
+        const transceiver = pc.addTransceiver('audio', { direction: 'sendrecv' });
+        audioSenderRef.current = transceiver.sender;
+      }
 
       pc.ontrack = (ev) => {
         const remoteStream = ev.streams[0];
         if (remoteStream && remoteAudioRef.current) {
           remoteAudioRef.current.srcObject = remoteStream;
-          void remoteAudioRef.current.play().catch(() => {});
+          remoteAudioRef.current.muted = micSuspendedRef.current;
+          if (!micSuspendedRef.current) {
+            void remoteAudioRef.current.play().catch(() => {});
+          }
           attachRemoteMeter(remoteStream);
         }
       };
@@ -538,15 +571,167 @@ export function useCoopComms(identity: CoopCommsIdentity | null, isChatOpen: boo
     }
   }, [roomCode, role, playerId, cleanupPeer]);
 
+  const setRemoteAudioMutedForHadith = useCallback((muted: boolean) => {
+    const audioEl = remoteAudioRef.current;
+    if (!audioEl) return;
+    audioEl.muted = muted;
+    if (!muted && audioEl.srcObject) {
+      void audioEl.play().catch(() => {});
+    }
+  }, []);
+
+  /**
+   * Fully stops and detaches the WebRTC local microphone track (without ending the call)
+   * so SpeechRecognition can exclusively claim the hardware microphone on mobile & desktop.
+   */
+  const suspendMicForHadith = useCallback(async (): Promise<boolean> => {
+    const hadActiveStream = Boolean(localStreamRef.current || audioSenderRef.current?.track);
+    micSuspendedRef.current = true;
+    setRemoteAudioMutedForHadith(true);
+
+    if (!hadActiveStream && !pcRef.current) {
+      setMicYielded(false);
+      return false;
+    }
+
+    if (hadActiveStream) {
+      mutedBeforeYieldRef.current = micMutedRef.current;
+    }
+    setMicYielded(Boolean(pcRef.current));
+
+    if (audioSenderRef.current) {
+      try {
+        await audioSenderRef.current.replaceTrack(null);
+      } catch {
+        // ignore transient sender state error
+      }
+    }
+
+    if (localStreamRef.current) {
+      localStreamRef.current.getTracks().forEach((t) => {
+        try {
+          t.stop();
+        } catch {
+          // ignore
+        }
+      });
+      localStreamRef.current = null;
+    }
+
+    if (hadActiveStream) {
+      // Allow Android/iOS/desktop audio stack to physically release the mic handle
+      await new Promise((resolve) => window.setTimeout(resolve, 320));
+    }
+    return hadActiveStream;
+  }, [setRemoteAudioMutedForHadith]);
+
+  /**
+   * Re-acquires the microphone and seamlessly reattaches it to the active WebRTC call
+   * after Hadith recitation ends or the modal closes.
+   */
+  const resumeMicAfterHadith = useCallback(async (): Promise<void> => {
+    micSuspendedRef.current = false;
+    setRemoteAudioMutedForHadith(false);
+
+    const pc = pcRef.current;
+    if (!pc || pc.connectionState === 'closed' || pc.connectionState === 'failed') {
+      setMicYielded(false);
+      return;
+    }
+    if (localStreamRef.current) {
+      setMicYielded(false);
+      return;
+    }
+    if (resumeInFlightRef.current) {
+      await resumeInFlightRef.current;
+      return;
+    }
+
+    const isPeerClosed = () => pcRef.current !== pc || pc.signalingState === 'closed' || pc.connectionState === 'closed';
+
+    const run = (async () => {
+      // Give SpeechRecognition a brief moment to release the hardware mic first
+      await new Promise((resolve) => window.setTimeout(resolve, 260));
+      if (micSuspendedRef.current || isPeerClosed()) {
+        return;
+      }
+      if (!navigator.mediaDevices?.getUserMedia) {
+        setMicYielded(false);
+        return;
+      }
+
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true,
+          },
+          video: false,
+        });
+
+        // Guard against race if Hadith reopened or call ended while awaiting permission
+        if (micSuspendedRef.current || isPeerClosed()) {
+          stream.getTracks().forEach((t) => t.stop());
+          return;
+        }
+
+        const track = stream.getAudioTracks()[0];
+        if (!track) {
+          stream.getTracks().forEach((t) => t.stop());
+          setMicYielded(false);
+          return;
+        }
+
+        track.enabled = !mutedBeforeYieldRef.current;
+        if (audioSenderRef.current) {
+          await audioSenderRef.current.replaceTrack(track);
+        } else {
+          const sender = pc.addTrack(track, stream);
+          audioSenderRef.current = sender;
+        }
+        localStreamRef.current = stream;
+        setMicMuted(mutedBeforeYieldRef.current);
+        setMicYielded(false);
+        setVoiceError('');
+      } catch {
+        setMicYielded(false);
+        setVoiceError('Mikrofon panggilan belum aktif kembali. Tekan ikon mic untuk mencoba lagi.');
+      }
+    })();
+
+    resumeInFlightRef.current = run;
+    try {
+      await run;
+    } finally {
+      if (resumeInFlightRef.current === run) {
+        resumeInFlightRef.current = null;
+      }
+    }
+  }, [setRemoteAudioMutedForHadith]);
+
   const toggleMicMute = useCallback(() => {
+    if (micSuspendedRef.current) {
+      const nextMuted = !mutedBeforeYieldRef.current;
+      mutedBeforeYieldRef.current = nextMuted;
+      setMicMuted(nextMuted);
+      return;
+    }
     const stream = localStreamRef.current;
-    if (!stream) return;
-    const nextMuted = !micMuted;
+    if (!stream) {
+      // Attempt recovery if mic was dropped after a Hadith conflict
+      if (pcRef.current) {
+        mutedBeforeYieldRef.current = false;
+        void resumeMicAfterHadith();
+      }
+      return;
+    }
+    const nextMuted = !micMutedRef.current;
     stream.getAudioTracks().forEach((t) => {
       t.enabled = !nextMuted;
     });
     setMicMuted(nextMuted);
-  }, [micMuted]);
+  }, [resumeMicAfterHadith]);
 
   const clearUnread = useCallback(() => setUnreadCount(0), []);
 
@@ -559,12 +744,16 @@ export function useCoopComms(identity: CoopCommsIdentity | null, isChatOpen: boo
     voiceState,
     voiceError,
     micMuted,
+    micYielded,
     callDurationSec,
     remoteSpeaking,
     startCall,
     acceptCall,
     endCall,
     toggleMicMute,
+    suspendMicForHadith,
+    resumeMicAfterHadith,
+    setRemoteAudioMutedForHadith,
     remoteAudioRef,
   };
 }

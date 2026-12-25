@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BookOpen, CheckCircle2, Mic, MicOff, RotateCcw } from 'lucide-react';
+import { BookOpen, CheckCircle2, Mic, MicOff, Phone, RotateCcw } from 'lucide-react';
 import type { HadithItem } from '../types/game';
 import { storage } from '../lib/storage';
 
@@ -10,6 +10,8 @@ interface HadithGateModalProps {
   characterName: string;
   hadith: HadithItem;
   strictPercent?: number;
+  voiceCallActive?: boolean;
+  onBeforeStartMic?: () => Promise<boolean>;
   onUnlockGate: () => void;
 }
 
@@ -100,6 +102,8 @@ export function HadithGateModal({
   characterName,
   hadith,
   strictPercent = 100,
+  voiceCallActive = false,
+  onBeforeStartMic,
   onUnlockGate,
 }: HadithGateModalProps) {
   const words = useMemo(() => hadith.text.split(/\s+/).filter(Boolean), [hadith.text]);
@@ -107,6 +111,7 @@ export function HadithGateModal({
   const targetPct = Math.max(50, Math.min(100, Math.round(strictPercent)));
 
   const [listening, setListening] = useState(false);
+  const [preparing, setPreparing] = useState(false);
   const [transcript, setTranscript] = useState('');
   const [matchedIndices, setMatchedIndices] = useState<Set<number>>(() => new Set());
   const [passed, setPassed] = useState(false);
@@ -119,21 +124,43 @@ export function HadithGateModal({
   const passedRef = useRef(false);
   const savedLogRef = useRef(false);
   const unlockTimerRef = useRef<number | null>(null);
+  const restartTimerRef = useRef<number | null>(null);
+  const recSessionIdRef = useRef(0);
+  const mountedRef = useRef(true);
+  const audioRetryRef = useRef(false);
 
   const speechSupported = useMemo(() => getSpeechCtor() !== null, []);
 
+  const clearRestartTimer = useCallback(() => {
+    if (restartTimerRef.current !== null) {
+      window.clearTimeout(restartTimerRef.current);
+      restartTimerRef.current = null;
+    }
+  }, []);
+
   const stopListening = useCallback(() => {
+    recSessionIdRef.current += 1;
     shouldKeepListeningRef.current = false;
+    clearRestartTimer();
+    setPreparing(false);
     if (recRef.current) {
-      try {
-        recRef.current.stop();
-      } catch {
-        // ignore
-      }
+      const oldRec = recRef.current;
       recRef.current = null;
+      oldRec.onresult = null;
+      oldRec.onerror = null;
+      oldRec.onend = null;
+      try {
+        oldRec.abort();
+      } catch {
+        try {
+          oldRec.stop();
+        } catch {
+          // ignore
+        }
+      }
     }
     setListening(false);
-  }, []);
+  }, [clearRestartTimer]);
 
   const saveCompletion = useCallback(
     (accuracy: number) => {
@@ -185,12 +212,16 @@ export function HadithGateModal({
     [normWords, targetPct, stopListening, saveCompletion, onUnlockGate],
   );
 
-  const startListening = useCallback(() => {
+  const startListening = useCallback(async () => {
     const Ctor = getSpeechCtor();
     if (!Ctor) {
       setSpeechError('Browser ini belum mendukung pengenalan suara. Gunakan Chrome/Edge agar pelafalan hadis dapat diperiksa.');
       return;
     }
+
+    // Stop any previous recognizer cleanly before claiming the mic
+    stopListening();
+    const sessionId = recSessionIdRef.current;
 
     setSpeechError('');
     committedTextRef.current = '';
@@ -199,6 +230,21 @@ export function HadithGateModal({
     setTranscript('');
     passedRef.current = false;
     setPassed(false);
+    audioRetryRef.current = false;
+    setPreparing(true);
+
+    // Ensure WebRTC call releases the hardware mic BEFORE SpeechRecognition starts
+    if (onBeforeStartMic) {
+      try {
+        await onBeforeStartMic();
+      } catch {
+        // proceed and let SpeechRecognition report if mic is still unavailable
+      }
+    }
+
+    if (!mountedRef.current || recSessionIdRef.current !== sessionId || passedRef.current) {
+      return;
+    }
 
     try {
       const rec = new Ctor();
@@ -208,6 +254,7 @@ export function HadithGateModal({
       shouldKeepListeningRef.current = true;
 
       rec.onresult = (ev) => {
+        if (recSessionIdRef.current !== sessionId) return;
         let interim = '';
         for (let i = ev.resultIndex; i < ev.results.length; i++) {
           const chunk = ev.results[i][0]?.transcript ?? '';
@@ -223,56 +270,111 @@ export function HadithGateModal({
       };
 
       rec.onerror = (ev) => {
+        if (recSessionIdRef.current !== sessionId) return;
         const err = ev.error ?? '';
         if (err === 'not-allowed' || err === 'service-not-allowed') {
           setSpeechError('Izinkan akses mikrofon di browser agar Anda dapat melafalkan hadis dan membuka gerbang.');
           shouldKeepListeningRef.current = false;
           setListening(false);
+          setPreparing(false);
+        } else if (err === 'audio-capture') {
+          if (onBeforeStartMic && !audioRetryRef.current) {
+            audioRetryRef.current = true;
+            void (async () => {
+              await onBeforeStartMic().catch(() => {});
+              if (!mountedRef.current || recSessionIdRef.current !== sessionId || !shouldKeepListeningRef.current) {
+                return;
+              }
+              clearRestartTimer();
+              restartTimerRef.current = window.setTimeout(() => {
+                if (!mountedRef.current || recSessionIdRef.current !== sessionId || !shouldKeepListeningRef.current) {
+                  return;
+                }
+                try {
+                  rec.start();
+                  setListening(true);
+                  setPreparing(false);
+                  setSpeechError('');
+                } catch {
+                  shouldKeepListeningRef.current = false;
+                  setListening(false);
+                  setPreparing(false);
+                  setSpeechError('Mikrofon masih sibuk dipakai telepon/aplikasi lain. Tunggu sebentar lalu tekan Mulai Lafalkan kembali.');
+                }
+              }, 350);
+            })();
+          } else {
+            shouldKeepListeningRef.current = false;
+            setListening(false);
+            setPreparing(false);
+            setSpeechError('Mikrofon sedang digunakan proses lain. Tekan Mulai Lafalkan kembali dalam 1 detik.');
+          }
         } else if (err === 'network') {
           setSpeechError('Pengenalan suara membutuhkan koneksi browser. Pastikan mikrofon & layanan suara aktif lalu tekan Ulangi.');
           shouldKeepListeningRef.current = false;
           setListening(false);
+          setPreparing(false);
         } else if (err !== 'no-speech' && err !== 'aborted') {
           setSpeechError('Pelafalan belum terdengar jelas. Silakan lafalkan kembali dengan jelas.');
         }
       };
 
       rec.onend = () => {
-        if (shouldKeepListeningRef.current && !passedRef.current) {
-          try {
-            rec.start();
-          } catch {
-            setListening(false);
-          }
+        if (recSessionIdRef.current !== sessionId) return;
+        if (shouldKeepListeningRef.current && !passedRef.current && mountedRef.current) {
+          // Delay restart slightly so mobile OS audio stack doesn't throw InvalidStateError
+          clearRestartTimer();
+          restartTimerRef.current = window.setTimeout(() => {
+            if (!mountedRef.current || recSessionIdRef.current !== sessionId || !shouldKeepListeningRef.current || passedRef.current) {
+              return;
+            }
+            try {
+              rec.start();
+              setListening(true);
+            } catch {
+              setListening(false);
+            }
+          }, 220);
         } else {
           setListening(false);
+          setPreparing(false);
         }
       };
 
       recRef.current = rec;
       rec.start();
+      setPreparing(false);
       setListening(true);
     } catch {
+      setPreparing(false);
       setSpeechError('Mikrofon belum aktif. Tekan tombol Mulai Lafalkan untuk memulai.');
       setListening(false);
     }
-  }, [evaluateTranscript]);
+  }, [clearRestartTimer, evaluateTranscript, onBeforeStartMic, stopListening]);
 
   // Clean up recognition & auto-unlock timer
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
+      recSessionIdRef.current += 1;
       if (unlockTimerRef.current) window.clearTimeout(unlockTimerRef.current);
+      clearRestartTimer();
       shouldKeepListeningRef.current = false;
       if (recRef.current) {
+        const oldRec = recRef.current;
+        recRef.current = null;
+        oldRec.onresult = null;
+        oldRec.onerror = null;
+        oldRec.onend = null;
         try {
-          recRef.current.abort();
+          oldRec.abort();
         } catch {
           // ignore
         }
-        recRef.current = null;
       }
     };
-  }, []);
+  }, [clearRestartTimer]);
 
   const accuracyPct =
     normWords.length > 0 ? Math.min(100, Math.round((matchedIndices.size / normWords.length) * 100)) : 0;
@@ -362,6 +464,15 @@ export function HadithGateModal({
             </div>
           )}
 
+          {voiceCallActive && !passed && (
+            <div className="flex items-center gap-2 rounded-lg bg-[#162733] border border-[#38BDF8]/40 px-2.5 py-1.5 text-[10px] text-[#BAE6FD] leading-snug">
+              <Phone className="w-3.5 h-3.5 text-[#7DD3FC] shrink-0" />
+              <span>
+                Telepon tetap tersambung. Mikrofon &amp; suara panggilan dijeda sementara agar hafalan terbaca jelas, lalu aktif lagi otomatis.
+              </span>
+            </div>
+          )}
+
           {/* Voice control button ONLY — NO manual skip button */}
           <div className="pt-0.5">
             {passed ? (
@@ -372,15 +483,20 @@ export function HadithGateModal({
             ) : (
               <button
                 type="button"
-                onClick={listening ? stopListening : startListening}
-                disabled={!speechSupported}
+                onClick={listening ? stopListening : () => void startListening()}
+                disabled={!speechSupported || preparing}
                 className={`w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg text-sm font-semibold border transition-colors disabled:opacity-50 ${
                   listening
                     ? 'bg-[#8F1D26] hover:bg-[#A6232E] text-[#F5EFE2] border-[#FF8A80]/70'
                     : 'bg-[#2E5A3C] hover:bg-[#3A724C] text-[#F5EFE2] border-[#7DD196]/60'
                 }`}
               >
-                {listening ? (
+                {preparing ? (
+                  <>
+                    <Mic className="w-4 h-4 shrink-0 animate-pulse" />
+                    <span>Menyiapkan Mikrofon...</span>
+                  </>
+                ) : listening ? (
                   <>
                     <MicOff className="w-4 h-4 shrink-0" />
                     <span>Hentikan Sementara</span>

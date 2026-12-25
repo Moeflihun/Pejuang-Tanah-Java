@@ -171,6 +171,20 @@ export default function App() {
     engineRef.current?.setGlobalConfig(globalConfig);
   }, [globalConfig]);
 
+  const { suspendMicForHadith, resumeMicAfterHadith } = coopComms;
+  const isVoiceCallLive =
+    coopComms.voiceState === 'connected' ||
+    coopComms.voiceState === 'calling';
+
+  // Prevent microphone contention between active WebRTC voice calls and Hadith SpeechRecognition
+  useEffect(() => {
+    if (screen === 'playing' && hadithGatePost !== null) {
+      void suspendMicForHadith();
+    } else {
+      void resumeMicAfterHadith();
+    }
+  }, [screen, hadithGatePost, suspendMicForHadith, resumeMicAfterHadith]);
+
   const resolvedSelectedChar = applyCharacterSkills(selectedChar, globalConfig);
   const isTrial = storage.isTrialActive(progress);
   const canPlay = storage.canPlay(progress);
@@ -665,7 +679,7 @@ export default function App() {
             onToggleMute={toggleMute}
           />
 
-          {activeCoop && hud.phase === 'playing' && (
+          {activeCoop && hud.phase === 'playing' && hadithGatePost === null && (
             <CoopInGameComms
               comms={coopComms}
               myPlayerId={activeCoop.playerId}
@@ -709,6 +723,8 @@ export default function App() {
               stage={activeMission.stage}
               characterName={selectedChar.name}
               strictPercent={globalConfig.hadithStrictPercent}
+              voiceCallActive={isVoiceCallLive}
+              onBeforeStartMic={suspendMicForHadith}
               hadith={pickHadithForPost(`${selectedChar.id}-${activeMission.stage}`, hadithGatePost)}
               onUnlockGate={() => {
                 const post = hadithGatePost;

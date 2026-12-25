@@ -29,6 +29,7 @@ export interface CoopCommsController {
   voiceState: VoiceCallState;
   voiceError: string;
   micMuted: boolean;
+  micYielded?: boolean;
   callDurationSec: number;
   remoteSpeaking: boolean;
   startCall: () => Promise<void>;
