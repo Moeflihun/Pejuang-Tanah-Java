@@ -90,12 +90,12 @@ export function GameHUD({
                   }}
                 />
               </div>
-              {/* Online 2P local deaths/lives indicator (max 5) */}
+              {/* Online 2P local deaths/lives indicator (max 3) */}
               {hud.coopMode && (
                 <div className="flex items-center justify-between text-[8.5px] sm:text-[9.5px] leading-none mt-1">
                   <span className="inline-flex items-center gap-0.5 text-[#F0C96F]">
-                    {Array.from({ length: hud.maxDeaths ?? 5 }).map((_, idx) => {
-                      const alive = idx < (hud.maxDeaths ?? 5) - (hud.localDeaths ?? 0);
+                    {Array.from({ length: hud.maxDeaths ?? 3 }).map((_, idx) => {
+                      const alive = idx < (hud.maxDeaths ?? 3) - (hud.localDeaths ?? 0);
                       return (
                         <Heart
                           key={idx}
@@ -104,8 +104,8 @@ export function GameHUD({
                       );
                     })}
                   </span>
-                  <span className={`font-mono-tab font-semibold ${(hud.localDeaths ?? 0) >= (hud.maxDeaths ?? 5) ? 'text-[#FF8A80]' : 'text-[#C9BFA9]'}`}>
-                    Mati {hud.localDeaths ?? 0}/{hud.maxDeaths ?? 5}
+                  <span className={`font-mono-tab font-semibold ${(hud.localDeaths ?? 0) >= (hud.maxDeaths ?? 3) ? 'text-[#FF8A80]' : 'text-[#C9BFA9]'}`}>
+                    Mati {hud.localDeaths ?? 0}/{hud.maxDeaths ?? 3}
                   </span>
                 </div>
               )}
@@ -133,8 +133,8 @@ export function GameHUD({
               </div>
               <div className="flex items-center justify-between text-[8.5px] sm:text-[9.5px] leading-none mt-1">
                 <span className="inline-flex items-center gap-0.5">
-                  {Array.from({ length: hud.maxDeaths ?? 5 }).map((_, idx) => {
-                    const alive = idx < (hud.maxDeaths ?? 5) - (hud.partnerDeaths ?? 0);
+                  {Array.from({ length: hud.maxDeaths ?? 3 }).map((_, idx) => {
+                    const alive = idx < (hud.maxDeaths ?? 3) - (hud.partnerDeaths ?? 0);
                     return (
                       <Heart
                         key={idx}
@@ -144,7 +144,7 @@ export function GameHUD({
                   })}
                 </span>
                 <span className={`font-mono-tab font-semibold ${hud.partnerSpectating ? 'text-[#FF8A80]' : 'text-[#BAE6FD]'}`}>
-                  Mati {hud.partnerDeaths ?? 0}/{hud.maxDeaths ?? 5}
+                  Mati {hud.partnerDeaths ?? 0}/{hud.maxDeaths ?? 3}
                 </span>
               </div>
             </div>
@@ -355,7 +355,7 @@ export function GameHUD({
               <Eye className="w-4 h-4 text-[#FF8A80] shrink-0" />
               <div className="text-[11px] sm:text-xs leading-tight text-left">
                 <div className="font-bold text-[#FFABA3]">
-                  Batas Mati Tercapai ({hud.localDeaths ?? 5}/{hud.maxDeaths ?? 5}) · Mode Menonton
+                  Batas Mati Tercapai ({hud.localDeaths ?? 3}/{hud.maxDeaths ?? 3}) · Mode Menonton
                 </div>
                 <div className="text-[10px] text-[#E7DDC7]">
                   Menonton {hud.partnerName || 'Rekan'} · Bangkit otomatis saat misi selesai
@@ -370,7 +370,7 @@ export function GameHUD({
                   Bangkit dalam {Math.max(1, Math.ceil(hud.respawnTimer ?? 1))} detik...
                 </div>
                 <div className="text-[10px] text-[#E7DDC7]">
-                  Mati {hud.localDeaths ?? 0}/{hud.maxDeaths ?? 5} · Melanjutkan jumlah musuh rekan
+                  Mati {hud.localDeaths ?? 0}/{hud.maxDeaths ?? 3} · Melanjutkan jumlah musuh rekan
                 </div>
               </div>
             </div>

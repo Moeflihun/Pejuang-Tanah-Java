@@ -112,6 +112,9 @@ interface EnemyEntity {
   buffColor?: number;
   dmgBoost?: number;
   baseSpeed?: number;
+  baseMaxHp?: number;
+  baseDamage?: number;
+  enragedLevel?: number;
 }
 
 interface BossElementConfig {
@@ -264,6 +267,7 @@ interface PostWaveState {
   bossesToSpawn: number;
   bossesSpawned: number;
   bossesAlive: number;
+  bossesDefeated: number;
   maxActiveGuards: number;
   spawnTimer: number;
   totalEntities: number;
@@ -594,6 +598,7 @@ export class PejuangEngine {
         bossesToSpawn: bossCount,
         bossesSpawned: 0,
         bossesAlive: 0,
+        bossesDefeated: 0,
         maxActiveGuards,
         spawnTimer: 0,
         totalEntities: totalGuards + bossCount,
@@ -728,7 +733,11 @@ export class PejuangEngine {
     const baseInterval = variant === 'elite' ? 1.05 : variant === 'ranged' ? 1.25 : 1.1;
     const isShooter = variant === 'ranged';
 
-    const guardHp = Math.max(20, Math.round(baseHp * postMult * (this.globalConfig.enemyHpMultiplier ?? 1)));
+    const guardBaseHp = Math.max(20, Math.round(baseHp * postMult * (this.globalConfig.enemyHpMultiplier ?? 1)));
+    const guardBaseDmg = Math.round(baseDmg * (0.85 + postNumber * 0.08) * stageMult);
+    const enrage = this.getPostEnrageMultipliers(postNumber);
+    const guardHp = Math.max(20, Math.round(guardBaseHp * enrage.hpMult));
+    const guardDmg = Math.max(1, Math.round(guardBaseDmg * enrage.dmgMult));
     const entity: EnemyEntity = {
       id: enemyId,
       postNumber,
@@ -743,7 +752,10 @@ export class PejuangEngine {
       maxShield: 0,
       shieldRegenTimer: 0,
       shieldFlash: 0,
-      damage: Math.round(baseDmg * (0.85 + postNumber * 0.08) * stageMult),
+      damage: guardDmg,
+      baseMaxHp: guardBaseHp,
+      baseDamage: guardBaseDmg,
+      enragedLevel: enrage.level,
       speed: baseSpd * speedBoost,
       radius: variant === 'elite' ? 1.08 : 0.9,
       attackCooldown: 0.35 + rng() * 0.65,
@@ -790,6 +802,7 @@ export class PejuangEngine {
       const enemyId = this.isCoopOnline ? postNumber * 1000 + 900 + bIdx : this.nextEnemyId++;
       if (this.isCoopOnline && this.remoteKilledIds.has(enemyId)) {
         wave.defeatedEntities += 1;
+        wave.bossesDefeated += 1;
         this.defeatedEnemiesAll += 1;
         continue;
       }
@@ -1028,7 +1041,7 @@ export class PejuangEngine {
     this.isSpectating = false;
     this.respawnTimer = 0;
     this.phase = 'game_over';
-    this.showBanner('Keduanya Tumbang (5/5)', 'Misi gagal · ulangi kembali', 3.0);
+    this.showBanner(`Keduanya Tumbang (${COOP_MAX_DEATHS}/${COOP_MAX_DEATHS})`, 'Misi gagal · ulangi kembali', 3.0);
     sfx.stopHeroMusic();
     sfx.defeat();
     this.emitHud();
@@ -1442,7 +1455,11 @@ export class PejuangEngine {
         if (this.localDeaths >= COOP_MAX_DEATHS) {
           this.triggerCoopMissionFail(false);
         } else {
-          this.showBanner(`${pName} Kehabisan Nyawa (5/5)`, 'Selesaikan misi agar bisa bangkit!', 2.5);
+          this.showBanner(
+            `${pName} Kehabisan Nyawa (${COOP_MAX_DEATHS}/${COOP_MAX_DEATHS})`,
+            'Selesaikan misi agar bisa bangkit!',
+            2.5,
+          );
         }
       } else {
         this.partnerDeadTemp = true;
@@ -1452,7 +1469,7 @@ export class PejuangEngine {
           this.bothDeadPending = true;
           this.showBanner('Keduanya Tumbang!', `Bangkit bersama di Pos ${this.lastDeathPost}...`, 2.0);
         } else {
-          this.showBanner(`${pName} Gugur (${this.partnerDeaths}/5)`, 'Segera bangkit di dekatmu', 1.8);
+          this.showBanner(`${pName} Gugur (${this.partnerDeaths}/${COOP_MAX_DEATHS})`, 'Segera bangkit di dekatmu', 1.8);
         }
       }
       this.emitHud();
@@ -1782,10 +1799,12 @@ export class PejuangEngine {
     this.score += e.kind === 'boss' ? 1600 : e.kind === 'mini_boss' ? 750 : e.kind === 'elite' ? 240 : 120;
     this.defeatedEnemiesAll += 1;
     const wave = this.postWaves.get(e.postNumber);
+    const isBoss = e.kind === 'boss' || e.kind === 'mini_boss';
     if (wave) {
       wave.defeatedEntities += 1;
-      if (e.kind === 'boss' || e.kind === 'mini_boss') {
+      if (isBoss) {
         wave.bossesAlive = Math.max(0, wave.bossesAlive - 1);
+        wave.bossesDefeated += 1;
       }
     }
 
@@ -1798,15 +1817,72 @@ export class PejuangEngine {
     }
     this.enemies = this.enemies.filter((x) => x.id !== e.id);
 
-    if (e.kind === 'boss' || e.kind === 'mini_boss') {
+    if (isBoss) {
+      this.applyEnrageToPostGuards(e.postNumber);
+      const remainingGuards =
+        (wave?.remainingGuards ?? 0) +
+        this.enemies.filter(
+          (x) => x.postNumber === e.postNumber && x.kind !== 'boss' && x.kind !== 'mini_boss',
+        ).length;
       this.hitstop = Math.max(this.hitstop, fromRemote ? 0.04 : 0.085);
       this.shakeAmp = Math.max(this.shakeAmp, fromRemote ? 0.4 : 0.72);
-      this.showBanner('Raja Tumbang!', '', 1.3);
+      if (remainingGuards > 0) {
+        const { dmgMult, hpMult } = this.getPostEnrageMultipliers(e.postNumber);
+        const atkPct = Math.round((dmgMult - 1) * 100);
+        const hpPct = Math.round((hpMult - 1) * 100);
+        this.showBanner(
+          'Raja Tumbang! Prajurit Murka!',
+          `Serangan +${atkPct}% · Daya tahan +${hpPct}%`,
+          2.2,
+        );
+      } else {
+        this.showBanner('Raja Tumbang!', '', 1.3);
+      }
     }
 
     // Check if current post is 100% cleared (no active enemies + no remaining wave reinforcements!)
     if (this.getRemainingForPost(this.currentPost) === 0) {
       this.onPostCleared(this.currentPost);
+    }
+  }
+
+  private getPostEnrageMultipliers(postNumber: number): {
+    level: number;
+    dmgMult: number;
+    hpMult: number;
+  } {
+    const wave = this.postWaves.get(postNumber);
+    const level = wave?.bossesDefeated ?? 0;
+    if (level <= 0) return { level: 0, dmgMult: 1, hpMult: 1 };
+    const isCoopWave = (wave?.bossesToSpawn ?? 1) > 1;
+    // Solo (1 boss/post): +35% attack & +40% durability once boss dies.
+    // Online 2P (2 bosses/post): +25% attack & +30% durability per boss defeated (stacks up to +50% / +60%).
+    const dmgStep = isCoopWave ? 0.25 : 0.35;
+    const hpStep = isCoopWave ? 0.3 : 0.4;
+    return {
+      level,
+      dmgMult: 1 + level * dmgStep,
+      hpMult: 1 + level * hpStep,
+    };
+  }
+
+  private applyEnrageToPostGuards(postNumber: number): void {
+    const enrage = this.getPostEnrageMultipliers(postNumber);
+    if (enrage.level <= 0) return;
+    for (const g of this.enemies) {
+      if (g.postNumber !== postNumber) continue;
+      if (g.kind === 'boss' || g.kind === 'mini_boss') continue;
+      if ((g.enragedLevel ?? 0) >= enrage.level) continue;
+      const baseHp = g.baseMaxHp ?? g.maxHp;
+      const baseDmg = g.baseDamage ?? g.damage;
+      const newMaxHp = Math.max(g.maxHp, Math.round(baseHp * enrage.hpMult));
+      const hpBonus = newMaxHp - g.maxHp;
+      g.maxHp = newMaxHp;
+      g.hp = Math.min(newMaxHp, g.hp + hpBonus);
+      g.damage = Math.max(g.damage, Math.round(baseDmg * enrage.dmgMult));
+      g.enragedLevel = enrage.level;
+      this.spawnRing(g.pos, enrage.level >= 2 ? 0xff1e00 : 0xff5722, 0.5, 2.8, 0.45);
+      this.spawnParticles(g.pos, 0xff4500, 6, 6, 0.9, 6);
     }
   }
 
@@ -1863,7 +1939,7 @@ export class PejuangEngine {
         return;
       }
 
-      // Online 2P Co-op: 5-death limit, respawn at living partner or last post on simultaneous death
+      // Online 2P Co-op: 3-death limit, respawn at living partner or last post on simultaneous death
       this.localDeaths = Math.min(COOP_MAX_DEATHS, this.localDeaths + 1);
       this.lastDeathPost = this.currentPost;
       this.keys.clear();
@@ -1898,7 +1974,7 @@ export class PejuangEngine {
           this.triggerCoopMissionFail(true);
         } else {
           const pName = this.partnerState?.name || 'Rekan';
-          this.showBanner('Nyawa Habis (5/5)!', `Menonton ${pName}...`, 3.0);
+          this.showBanner(`Nyawa Habis (${COOP_MAX_DEATHS}/${COOP_MAX_DEATHS})!`, `Menonton ${pName}...`, 3.0);
           sfx.defeat();
           this.emitHud();
         }
@@ -3638,6 +3714,9 @@ export class PejuangEngine {
 
       const buffActive = isBoss && (e.buffTimer ?? 0) > 0;
       const buffPulse = buffActive ? 0.22 + Math.sin(this.clockTime * 10 + e.id) * 0.14 : 0;
+      const enragedLevel = !isBoss ? (e.enragedLevel ?? 0) : 0;
+      const enragedPulse =
+        enragedLevel > 0 ? 0.18 + Math.min(0.14, (enragedLevel - 1) * 0.08) + Math.sin(this.clockTime * 9 + e.id) * 0.08 : 0;
       e.model.hitMeshes.forEach((m) => {
         const mat = m.material as THREE.MeshStandardMaterial;
         if (e.hitFlash > 0) {
@@ -3649,6 +3728,9 @@ export class PejuangEngine {
         } else if (buffActive) {
           mat.emissive.setHex(e.buffColor ?? 0xff5722);
           mat.emissiveIntensity = buffPulse;
+        } else if (enragedLevel > 0) {
+          mat.emissive.setHex(enragedLevel >= 2 ? 0xff1e00 : 0xff4500);
+          mat.emissiveIntensity = enragedPulse;
         } else {
           mat.emissive.setHex(0x000000);
           mat.emissiveIntensity = 0;

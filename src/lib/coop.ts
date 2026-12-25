@@ -500,7 +500,7 @@ function normalizeRoom(code: string, d: Partial<CoopRoom>): CoopRoom {
 // ---------------------------------------------------------------------------
 
 export const COOP_SYNC_PREFIX = '§PTJ§';
-export const COOP_MAX_DEATHS = 5;
+export const COOP_MAX_DEATHS = 3;
 
 export type CoopSyncPacket =
   | { kind: 'dmg'; entries: Array<{ id: number; dmg: number; heavy?: boolean }> }

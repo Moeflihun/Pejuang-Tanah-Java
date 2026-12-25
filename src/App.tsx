@@ -808,7 +808,7 @@ export default function App() {
               elapsed={endStats.elapsed}
               subtitle={
                 hud.coopMode && hud.coopAllDead
-                  ? 'Kedua pemain telah mati 5/5 kali. Misi harus diulang dari awal.'
+                  ? `Kedua pemain telah mati ${hud.maxDeaths ?? 3}/${hud.maxDeaths ?? 3} kali. Misi harus diulang dari awal.`
                   : undefined
               }
               retryLabel={hud.coopMode ? 'Ulangi Misi Bersama' : 'Coba Lagi'}
