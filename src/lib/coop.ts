@@ -511,7 +511,8 @@ export type CoopSyncPacket =
   | { kind: 'respawn'; postNumber: number }
   | { kind: 'clear'; score: number; elapsed: number; isFinalStage: boolean }
   | { kind: 'fail' }
-  | { kind: 'restart' };
+  | { kind: 'restart' }
+  | { kind: 'leave' };
 
 export function hashCoopSeed(roomCode: string, a = 0, b = 0): number {
   let h = 2166136261 >>> 0;
@@ -590,6 +591,8 @@ export function serializeCoopSyncPacket(packet: CoopSyncPacket): string[] {
     chunks.push(`${COOP_SYNC_PREFIX}F`);
   } else if (packet.kind === 'restart') {
     chunks.push(`${COOP_SYNC_PREFIX}N`);
+  } else if (packet.kind === 'leave') {
+    chunks.push(`${COOP_SYNC_PREFIX}L`);
   }
   return chunks.filter((c) => c.length <= 200);
 }
@@ -666,6 +669,7 @@ export function parseCoopSyncPacket(text: string): CoopSyncPacket | null {
   }
   if (body === 'F') return { kind: 'fail' };
   if (body === 'N') return { kind: 'restart' };
+  if (body === 'L') return { kind: 'leave' };
   return null;
 }
 

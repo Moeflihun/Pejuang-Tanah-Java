@@ -124,6 +124,7 @@ export default function App() {
   const [activeCoop, setActiveCoop] = useState<ActiveCoopSession | null>(null);
   const [lobbyCommsIdentity, setLobbyCommsIdentity] = useState<CoopCommsIdentity | null>(null);
   const [inGameChatOpen, setInGameChatOpen] = useState(false);
+  const [coopExitNotice, setCoopExitNotice] = useState<string | null>(null);
   const [hadithHistoryOpen, setHadithHistoryOpen] = useState(false);
   const [hadithGatePost, setHadithGatePost] = useState<number | null>(null);
   const [trialExpiredOpen, setTrialExpiredOpen] = useState(false);
@@ -134,6 +135,8 @@ export default function App() {
   const engineRef = useRef<PejuangEngine | null>(null);
   const activeCoopRef = useRef<ActiveCoopSession | null>(null);
   const coopRoomRef = useRef<CoopRoom | null>(null);
+  const localLeavingRef = useRef<boolean>(false);
+  const sawPartnerRef = useRef<boolean>(false);
   const selectedCharIdRef = useRef<string>(selectedChar.id);
   activeCoopRef.current = activeCoop;
   selectedCharIdRef.current = selectedChar.id;
@@ -379,42 +382,97 @@ export default function App() {
     };
   }, [screen, selectedChar, activeMission, runKey]);
 
-  // Real-time online 2-player partner sync + automatic stale/ghost cleanup
+  // Auto-dismiss partner exit notification after 6 seconds
+  useEffect(() => {
+    if (!coopExitNotice) return;
+    const t = window.setTimeout(() => setCoopExitNotice(null), 6000);
+    return () => window.clearTimeout(t);
+  }, [coopExitNotice]);
+
+  // Real-time online 2-player partner sync + automatic mutual exit if either player leaves
   useEffect(() => {
     if (screen !== 'playing' || !activeCoop) {
+      sawPartnerRef.current = false;
       engineRef.current?.setPartnerState(null);
       return;
     }
+    localLeavingRef.current = false;
+    sawPartnerRef.current = false;
+
+    let exited = false;
+    const forceExitOnPartnerLeave = (partnerName?: string) => {
+      if (exited || localLeavingRef.current) return;
+      exited = true;
+      const session = activeCoopRef.current;
+      if (session) {
+        void deleteCoopPlayerState(session.roomCode, session.role);
+      }
+      sfx.stopHeroMusic();
+      clearCoopCache();
+      coopRoomRef.current = null;
+      activeCoopRef.current = null;
+      engineRef.current?.setPartnerState(null);
+      setActiveCoop(null);
+      setLobbyCommsIdentity(null);
+      setInGameChatOpen(false);
+      setHadithGatePost(null);
+      setScreen('roster');
+      setCoopExitNotice(
+        `${partnerName || session?.partnerName || 'Rekan'} keluar dari permainan online. Kamu juga otomatis keluar dari misi.`,
+      );
+    };
+
     const partnerRole = activeCoop.role === 'host' ? 'guest' : 'host';
     const unsubPartner = subscribeCoopPartner(activeCoop.roomCode, partnerRole, (st) => {
-      engineRef.current?.setPartnerState(st);
+      if (st) {
+        sawPartnerRef.current = true;
+        engineRef.current?.setPartnerState(st);
+      } else {
+        engineRef.current?.setPartnerState(null);
+        if (sawPartnerRef.current) {
+          forceExitOnPartnerLeave(activeCoop.partnerName);
+        }
+      }
     });
     const unsubSync = subscribeCoopSyncPackets(
       activeCoop.roomCode,
       activeCoop.playerId,
       (packet) => {
+        if (packet.kind === 'leave') {
+          forceExitOnPartnerLeave(activeCoop.partnerName);
+          return;
+        }
         engineRef.current?.applyCoopSyncPacket(packet);
       },
     );
     const unsubRoom = subscribeCoopRoom(activeCoop.roomCode, (live) => {
       if (!live || live.status === 'ended') {
-        coopRoomRef.current = null;
-        engineRef.current?.setPartnerState(null);
-        setActiveCoop(null);
-        setInGameChatOpen(false);
-        clearCoopCache();
+        forceExitOnPartnerLeave(activeCoop.partnerName);
         return;
       }
       if (activeCoop.role === 'host' && !live.guestId) {
-        engineRef.current?.setPartnerState(null);
+        forceExitOnPartnerLeave(activeCoop.partnerName);
+        return;
       }
       coopRoomRef.current = live;
     });
 
     const handleUnload = () => {
       const session = activeCoopRef.current;
+      const room = coopRoomRef.current;
       if (session) {
+        localLeavingRef.current = true;
+        void pushCoopSyncPacket(
+          session.roomCode,
+          session.role,
+          session.playerId,
+          session.playerName,
+          { kind: 'leave' },
+        );
         void deleteCoopPlayerState(session.roomCode, session.role);
+        if (room) {
+          void leaveCoopRoom(room, session.role);
+        }
         clearCoopCache();
       }
     };
@@ -533,6 +591,14 @@ export default function App() {
     const session = activeCoopRef.current;
     const room = coopRoomRef.current;
     if (session) {
+      localLeavingRef.current = true;
+      void pushCoopSyncPacket(
+        session.roomCode,
+        session.role,
+        session.playerId,
+        session.playerName,
+        { kind: 'leave' },
+      );
       void deleteCoopPlayerState(session.roomCode, session.role);
       if (room) {
         void leaveCoopRoom(room, session.role);
@@ -540,6 +606,7 @@ export default function App() {
     }
     clearCoopCache();
     coopRoomRef.current = null;
+    activeCoopRef.current = null;
     setActiveCoop(null);
     setLobbyCommsIdentity(null);
     setInGameChatOpen(false);
@@ -569,6 +636,9 @@ export default function App() {
     const myHeroId = session.role === 'host' ? room.hostCharId : room.guestCharId;
     const myHero = getCharacterById(myHeroId || room.characterId);
 
+    localLeavingRef.current = false;
+    sawPartnerRef.current = false;
+    setCoopExitNotice(null);
     setCoopModalOpen(false);
     setInGameChatOpen(false);
     setActiveCoop(session);
@@ -893,6 +963,20 @@ export default function App() {
           }}
           onStartCoopMatch={handleStartCoopMatch}
         />
+      )}
+
+      {/* Non-blocking notice when remaining player is auto-exited after partner leaves online 2P */}
+      {coopExitNotice && (
+        <div className="fixed top-4 left-1/2 -translate-x-1/2 z-[120] max-w-[92vw] px-4 py-2.5 rounded-xl bg-[#0F0D0C]/94 border border-[#F0C96F]/70 shadow-2xl flex items-center gap-3">
+          <span className="text-xs sm:text-sm font-medium text-[#F5EFE2]">{coopExitNotice}</span>
+          <button
+            type="button"
+            onClick={() => setCoopExitNotice(null)}
+            className="shrink-0 px-2.5 py-1 rounded-lg bg-[#D4A243] text-[#140F0B] text-xs font-bold hover:bg-[#F0C96F] transition-colors"
+          >
+            OK
+          </button>
+        </div>
       )}
 
       {/* Persistent hidden audio output for WebRTC 2-player voice calls */}
