@@ -36,6 +36,8 @@ export const DEFAULT_PROGRESS: GameProgress = {
   accessGranted: false,
   adminTestMode: false,
   completedStages: {},
+  unlockedWeaponTiers: {},
+  equippedWeaponTiers: {},
   bestScores: {},
   bestTimes: {},
   lastCharacterId: 'raden-agni',
@@ -74,6 +76,18 @@ function safeWrite(key: string, value: unknown): void {
   }
 }
 
+function deriveWeaponTierFromStages(stages: number[] | undefined, storedTier: number | undefined): number {
+  let maxTier = typeof storedTier === 'number' && Number.isFinite(storedTier) ? storedTier : 0;
+  if (Array.isArray(stages)) {
+    for (const s of stages) {
+      if (s >= 1 && s <= 4 && s > maxTier) {
+        maxTier = s;
+      }
+    }
+  }
+  return Math.max(0, Math.min(4, Math.round(maxTier)));
+}
+
 export const storage = {
   getProgress(): GameProgress {
     const saved = safeRead<Partial<GameProgress>>(KEYS.progress, {});
@@ -83,10 +97,26 @@ export const storage = {
         : TRIAL_DURATION_SEC;
     const trialExhausted = Boolean(saved.trialExhausted) || rawRem <= 0;
     const trialActive = !trialExhausted && Boolean(saved.trialActive);
+    const completedStages = saved.completedStages ?? {};
+    const unlockedWeaponTiers: Record<string, number> = { ...(saved.unlockedWeaponTiers ?? {}) };
+    const equippedWeaponTiers: Record<string, number> = { ...(saved.equippedWeaponTiers ?? {}) };
+
+    for (const charId of Object.keys(completedStages)) {
+      const derived = deriveWeaponTierFromStages(completedStages[charId], unlockedWeaponTiers[charId]);
+      if (derived > 0) {
+        unlockedWeaponTiers[charId] = derived;
+        if (equippedWeaponTiers[charId] === undefined) {
+          equippedWeaponTiers[charId] = derived;
+        }
+      }
+    }
+
     return {
       ...DEFAULT_PROGRESS,
       ...saved,
-      completedStages: saved.completedStages ?? {},
+      completedStages,
+      unlockedWeaponTiers,
+      equippedWeaponTiers,
       bestScores: saved.bestScores ?? {},
       bestTimes: saved.bestTimes ?? {},
       graphicsQuality: saved.graphicsQuality ?? 'seimbang',
@@ -99,6 +129,40 @@ export const storage = {
 
   saveProgress(next: GameProgress): void {
     safeWrite(KEYS.progress, next);
+  },
+
+  getUnlockedWeaponTier(charId: string, progress: GameProgress): number {
+    const isTrial =
+      !progress.accessGranted &&
+      progress.trialActive &&
+      !progress.trialExhausted &&
+      progress.trialRemainingSec > 0;
+    if (progress.adminTestMode || isTrial) return 4;
+    return deriveWeaponTierFromStages(
+      progress.completedStages[charId],
+      progress.unlockedWeaponTiers?.[charId],
+    );
+  },
+
+  getEquippedWeaponTier(charId: string, progress: GameProgress): number {
+    const maxUnlocked = this.getUnlockedWeaponTier(charId, progress);
+    const stored = progress.equippedWeaponTiers?.[charId];
+    if (typeof stored === 'number' && Number.isFinite(stored)) {
+      return Math.max(0, Math.min(maxUnlocked, Math.round(stored)));
+    }
+    return deriveWeaponTierFromStages(
+      progress.completedStages[charId],
+      progress.unlockedWeaponTiers?.[charId],
+    );
+  },
+
+  equipWeaponTier(charId: string, tier: number): GameProgress {
+    const p = this.getProgress();
+    const maxUnlocked = this.getUnlockedWeaponTier(charId, p);
+    const clamped = Math.max(0, Math.min(maxUnlocked, Math.round(tier)));
+    p.equippedWeaponTiers = { ...(p.equippedWeaponTiers ?? {}), [charId]: clamped };
+    this.saveProgress(p);
+    return p;
   },
 
   saveGraphicsPrefs(graphicsQuality?: GameProgress['graphicsQuality'], cameraZoom?: number): GameProgress {
@@ -121,6 +185,18 @@ export const storage = {
     const list = new Set(p.completedStages[charId] ?? []);
     list.add(stage);
     p.completedStages[charId] = Array.from(list).sort((a, b) => a - b);
+
+    // Completing Missions 1..4 unlocks & auto-equips Weapon Upgrade Tiers 1..4
+    if (stage >= 1 && stage <= 4) {
+      const prevMax = p.unlockedWeaponTiers?.[charId] ?? 0;
+      const nextMax = Math.max(prevMax, stage);
+      p.unlockedWeaponTiers = { ...(p.unlockedWeaponTiers ?? {}), [charId]: nextMax };
+      // Auto-equip the newly unlocked weapon tier so the next mission benefits immediately
+      if (stage > prevMax || (p.equippedWeaponTiers?.[charId] ?? 0) < stage) {
+        p.equippedWeaponTiers = { ...(p.equippedWeaponTiers ?? {}), [charId]: stage };
+      }
+    }
+
     p.bestScores[charId] = Math.max(p.bestScores[charId] ?? 0, Math.round(score));
     if (elapsedSeconds && stage === 5) {
       const prev = p.bestTimes[charId];

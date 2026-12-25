@@ -16,6 +16,14 @@ import { DEFAULT_GLOBAL_CONFIG } from '../lib/cloudSync';
 import { resolveCharacterSkill } from '../lib/skillConfig';
 import { getCharacterById } from '../data/characters';
 import {
+  clampWeaponTier,
+  getBeastArchetypeForPost,
+  getBeastCompanionCountForPost,
+  getStageEnemyDmgMult,
+  getStageEnemyHpMult,
+  getWeaponForTier,
+} from '../data/weapons';
+import {
   COOP_MAX_DEATHS,
   STALE_PARTNER_MS,
   createSeededRng,
@@ -46,10 +54,12 @@ import {
 import { WeatherSystem } from './weather';
 import { createSkyDomeTexture } from './textures';
 import {
+  createBeastModel,
   createBossModel,
   createGuardModel,
   createHeroModel,
   createScrollModel,
+  setHeroWeaponTier,
   type ArticulatedFighter,
 } from './models';
 
@@ -78,7 +88,7 @@ export interface EngineCallbacks {
 interface EnemyEntity {
   id: number;
   postNumber: number; // 1..10
-  kind: 'melee' | 'ranged' | 'elite' | 'mini_boss' | 'boss';
+  kind: 'melee' | 'ranged' | 'elite' | 'beast' | 'mini_boss' | 'boss';
   model: ArticulatedFighter;
   pos: THREE.Vector3;
   vel: THREE.Vector3;
@@ -271,6 +281,8 @@ interface PostWaveState {
   bossesSpawned: number;
   bossesAlive: number;
   bossesDefeated: number;
+  beastsToSpawn: number;
+  beastsSpawned: number;
   maxActiveGuards: number;
   spawnTimer: number;
   totalEntities: number;
@@ -360,6 +372,7 @@ export class PejuangEngine {
 
   // Player state
   private playerModel: ArticulatedFighter;
+  private weaponTier = 0;
   private pPos = new THREE.Vector3(0, 0, FIELD_SOUTH_Z - 6);
   private pVel = new THREE.Vector3();
   private pYaw = Math.PI;
@@ -425,6 +438,8 @@ export class PejuangEngine {
 
   private partnerModel: ArticulatedFighter | null = null;
   private partnerCharId = '';
+  private partnerWeaponTier = 0;
+  private coopWeaponSent = false;
   private partnerCharAccentHex = '#7DD3FC';
   private partnerState: CoopPlayerState | null = null;
   private partnerPos = new THREE.Vector3();
@@ -496,6 +511,7 @@ export class PejuangEngine {
     initialPrefs?: {
       graphicsQuality?: GraphicsQuality;
       cameraZoom?: number;
+      weaponTier?: number;
       globalConfig?: GlobalGameConfig;
       coop?: {
         roomCode: string;
@@ -508,6 +524,7 @@ export class PejuangEngine {
     this.character = character;
     this.mission = mission;
     this.callbacks = callbacks;
+    this.weaponTier = clampWeaponTier(initialPrefs?.weaponTier ?? 0);
     if (initialPrefs?.coop && initialPrefs.coop.roomCode.length === 6) {
       this.isCoopOnline = true;
       this.coopRoomCode = initialPrefs.coop.roomCode;
@@ -568,7 +585,7 @@ export class PejuangEngine {
     this.pMaxChakra = 100;
     this.pChakra = 90;
 
-    this.playerModel = createHeroModel(character);
+    this.playerModel = createHeroModel(character, this.weaponTier);
     this.playerModel.root.position.copy(this.pPos);
     this.playerModel.root.rotation.y = this.pYaw;
     this.scene.add(this.playerModel.root);
@@ -586,12 +603,13 @@ export class PejuangEngine {
     this.scene.add(this.slashArc);
 
     // Initialize wave quotas for all 10 posts
-    // Online 2P co-op doubles EVERY post's guards AND Raja/Bosses so both players fight a 2x shared army!
+    // Online 2P co-op doubles EVERY post's guards, bosses, AND fierce beast companions!
     const coopMult = this.isCoopOnline ? 2 : 1;
     for (let p = 1; p <= POST_COUNT; p++) {
       const baseGuards = 18 + (p - 1) * 3; // Solo Pos 1: 18 -> Pos 10: 45 (+1 Boss)
       const totalGuards = baseGuards * coopMult; // 2P Pos 1: 36 -> Pos 10: 90 (+2 Bosses!)
       const bossCount = coopMult;
+      const beastCount = getBeastCompanionCountForPost(this.mission.stage, p) * coopMult;
       const baseMaxActive = Math.min(11, 7 + Math.floor(p / 2));
       const maxActiveGuards = this.isCoopOnline
         ? Math.min(this.isSoftwareGl ? 10 : 16, baseMaxActive * 2)
@@ -603,15 +621,17 @@ export class PejuangEngine {
         bossesSpawned: 0,
         bossesAlive: 0,
         bossesDefeated: 0,
+        beastsToSpawn: beastCount,
+        beastsSpawned: 0,
         maxActiveGuards,
         spawnTimer: 0,
-        totalEntities: totalGuards + bossCount,
+        totalEntities: totalGuards + bossCount + beastCount,
         defeatedEntities: 0,
       });
-      this.totalEnemiesAllPosts += totalGuards + bossCount;
+      this.totalEnemiesAllPosts += totalGuards + bossCount + beastCount;
     }
 
-    // Activate Pos 1 immediately (spawn initial wave + Pos 1 Raja(s))
+    // Activate Pos 1 immediately (spawn initial wave + Pos 1 Raja(s) + Beast Companions if M2+)
     this.populatePost(1, true);
     // Pre-stage visual vanguard inside locked Pos 2 behind the gate
     const p2z = getPostCenterZ(2);
@@ -619,6 +639,7 @@ export class PejuangEngine {
     this.spawnSingleGuard(2, 'melee', p2cx - 6, p2z + 8);
     this.spawnSingleGuard(2, 'ranged', p2cx + 6, p2z + 8);
     this.spawnPostRaja(2);
+    this.spawnPostBeasts(2);
 
     this.showBanner(
       this.isCoopOnline ? `M${this.mission.stage} · 2P Online` : `M${this.mission.stage}: ${this.mission.title}`,
@@ -702,8 +723,9 @@ export class PejuangEngine {
     const variant = customVariant ?? this.pickGuardVariant(postNumber, rng);
 
     const centerZ = getPostCenterZ(postNumber);
-    const stageMult = 1 + (this.mission.stage - 1) * 0.14;
-    const postMult = (0.85 + (postNumber - 1) * 0.16) * stageMult;
+    const stageHpMult = getStageEnemyHpMult(this.mission.stage);
+    const stageDmgMult = getStageEnemyDmgMult(this.mission.stage);
+    const postMult = (0.85 + (postNumber - 1) * 0.16) * stageHpMult;
     const speedBoost = 1 + (postNumber - 1) * 0.04;
     const cdScale = Math.max(0.58, 1.0 - (postNumber - 1) * 0.04);
 
@@ -740,7 +762,7 @@ export class PejuangEngine {
     const isShooter = variant === 'ranged';
 
     const guardBaseHp = Math.max(20, Math.round(baseHp * postMult * (this.globalConfig.enemyHpMultiplier ?? 1)));
-    const guardBaseDmg = Math.round(baseDmg * (0.85 + postNumber * 0.08) * stageMult);
+    const guardBaseDmg = Math.round(baseDmg * (0.85 + postNumber * 0.08) * stageDmgMult);
     const enrage = this.getPostEnrageMultipliers(postNumber);
     const guardHp = Math.max(20, Math.round(guardBaseHp * enrage.hpMult));
     const guardDmg = Math.max(1, Math.round(guardBaseDmg * enrage.dmgMult));
@@ -822,7 +844,8 @@ export class PejuangEngine {
             BOSS_ELEMENT_ORDER.length
         ];
       const cfg = BOSS_ELEMENT_CONFIG[el];
-      const stageMult = 0.82 + (this.mission.stage - 1) * 0.14;
+      const stageHpMult = getStageEnemyHpMult(this.mission.stage);
+      const stageDmgMult = getStageEnemyDmgMult(this.mission.stage);
       const postScale = isFinal ? 1.0 : 0.52 + postNumber * 0.045;
       const modelDef: BossDefinition = {
         ...b,
@@ -863,7 +886,7 @@ export class PejuangEngine {
 
       const hp = Math.max(
         40,
-        Math.round(b.hpBase * 1.15 * postScale * stageMult * (this.globalConfig.enemyHpMultiplier ?? 1)),
+        Math.round(b.hpBase * 1.15 * postScale * stageHpMult * (this.globalConfig.enemyHpMultiplier ?? 1)),
       );
       const maxShield = Math.max(
         0,
@@ -891,7 +914,7 @@ export class PejuangEngine {
         maxShield,
         shieldRegenTimer: 0,
         shieldFlash: 0,
-        damage: Math.round(b.damage * (isFinal ? 0.95 : 0.58 + postNumber * 0.04) * stageMult),
+        damage: Math.round(b.damage * (isFinal ? 0.95 : 0.58 + postNumber * 0.04) * stageDmgMult),
         speed: baseSpeed,
         baseSpeed,
         radius: isFinal ? 1.72 : 1.32,
@@ -930,11 +953,120 @@ export class PejuangEngine {
     }
   }
 
+  private spawnPostBeasts(postNumber: number): void {
+    const wave = this.postWaves.get(postNumber);
+    if (!wave || wave.beastsToSpawn <= 0) return;
+
+    while (wave.beastsSpawned < wave.beastsToSpawn) {
+      const bIdx = wave.beastsSpawned;
+      wave.beastsSpawned += 1;
+
+      const enemyId = this.isCoopOnline ? postNumber * 1000 + 800 + bIdx : this.nextEnemyId++;
+      if (this.isCoopOnline && this.remoteKilledIds.has(enemyId)) {
+        wave.defeatedEntities += 1;
+        this.defeatedEnemiesAll += 1;
+        continue;
+      }
+
+      const species = getBeastArchetypeForPost(this.mission.stage, this.missionHero.order, postNumber, bIdx);
+      const model = createBeastModel(species);
+      const bz = getPostCenterZ(postNumber) - 4.0 + (bIdx % 2 === 0 ? -1.4 : 1.4);
+      const sideSign = bIdx % 2 === 0 ? -1 : 1;
+      const sideDist = 3.8 + Math.floor(bIdx / 2) * 2.6;
+      const bounds = getWorldXBoundsAtZ(bz);
+      const bx = THREE.MathUtils.clamp(getPathCenterX(bz) + sideSign * sideDist, bounds.minX + 2.4, bounds.maxX - 2.4);
+      const by = getGroundHeightAt(bx, bz);
+      const pos = new THREE.Vector3(bx, by, bz);
+      resolveTerrainObstacleCollision(pos, 1.15, false);
+      pos.y = getGroundHeightAt(pos.x, pos.z);
+      model.root.position.copy(pos);
+      this.scene.add(model.root);
+
+      const telegraphRing = new THREE.Mesh(
+        new THREE.RingGeometry(0.35, 3.0, 22),
+        new THREE.MeshBasicMaterial({
+          color: species.accentColor,
+          transparent: true,
+          opacity: 0,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        }),
+      );
+      telegraphRing.rotation.x = -Math.PI / 2;
+      telegraphRing.position.y = by + 0.08;
+      this.scene.add(telegraphRing);
+
+      const stageHpMult = getStageEnemyHpMult(this.mission.stage);
+      const stageDmgMult = getStageEnemyDmgMult(this.mission.stage);
+      const beastBaseHp = Math.max(
+        45,
+        Math.round(
+          255 *
+            species.hpFactor *
+            (0.88 + (postNumber - 1) * 0.14) *
+            stageHpMult *
+            (this.globalConfig.enemyHpMultiplier ?? 1),
+        ),
+      );
+      const beastBaseDmg = Math.max(
+        8,
+        Math.round(16 * species.dmgFactor * (0.86 + postNumber * 0.08) * stageDmgMult),
+      );
+      const enrage = this.getPostEnrageMultipliers(postNumber);
+      const beastHp = Math.max(45, Math.round(beastBaseHp * enrage.hpMult));
+      const beastDmg = Math.max(8, Math.round(beastBaseDmg * enrage.dmgMult));
+
+      const beast: EnemyEntity = {
+        id: enemyId,
+        postNumber,
+        kind: 'beast',
+        model,
+        pos,
+        vel: new THREE.Vector3(),
+        yaw: 0,
+        hp: beastHp,
+        maxHp: beastHp,
+        shield: 0,
+        maxShield: 0,
+        shieldRegenTimer: 0,
+        shieldFlash: 0,
+        damage: beastDmg,
+        baseMaxHp: beastBaseHp,
+        baseDamage: beastBaseDmg,
+        enragedLevel: enrage.level,
+        speed: species.speedBase + postNumber * 0.09,
+        radius: 1.15 * species.scale,
+        attackCooldown: 0.5 + bIdx * 0.35,
+        attackInterval: Math.max(0.88, 1.35 - postNumber * 0.03),
+        shotCooldown: 99,
+        shotInterval: 99,
+        shotCount: 0,
+        flankAngle: sideSign * 0.72 + bIdx * 0.35,
+        state: 'chase',
+        stateTimer: 0,
+        hitFlash: 0,
+        snareTimer: 0,
+        telegraphRing,
+        telegraphTarget: pos.clone(),
+        name: `${species.name} Pos ${postNumber}`,
+        title: 'Hewan Buas Pendamping Bos',
+        attackName: species.attackName,
+      };
+      this.enemies.push(beast);
+
+      const debt = this.remoteDamageDebt.get(enemyId);
+      if (debt) {
+        this.remoteDamageDebt.delete(enemyId);
+        this.damageEnemy(beast, debt.dmg, debt.heavy ? 10 : 5, this.partnerPos, debt.heavy, { fromRemote: true });
+      }
+    }
+  }
+
   private populatePost(postNumber: number, withRaja: boolean): void {
     const wave = this.postWaves.get(postNumber);
     if (!wave) return;
     const activeGuards = this.enemies.filter(
-      (e) => e.postNumber === postNumber && e.kind !== 'boss' && e.kind !== 'mini_boss',
+      (e) => e.postNumber === postNumber && e.kind !== 'boss' && e.kind !== 'mini_boss' && e.kind !== 'beast',
     ).length;
     const slots = Math.max(0, wave.maxActiveGuards - activeGuards);
     const toSpawn = Math.min(slots, wave.remainingGuards);
@@ -943,6 +1075,9 @@ export class PejuangEngine {
     }
     if (withRaja && wave.bossesSpawned < wave.bossesToSpawn) {
       this.spawnPostRaja(postNumber);
+    }
+    if (withRaja && wave.beastsSpawned < wave.beastsToSpawn) {
+      this.spawnPostBeasts(postNumber);
     }
   }
 
@@ -1009,6 +1144,7 @@ export class PejuangEngine {
         wave.remainingGuards = 0;
         wave.bossesSpawned = wave.bossesToSpawn;
         wave.bossesAlive = 0;
+        wave.beastsSpawned = wave.beastsToSpawn;
       }
     }
 
@@ -1022,6 +1158,7 @@ export class PejuangEngine {
       this.spawnSingleGuard(clampedTarget + 1, 'melee', ncx - 7, nz + 9);
       this.spawnSingleGuard(clampedTarget + 1, 'ranged', ncx + 7, nz + 9);
       this.spawnPostRaja(clampedTarget + 1);
+      this.spawnPostBeasts(clampedTarget + 1);
     }
     sfx.setMusicIntensity(this.currentPost === POST_COUNT ? 'boss' : 'battle');
   }
@@ -1143,6 +1280,7 @@ export class PejuangEngine {
         this.spawnSingleGuard(nextPost + 1, 'melee', ncx - 7, nz + 9);
         this.spawnSingleGuard(nextPost + 1, 'ranged', ncx + 7, nz + 9);
         this.spawnPostRaja(nextPost + 1);
+        this.spawnPostBeasts(nextPost + 1);
       }
 
       this.showBanner(`Pos ${nextPost}/${POST_COUNT}`, '', 1.6);
@@ -1357,7 +1495,7 @@ export class PejuangEngine {
 
     if (isFirst) {
       this.removePartnerModel();
-      this.partnerModel = createHeroModel(charDef);
+      this.partnerModel = createHeroModel(charDef, this.partnerWeaponTier);
       this.partnerCharId = state.charId;
       this.partnerCharAccentHex = charDef.accentHex || '#7DD3FC';
       this.partnerPos.set(state.x, state.y, state.z);
@@ -1379,6 +1517,11 @@ export class PejuangEngine {
       this.partnerSlashArc = new THREE.Mesh(pArcGeo, pArcMat);
       this.partnerSlashArc.rotation.x = -Math.PI / 2;
       this.scene.add(this.partnerSlashArc);
+
+      if (this.isCoopOnline && !this.coopWeaponSent && this.weaponTier > 0) {
+        this.coopWeaponSent = true;
+        this.callbacks.onCoopSyncEmit?.({ kind: 'weapon', tier: this.weaponTier });
+      }
     }
 
     if (this.partnerModel) {
@@ -1508,6 +1651,12 @@ export class PejuangEngine {
       this.triggerCoopMissionFail(false);
     } else if (packet.kind === 'restart') {
       this.callbacks.onCoopRestart?.();
+    } else if (packet.kind === 'weapon') {
+      this.partnerWeaponTier = clampWeaponTier(packet.tier);
+      if (this.partnerModel && this.partnerCharId) {
+        const charDef = getCharacterById(this.partnerCharId);
+        setHeroWeaponTier(this.partnerModel, charDef.weaponStyle, charDef.colorAccent, this.partnerWeaponTier);
+      }
     } else if (packet.kind === 'action' && this.partnerModel && !this.partnerDeadTemp && this.partnerDeaths < COOP_MAX_DEATHS) {
       if (packet.action === 'dash') {
         this.spawnParticles(this.partnerPos, 0xd8d0c0, 7, 4.5, 0.95, 1.5);
@@ -1698,11 +1847,12 @@ export class PejuangEngine {
   ): void {
     if (e.hp <= 0 || e.postNumber > this.currentPost) return;
     const fromRemote = Boolean(opts?.fromRemote);
+    const weaponStats = getWeaponForTier(this.character.id, this.weaponTier);
     const scaledDmg = fromRemote
       ? Math.max(1, Math.round(dmg))
       : Math.max(
           1,
-          Math.round(dmg * this.damageBoost * (this.globalConfig.playerDamageMultiplier ?? 1)),
+          Math.round(dmg * weaponStats.damageMult * this.damageBoost * (this.globalConfig.playerDamageMultiplier ?? 1)),
         );
 
     if (!fromRemote && this.isCoopOnline) {
@@ -1802,7 +1952,16 @@ export class PejuangEngine {
     }
     this.spawnParticles(e.pos, 0xf0c96f, 16, 11, 1.3);
     this.spawnRing(e.pos, 0xf0c96f, 0.6, 3.6, 0.5);
-    this.score += e.kind === 'boss' ? 1600 : e.kind === 'mini_boss' ? 750 : e.kind === 'elite' ? 240 : 120;
+    this.score +=
+      e.kind === 'boss'
+        ? 1600
+        : e.kind === 'mini_boss'
+          ? 750
+          : e.kind === 'beast'
+            ? 380
+            : e.kind === 'elite'
+              ? 240
+              : 120;
     this.defeatedEnemiesAll += 1;
     const wave = this.postWaves.get(e.postNumber);
     const isBoss = e.kind === 'boss' || e.kind === 'mini_boss';
@@ -2075,15 +2234,16 @@ export class PejuangEngine {
       this.pPos.y + 1.15,
       this.pPos.z + Math.cos(this.pYaw) * 1.35,
     );
+    const weaponStats = getWeaponForTier(this.character.id, this.weaponTier);
     this.slashArc.rotation.z = -this.pYaw + Math.PI / 2 + (step % 2 === 0 ? 0.25 : -0.25);
-    this.slashArc.scale.setScalar((step === 3 ? 1.55 : 1.05 + step * 0.1) * this.giantScale);
+    this.slashArc.scale.setScalar((step === 3 ? 1.55 : 1.05 + step * 0.1) * this.giantScale * weaponStats.rangeMult);
 
     sfx.slash(step % 3);
     this.markCoopAction('attack');
 
     const baseDmg = 24 + Math.round(this.character.stats.attack * 0.28);
     const dmg = Math.round(baseDmg * (step === 3 ? 1.72 : 1.0 + step * 0.12) * (this.giantScale > 1.2 ? 1.65 : 1));
-    const range = (step === 3 ? 5.2 : 4.2) * (this.giantScale > 1.2 ? 1.55 : 1);
+    const range = (step === 3 ? 5.2 : 4.2) * (this.giantScale > 1.2 ? 1.55 : 1) * weaponStats.rangeMult;
 
     for (const e of [...this.enemies]) {
       if (e.postNumber > this.currentPost) continue;
@@ -2111,10 +2271,12 @@ export class PejuangEngine {
     this.spawnParticles(this.pPos, 0xf0c96f, 8, 9, 1.0);
 
     // Rapid close-range strike hit box around player path & arrival
+    const weaponStats = getWeaponForTier(this.character.id, this.weaponTier);
     const dmg = 34 + Math.round(this.character.stats.attack * 0.36);
+    const rushRadius = 6.2 * weaponStats.rangeMult;
     for (const e of [...this.enemies]) {
       if (e.postNumber > this.currentPost) continue;
-      if (Math.hypot(e.pos.x - this.pPos.x, e.pos.z - this.pPos.z) <= 6.2 + e.radius) {
+      if (Math.hypot(e.pos.x - this.pPos.x, e.pos.z - this.pPos.z) <= rushRadius + e.radius) {
         this.damageEnemy(e, dmg, 12, this.pPos, true);
       }
     }
@@ -3018,7 +3180,7 @@ export class PejuangEngine {
     if (activeWave && activeWave.remainingGuards > 0) {
       activeWave.spawnTimer -= dt;
       const aliveGuards = this.enemies.filter(
-        (e) => e.postNumber === this.currentPost && e.kind !== 'boss' && e.kind !== 'mini_boss',
+        (e) => e.postNumber === this.currentPost && e.kind !== 'boss' && e.kind !== 'mini_boss' && e.kind !== 'beast',
       ).length;
       if (aliveGuards < activeWave.maxActiveGuards && activeWave.spawnTimer <= 0) {
         this.spawnSingleGuard(this.currentPost);
@@ -3217,6 +3379,11 @@ export class PejuangEngine {
       this.playerModel.armR.rotation.x = runSwing * 0.55 - 0.15;
       this.playerModel.weaponPivot.rotation.x = 0;
     }
+    for (const child of this.playerModel.weaponPivot.children) {
+      if (child.userData.weaponOrbit) {
+        child.rotation.z += dt * 3.2;
+      }
+    }
     this.playerModel.sash.rotation.x = 0.2 + Math.min(0.8, hSpeed * 0.06) + Math.sin(this.clockTime * 11) * 0.12;
     this.playerModel.body.position.y =
       0.95 + (this.grounded ? Math.abs(Math.sin(this.clockTime * 13)) * Math.min(1, hSpeed / 6) * 0.08 : 0);
@@ -3379,6 +3546,11 @@ export class PejuangEngine {
     } else {
       model.armR.rotation.x = runSwing * 0.5 - 0.12;
       model.weaponPivot.rotation.x = 0;
+    }
+    for (const child of model.weaponPivot.children) {
+      if (child.userData.weaponOrbit) {
+        child.rotation.z += dt * 3.2;
+      }
     }
     model.sash.rotation.x = 0.2 + Math.min(0.75, hSpeed * 0.05) + Math.sin(this.clockTime * 11) * 0.1;
 
@@ -3630,13 +3802,22 @@ export class PejuangEngine {
           const ty = getGroundHeightAt(e.telegraphTarget.x, e.telegraphTarget.z);
           e.telegraphRing.position.set(e.telegraphTarget.x, ty + 0.09, e.telegraphTarget.z);
         }
-        e.model.armR.rotation.x = -2.25;
+        if (e.kind === 'beast') {
+          e.model.body.position.y = 0.72 + Math.sin(this.clockTime * 20 + e.id) * 0.05;
+        } else {
+          e.model.armR.rotation.x = -2.25;
+        }
         if (e.stateTimer <= 0) {
           if (e.telegraphRing) (e.telegraphRing.material as THREE.MeshBasicMaterial).opacity = 0;
-          const strikeRadius = e.kind === 'boss' ? 5.6 : e.kind === 'mini_boss' ? 4.2 : 2.55;
-          const strikeColor = isBoss ? (e.buffColor ?? 0xff453a) : 0xff453a;
+          if (e.kind === 'beast') {
+            e.vel.x += Math.sin(e.yaw) * 14.5;
+            e.vel.z += Math.cos(e.yaw) * 14.5;
+          }
+          const strikeRadius =
+            e.kind === 'boss' ? 5.6 : e.kind === 'mini_boss' ? 4.2 : e.kind === 'beast' ? 2.9 : 2.55;
+          const strikeColor = isBoss ? (e.buffColor ?? 0xff453a) : e.kind === 'beast' ? 0xf97316 : 0xff453a;
           this.spawnRing(e.telegraphTarget, strikeColor, 0.5, strikeRadius, 0.42);
-          this.spawnParticles(e.telegraphTarget, strikeColor, isBoss ? 14 : 6, 9, 1.1);
+          this.spawnParticles(e.telegraphTarget, strikeColor, isBoss ? 14 : e.kind === 'beast' ? 10 : 6, 9, 1.1);
           if (isBoss) this.shakeAmp = Math.max(this.shakeAmp, 0.48);
 
           const pGround = getGroundHeightAt(this.pPos.x, this.pPos.z);
@@ -3647,7 +3828,7 @@ export class PejuangEngine {
             this.damagePlayer(Math.round(e.damage * (e.dmgBoost ?? 1)), e.telegraphTarget);
           }
           e.state = 'recover';
-          e.stateTimer = isBoss ? 0.52 : 0.28;
+          e.stateTimer = isBoss ? 0.52 : e.kind === 'beast' ? 0.34 : 0.28;
           e.attackCooldown = e.attackInterval;
         }
       } else if (e.state === 'recover') {
@@ -3708,7 +3889,12 @@ export class PejuangEngine {
             e.stateTimer = e.kind === 'boss' ? 0.72 : 0.68;
             e.telegraphTarget.set(targetPos.x, 0, targetPos.z);
             sfx.bossTelegraph();
-          } else if (!isBoss && dist < e.radius + 2.65) {
+          } else if (e.kind === 'beast' && dist < e.radius + 4.4) {
+            e.state = 'windup';
+            e.stateTimer = 0.34;
+            e.telegraphTarget.set(targetPos.x, 0, targetPos.z);
+            sfx.beastRoar();
+          } else if (!isBoss && e.kind !== 'beast' && dist < e.radius + 2.65) {
             e.state = 'windup';
             e.stateTimer = 0.27;
             e.telegraphTarget.set(targetPos.x, 0, targetPos.z);
@@ -3745,10 +3931,22 @@ export class PejuangEngine {
       e.model.root.position.copy(e.pos);
       e.model.root.rotation.y = e.yaw;
       const spd = Math.hypot(e.vel.x, e.vel.z);
-      const walk = spd > 0.4 ? Math.sin(this.clockTime * 12 + e.id) * 0.58 : 0;
-      e.model.legL.rotation.x = walk;
-      e.model.legR.rotation.x = -walk;
-      if (e.state !== 'windup') e.model.armR.rotation.x = -walk * 0.45;
+      if (e.kind === 'beast') {
+        const gallop = spd > 0.35 ? Math.sin(this.clockTime * 15 + e.id) * 0.68 : 0;
+        e.model.legL.rotation.x = gallop;
+        e.model.legR.rotation.x = -gallop;
+        e.model.armL.rotation.x = -gallop * 0.9;
+        e.model.armR.rotation.x = gallop * 0.9;
+        e.model.sash.rotation.y = Math.sin(this.clockTime * 11 + e.id) * 0.32;
+        if (e.state !== 'windup') {
+          e.model.body.position.y = 0.72 + Math.abs(gallop) * 0.09;
+        }
+      } else {
+        const walk = spd > 0.4 ? Math.sin(this.clockTime * 12 + e.id) * 0.58 : 0;
+        e.model.legL.rotation.x = walk;
+        e.model.legR.rotation.x = -walk;
+        if (e.state !== 'windup') e.model.armR.rotation.x = -walk * 0.45;
+      }
 
       const buffActive = isBoss && (e.buffTimer ?? 0) > 0;
       const buffPulse = buffActive ? 0.22 + Math.sin(this.clockTime * 10 + e.id) * 0.14 : 0;

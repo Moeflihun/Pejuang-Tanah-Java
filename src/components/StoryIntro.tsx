@@ -1,5 +1,6 @@
-import { ArrowLeft, Play, Skull } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, Play, Skull, Swords } from 'lucide-react';
 import { BIOMES } from '../data/characters';
+import { clampWeaponTier, getWeaponForTier } from '../data/weapons';
 import type { CharacterDefinition, MissionDefinition } from '../types/game';
 import { MissionPathGlyph, MissionPathIcon } from './CharacterMissionMap';
 import { ElementCrest } from './Icons';
@@ -7,12 +8,18 @@ import { ElementCrest } from './Icons';
 interface StoryIntroProps {
   character: CharacterDefinition;
   mission: MissionDefinition;
+  weaponTier: number;
   onStart: () => void;
   onBack: () => void;
 }
 
-export function StoryIntro({ character, mission, onStart, onBack }: StoryIntroProps) {
+export function StoryIntro({ character, mission, weaponTier, onStart, onBack }: StoryIntroProps) {
   const biome = BIOMES[mission.biome];
+  const safeTier = clampWeaponTier(weaponTier);
+  const weapon = getWeaponForTier(character.id, safeTier);
+  const recommendedTier = Math.max(0, mission.stage - 1);
+  const needsUpgrade = mission.stage >= 2 && safeTier < recommendedTier;
+  const hasBeasts = mission.stage >= 2;
 
   return (
     <div className="relative w-full h-full overflow-hidden bg-[#0F0D0C]">
@@ -43,7 +50,7 @@ export function StoryIntro({ character, mission, onStart, onBack }: StoryIntroPr
         </div>
 
         {/* Mission route archetype strip */}
-        <div className="flex items-center gap-3 mb-2.5 px-3 py-2 rounded-xl bg-[#0F0D0C]/75 border border-white/15 max-w-xl">
+        <div className="flex items-center gap-3 mb-2 px-3 py-2 rounded-xl bg-[#0F0D0C]/75 border border-white/15 max-w-xl">
           <MissionPathGlyph
             pathId={mission.pathId}
             color={mission.pathAccentHex}
@@ -63,15 +70,37 @@ export function StoryIntro({ character, mission, onStart, onBack }: StoryIntroPr
           </div>
         </div>
 
-        <h1 className="font-display text-2xl sm:text-4xl lg:text-5xl landscape:text-2xl lg:landscape:text-5xl font-bold text-[#F5EFE2] leading-tight mb-2">
+        <h1 className="font-display text-2xl sm:text-4xl lg:text-5xl landscape:text-2xl lg:landscape:text-5xl font-bold text-[#F5EFE2] leading-tight mb-1.5 sm:mb-2">
           {mission.title}
         </h1>
 
-        <p className="text-xs sm:text-sm lg:text-base text-[#E2D7C0] leading-relaxed max-w-2xl mb-3 sm:mb-4 landscape:line-clamp-2 lg:landscape:line-clamp-none">
+        <p className="text-xs sm:text-sm lg:text-base text-[#E2D7C0] leading-relaxed max-w-2xl mb-2.5 sm:mb-3 landscape:line-clamp-2 lg:landscape:line-clamp-none">
           {mission.storyText}
         </p>
 
-        <div className="flex flex-wrap items-center gap-2 sm:gap-3 text-[11px] sm:text-sm text-[#D6CBB3] mb-4 sm:mb-5 landscape:mb-3 lg:landscape:mb-5">
+        {/* Active weapon & beast companion status */}
+        <div className="flex flex-wrap items-center gap-2 mb-2.5 sm:mb-3 text-[11px] sm:text-xs">
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#1A1411]/90 border border-[#D4A243]/55 text-[#F0C96F] font-semibold">
+            <Swords className="w-3.5 h-3.5 shrink-0" />
+            <span>
+              {weapon.name} (x{weapon.damageMult.toFixed(1)} Serangan)
+            </span>
+          </span>
+          {hasBeasts && (
+            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#2C1612]/90 border border-[#FF7B54]/50 text-[#FFB59D] font-medium">
+              <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+              <span>Hewan Buas Pendamping Bos</span>
+            </span>
+          )}
+        </div>
+
+        {needsUpgrade && (
+          <div className="mb-3 px-3 py-1.5 rounded-lg bg-[#3A220E]/90 border border-[#F59E0B]/70 text-[11px] sm:text-xs text-[#FDE68A] max-w-xl">
+            Perhatian: Senjata masih {weapon.tierLabel} (disarankan Upgrade {recommendedTier}). Musuh Misi {mission.stage} akan jauh lebih tangguh!
+          </div>
+        )}
+
+        <div className="flex flex-wrap items-center gap-2 sm:gap-3 text-[11px] sm:text-sm text-[#D6CBB3] mb-3.5 sm:mb-5 landscape:mb-3 lg:landscape:mb-5">
           <span>{mission.scrollName}</span>
           <span aria-hidden="true">·</span>
           <span>10 Pos</span>

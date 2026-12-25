@@ -1,4 +1,5 @@
-import { ArrowRight, BookOpen, Clock, Home, KeyRound, Play, RotateCcw, ScrollText, ShoppingBag, Trophy, Users } from 'lucide-react';
+import { ArrowRight, BookOpen, Clock, Crown, Home, KeyRound, Play, RotateCcw, ScrollText, ShoppingBag, Sparkles, Trophy, Users } from 'lucide-react';
+import { getWeaponForTier } from '../data/weapons';
 import type { CharacterDefinition, GraphicsQuality, MissionDefinition } from '../types/game';
 
 function formatTime(sec: number): string {
@@ -123,6 +124,8 @@ export function StageClearModal({
   onNextStage: () => void;
   onRoster: () => void;
 }) {
+  const unlockedWeapon = mission.stage <= 4 ? getWeaponForTier(character.id, mission.stage) : null;
+
   return (
     <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/78 p-2.5 sm:p-4 safe-pad-y safe-pad-x">
       <div className="w-full max-w-md max-h-[92dvh] flex flex-col rounded-2xl bg-[#161210] border border-[#F0C96F]/70 overflow-hidden text-center">
@@ -136,6 +139,25 @@ export function StageClearModal({
           </p>
         </div>
         <div className="p-4 sm:p-5 overflow-y-auto custom-scroll">
+          {unlockedWeapon && (
+            <div className="mb-3.5 p-3 rounded-xl bg-gradient-to-b from-[#2B2014] to-[#1A1410] border border-[#F0C96F]/70 text-left">
+              <div className="flex items-center gap-1.5 text-[11px] font-bold text-[#F0C96F] mb-0.5">
+                <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                <span>Upgrade Senjata Terbuka & Terpasang!</span>
+              </div>
+              <div className="text-sm font-bold text-[#FFF3D1]">{unlockedWeapon.name}</div>
+              <div className="text-[11px] text-[#D8CCB4] mt-0.5">{unlockedWeapon.desc}</div>
+              <div className="flex items-center gap-2 mt-1.5 text-[10px] font-mono-tab">
+                <span className="px-2 py-0.5 rounded bg-[#781720] text-[#FFF3D1] border border-[#F0C96F]/50">
+                  Kekuatan x{unlockedWeapon.damageMult.toFixed(1)}
+                </span>
+                <span className="px-2 py-0.5 rounded bg-[#1E3325] text-[#9FE8B5] border border-[#7DD196]/40">
+                  Jangkauan +{Math.round((unlockedWeapon.rangeMult - 1) * 100)}%
+                </span>
+              </div>
+            </div>
+          )}
+
           <div className="grid grid-cols-2 gap-2.5 mb-4">
             <div className="p-2.5 rounded-lg bg-[#201A17] border border-white/10">
               <div className="text-[10px] text-[#C9BFA9]">Skor Misi</div>
@@ -175,6 +197,9 @@ export function VictoryModal({
   score,
   elapsed,
   unlockedNextHeroName,
+  liberatedCount = 1,
+  allHeroesComplete = false,
+  onOpenCoronation,
   onNextHero,
   onRoster,
 }: {
@@ -182,6 +207,9 @@ export function VictoryModal({
   score: number;
   elapsed: number;
   unlockedNextHeroName?: string;
+  liberatedCount?: number;
+  allHeroesComplete?: boolean;
+  onOpenCoronation?: () => void;
   onNextHero: () => void;
   onRoster: () => void;
 }) {
@@ -189,18 +217,30 @@ export function VictoryModal({
     <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/82 p-2.5 sm:p-4 safe-pad-y safe-pad-x">
       <div className="w-full max-w-lg max-h-[92dvh] flex flex-col rounded-2xl bg-[#161210] border-2 border-[#F0C96F] overflow-hidden text-center shadow-[0_0_60px_rgba(212,162,67,0.28)]">
         <div className="batik-band px-5 py-4 bg-gradient-to-b from-[#781720]/70 to-transparent border-b border-[#F0C96F]/40 shrink-0">
-          <Trophy className="w-9 h-9 text-[#F0C96F] mx-auto mb-1" />
+          {allHeroesComplete ? (
+            <Crown className="w-9 h-9 text-[#F0C96F] mx-auto mb-1" />
+          ) : (
+            <Trophy className="w-9 h-9 text-[#F0C96F] mx-auto mb-1" />
+          )}
           <h2 className="font-display text-2xl sm:text-3xl font-bold text-[#F0C96F]">
-            Wilayah Merdeka!
+            {allHeroesComplete ? 'Seluruh Nusantara Merdeka!' : 'Wilayah Merdeka!'}
           </h2>
           <p className="text-xs sm:text-sm text-[#F5EFE2] mt-1">
             {character.region} dibebaskan oleh {character.name}
           </p>
         </div>
         <div className="p-4 sm:p-5 overflow-y-auto custom-scroll">
-          {unlockedNextHeroName && (
+          {allHeroesComplete ? (
+            <div className="mb-3 px-3 py-2.5 rounded-xl bg-gradient-to-b from-[#332410] to-[#1D150B] border border-[#F0C96F] text-xs sm:text-sm text-[#FFF2C6] font-semibold">
+              10/10 Pejuang telah menamatkan Misi 5! Upacara Penobatan Raja siap disaksikan.
+            </div>
+          ) : unlockedNextHeroName ? (
             <div className="mb-3 px-3 py-2 rounded-lg bg-[#1B3325] border border-[#7DD196]/60 text-xs sm:text-sm text-[#9FE8B5] font-semibold">
-              Pejuang Baru Terbuka: {unlockedNextHeroName}
+              Pejuang Baru Terbuka: {unlockedNextHeroName} ({liberatedCount}/10 Wilayah Merdeka)
+            </div>
+          ) : (
+            <div className="mb-3 px-3 py-2 rounded-lg bg-[#231C16] border border-[#D4A243]/40 text-xs text-[#E7DDC7]">
+              Kemerdekaan Nusantara: {liberatedCount}/10 Wilayah dibebaskan
             </div>
           )}
 
@@ -222,13 +262,23 @@ export function VictoryModal({
           </div>
 
           <div className="flex flex-col sm:flex-row gap-2">
-            <button
-              onClick={onNextHero}
-              className="flex-1 inline-flex items-center justify-center gap-2 py-2.5 px-4 bg-gradient-to-b from-[#9E222D] to-[#6B121B] hover:from-[#B52A36] hover:to-[#7D1721] text-[#F5EFE2] text-sm font-semibold rounded-lg border border-[#F0C96F]/80"
-            >
-              <span>{unlockedNextHeroName ? `Mainkan ${unlockedNextHeroName}` : 'Pejuang Lain'}</span>
-              <ArrowRight className="w-4 h-4" />
-            </button>
+            {allHeroesComplete && onOpenCoronation ? (
+              <button
+                onClick={onOpenCoronation}
+                className="flex-1 inline-flex items-center justify-center gap-2 py-2.5 px-4 bg-gradient-to-b from-[#D4A243] to-[#A6781E] hover:from-[#F0C96F] hover:to-[#BA8826] text-[#1A120B] text-sm font-bold rounded-lg shadow-lg"
+              >
+                <Crown className="w-4 h-4 shrink-0" />
+                <span>Saksikan Penobatan Raja</span>
+              </button>
+            ) : (
+              <button
+                onClick={onNextHero}
+                className="flex-1 inline-flex items-center justify-center gap-2 py-2.5 px-4 bg-gradient-to-b from-[#9E222D] to-[#6B121B] hover:from-[#B52A36] hover:to-[#7D1721] text-[#F5EFE2] text-sm font-semibold rounded-lg border border-[#F0C96F]/80"
+              >
+                <span>{unlockedNextHeroName ? `Mainkan ${unlockedNextHeroName}` : 'Pejuang Lain'}</span>
+                <ArrowRight className="w-4 h-4" />
+              </button>
+            )}
             <button
               onClick={onRoster}
               className="py-2.5 px-4 bg-[#221C19] hover:bg-[#2E2622] text-[#F0C96F] text-sm font-medium rounded-lg border border-white/15"

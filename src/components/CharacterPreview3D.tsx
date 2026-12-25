@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import type { CharacterDefinition } from '../types/game';
-import { createHeroModel } from '../game/models';
+import { createHeroModel, type ArticulatedFighter } from '../game/models';
 
 function isSoftwareWebGL(): boolean {
   try {
@@ -20,16 +20,20 @@ function isSoftwareWebGL(): boolean {
 
 interface CharacterPreview3DProps {
   character: CharacterDefinition;
+  weaponTier?: number;
   className?: string;
 }
 
-export function CharacterPreview3D({ character, className = '' }: CharacterPreview3DProps) {
+export function CharacterPreview3D({ character, weaponTier = 0, className = '' }: CharacterPreview3DProps) {
   const mountRef = useRef<HTMLDivElement>(null);
   const heroGroupRef = useRef<THREE.Group | null>(null);
+  const heroModelRef = useRef<ArticulatedFighter | null>(null);
   const ringMatRef = useRef<THREE.MeshBasicMaterial | null>(null);
   const sceneRef = useRef<THREE.Scene | null>(null);
   const charRef = useRef<CharacterDefinition>(character);
+  const weaponTierRef = useRef<number>(weaponTier);
   charRef.current = character;
+  weaponTierRef.current = weaponTier;
 
   useEffect(() => {
     const container = mountRef.current;
@@ -91,8 +95,9 @@ export function CharacterPreview3D({ character, className = '' }: CharacterPrevi
     pedRing.position.y = 0.02;
     scene.add(pedRing);
 
-    const initial = createHeroModel(charRef.current);
+    const initial = createHeroModel(charRef.current, weaponTierRef.current);
     heroGroupRef.current = initial.root;
+    heroModelRef.current = initial;
     scene.add(initial.root);
 
     let frameId = 0;
@@ -157,6 +162,13 @@ export function CharacterPreview3D({ character, className = '' }: CharacterPrevi
         if (heroGroupRef.current) {
           heroGroupRef.current.rotation.y = angle;
         }
+        if (heroModelRef.current) {
+          for (const child of heroModelRef.current.weaponPivot.children) {
+            if (child.userData.weaponOrbit) {
+              child.rotation.z += dt * 3.0;
+            }
+          }
+        }
         renderer.render(scene, camera);
       }
       if (software) afterDraw(tick);
@@ -211,13 +223,14 @@ export function CharacterPreview3D({ character, className = '' }: CharacterPrevi
         }
       });
     }
-    const rebuilt = createHeroModel(character);
+    const rebuilt = createHeroModel(character, weaponTier);
     heroGroupRef.current = rebuilt.root;
+    heroModelRef.current = rebuilt;
     scene.add(rebuilt.root);
     if (ringMatRef.current) {
       ringMatRef.current.color.setHex(character.colorAccent);
     }
-  }, [character]);
+  }, [character, weaponTier]);
 
   return <div ref={mountRef} className={`w-full h-full ${className}`} />;
 }

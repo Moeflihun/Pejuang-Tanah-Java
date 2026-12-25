@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { BossDefinition, CharacterDefinition, WeaponStyle } from '../types/game';
+import { BEAST_SPECIES, clampWeaponTier, type BeastSpeciesDef } from '../data/weapons';
 import { createBatikTexture, createContactShadowTexture } from './textures';
 
 export interface ArticulatedFighter {
@@ -33,133 +34,443 @@ function addShadowDisc(parent: THREE.Group, radius: number): THREE.Mesh {
   return mesh;
 }
 
-function buildWeapon(style: WeaponStyle, accent: number): THREE.Group {
+export function buildWeapon(style: WeaponStyle, accent: number, rawTier = 0): THREE.Group {
+  const tier = clampWeaponTier(rawTier);
   const g = new THREE.Group();
+
   const metal = new THREE.MeshStandardMaterial({
-    color: 0xd9dde3,
-    metalness: 0.85,
-    roughness: 0.22,
+    color: tier >= 3 ? 0xf1f5f9 : tier >= 1 ? 0xe2e8f0 : 0xd0d6de,
+    metalness: 0.88,
+    roughness: tier >= 2 ? 0.16 : 0.25,
+  });
+  const darkMetal = new THREE.MeshStandardMaterial({
+    color: 0x262a33,
+    metalness: 0.82,
+    roughness: 0.3,
   });
   const gold = new THREE.MeshStandardMaterial({
-    color: 0xd4a243,
-    metalness: 0.88,
-    roughness: 0.28,
+    color: tier >= 4 ? 0xf5d061 : 0xd4a243,
+    emissive: tier >= 3 ? 0x6b470c : 0x000000,
+    emissiveIntensity: tier >= 4 ? 0.45 : tier >= 3 ? 0.22 : 0,
+    metalness: 0.9,
+    roughness: tier >= 3 ? 0.18 : 0.28,
   });
   const wood = new THREE.MeshStandardMaterial({
-    color: 0x4d3420,
-    roughness: 0.82,
-    metalness: 0.05,
+    color: tier >= 2 ? 0x3b2314 : 0x4d3420,
+    roughness: 0.78,
+    metalness: 0.06,
   });
   const glow = new THREE.MeshStandardMaterial({
     color: accent,
     emissive: accent,
-    emissiveIntensity: 0.75,
-    roughness: 0.3,
-    metalness: 0.2,
+    emissiveIntensity: 0.65 + tier * 0.24,
+    roughness: 0.24,
+    metalness: 0.28,
+  });
+  const crystal = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    emissive: accent,
+    emissiveIntensity: 1.15 + tier * 0.15,
+    roughness: 0.12,
+    metalness: 0.1,
   });
 
-  if (style === 'keris_katana' || style === 'pedang_angin' || style === 'clurit_bayangan') {
-    const hilt = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.045, 0.3, 8), wood);
+  const addPommelCrystal = (zPos: number, scale = 1) => {
+    const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.065 * scale, 0), crystal);
+    gem.position.z = zPos;
+    g.add(gem);
+  };
+
+  const addOrbitHalo = (zPos: number, radius: number) => {
+    const haloGroup = new THREE.Group();
+    haloGroup.position.z = zPos;
+    haloGroup.userData.weaponOrbit = true;
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(radius, 0.022, 6, 18), gold);
+    haloGroup.add(ring);
+    const runeCount = tier >= 4 ? 4 : 2;
+    for (let i = 0; i < runeCount; i++) {
+      const a = (i / runeCount) * Math.PI * 2;
+      const orb = new THREE.Mesh(new THREE.OctahedronGeometry(0.042, 0), crystal);
+      orb.position.set(Math.cos(a) * radius, Math.sin(a) * radius, 0);
+      haloGroup.add(orb);
+    }
+    g.add(haloGroup);
+  };
+
+  if (style === 'keris_katana' || style === 'pedang_angin') {
+    const lenScale = 1 + tier * 0.085;
+    const hilt = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.046, 0.34, 8), wood);
     hilt.rotation.x = Math.PI / 2;
     g.add(hilt);
 
-    const guard = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.05, 0.08), gold);
+    // Tier 1+: ornate gold pommel & winged guard
+    if (tier >= 1) {
+      const pommel = new THREE.Mesh(new THREE.SphereGeometry(0.062, 8, 6), gold);
+      pommel.position.z = -0.18;
+      g.add(pommel);
+    }
+
+    const guardW = 0.24 + tier * 0.055;
+    const guard = new THREE.Mesh(new THREE.BoxGeometry(guardW, 0.055, 0.09), gold);
     guard.position.z = 0.16;
     g.add(guard);
 
-    const bladeGeo = style === 'clurit_bayangan'
-      ? new THREE.TorusGeometry(0.32, 0.042, 6, 12, Math.PI * 0.85)
-      : new THREE.BoxGeometry(0.055, 0.11, 1.15);
-    const blade = new THREE.Mesh(bladeGeo, style === 'clurit_bayangan' ? glow : metal);
-    if (style === 'clurit_bayangan') {
-      blade.position.set(0, 0.18, 0.45);
-      blade.rotation.y = Math.PI / 2;
-    } else {
-      blade.position.set(0, 0.02, 0.74);
+    if (tier >= 1) {
+      // Sweeping Nusantara wing-tips on crossguard
+      for (const dir of [-1, 1]) {
+        const wing = new THREE.Mesh(new THREE.ConeGeometry(0.048, 0.16 + tier * 0.025, 4), gold);
+        wing.position.set(dir * (guardW * 0.55), 0.02, 0.22);
+        wing.rotation.z = -dir * 0.95;
+        wing.rotation.x = 0.45;
+        g.add(wing);
+      }
     }
+
+    if (style === 'keris_katana' && tier >= 2) {
+      // Wavy keris luk segments near base + glowing spine
+      for (let i = 0; i < 4; i++) {
+        const seg = new THREE.Mesh(
+          new THREE.BoxGeometry(0.052, 0.125 - i * 0.012, 0.24),
+          i % 2 === 0 ? metal : glow,
+        );
+        seg.position.set((i % 2 === 0 ? 1 : -1) * 0.018, 0.02, 0.36 + i * 0.21);
+        seg.rotation.y = (i % 2 === 0 ? 1 : -1) * 0.14;
+        seg.castShadow = true;
+        g.add(seg);
+      }
+      const tip = new THREE.Mesh(new THREE.ConeGeometry(0.065, 0.46 * lenScale, 4), metal);
+      tip.rotation.x = Math.PI / 2;
+      tip.position.set(0, 0.02, 1.15 * lenScale);
+      tip.castShadow = true;
+      g.add(tip);
+    } else {
+      const bladeLen = 1.15 * lenScale;
+      const blade = new THREE.Mesh(new THREE.BoxGeometry(0.058, 0.115 + tier * 0.008, bladeLen), metal);
+      blade.position.set(0, 0.02, 0.18 + bladeLen * 0.5);
+      blade.castShadow = true;
+      g.add(blade);
+    }
+
+    const edge = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.036, 1.06 * lenScale), glow);
+    edge.position.set(0, 0.075, 0.72 * lenScale);
+    g.add(edge);
+
+    if (style === 'pedang_angin' && tier >= 2) {
+      // Secondary wind fin blade beside main blade
+      const fin = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.09, 0.76 * lenScale), glow);
+      fin.position.set(0, -0.055, 0.68 * lenScale);
+      g.add(fin);
+    }
+
+    if (tier >= 3) {
+      addPommelCrystal(0.24, 1.15);
+      for (let i = 0; i < 3; i++) {
+        const inlay = new THREE.Mesh(new THREE.BoxGeometry(0.072, 0.03, 0.09), gold);
+        inlay.position.set(0, 0.02, 0.45 + i * 0.28);
+        g.add(inlay);
+      }
+    }
+    if (tier >= 4) {
+      addOrbitHalo(0.28, 0.24);
+    }
+  } else if (style === 'clurit_bayangan') {
+    const hilt = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.045, 0.34, 8), wood);
+    hilt.rotation.x = Math.PI / 2;
+    g.add(hilt);
+
+    const guard = new THREE.Mesh(new THREE.BoxGeometry(0.22 + tier * 0.04, 0.05, 0.08), gold);
+    guard.position.z = 0.16;
+    g.add(guard);
+
+    const radius = 0.32 + tier * 0.035;
+    const blade = new THREE.Mesh(
+      new THREE.TorusGeometry(radius, 0.044 + tier * 0.005, 6, 14, Math.PI * (0.88 + tier * 0.04)),
+      tier >= 2 ? glow : darkMetal,
+    );
+    blade.position.set(0, 0.18 + tier * 0.02, 0.46 + tier * 0.03);
+    blade.rotation.y = Math.PI / 2;
     blade.castShadow = true;
     g.add(blade);
 
-    const edge = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.03, 1.05), glow);
-    edge.position.set(0, 0.07, 0.72);
-    if (style !== 'clurit_bayangan') g.add(edge);
+    if (tier >= 1) {
+      const goldSpine = new THREE.Mesh(
+        new THREE.TorusGeometry(radius + 0.05, 0.018, 6, 14, Math.PI * 0.8),
+        gold,
+      );
+      goldSpine.position.copy(blade.position);
+      goldSpine.rotation.y = Math.PI / 2;
+      g.add(goldSpine);
+    }
+    if (tier >= 2) {
+      const innerBlade = new THREE.Mesh(
+        new THREE.TorusGeometry(radius * 0.72, 0.028, 6, 12, Math.PI * 0.78),
+        metal,
+      );
+      innerBlade.position.set(0, 0.16, 0.44);
+      innerBlade.rotation.y = Math.PI / 2;
+      g.add(innerBlade);
+    }
+    if (tier >= 3) {
+      addPommelCrystal(0.24, 1.2);
+    }
+    if (tier >= 4) {
+      addOrbitHalo(0.46, 0.25);
+    }
   } else if (style === 'tombak_cadas' || style === 'tombak_kayu') {
-    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.048, 2.0, 8), wood);
+    const shaftLen = 2.0 + tier * 0.08;
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.05, shaftLen, 8), wood);
     shaft.rotation.x = Math.PI / 2;
     shaft.position.z = 0.55;
     shaft.castShadow = true;
     g.add(shaft);
 
-    const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.14, 8), gold);
+    const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.075 + tier * 0.01, 0.075, 0.16 + tier * 0.03, 8), gold);
     collar.rotation.x = Math.PI / 2;
-    collar.position.z = 1.45;
+    collar.position.z = 1.46 + tier * 0.04;
     g.add(collar);
 
-    const head = new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.56, 6), style === 'tombak_kayu' ? glow : metal);
+    const tipZ = 1.78 + tier * 0.06;
+    const head = new THREE.Mesh(
+      new THREE.ConeGeometry(0.14 + tier * 0.018, 0.56 + tier * 0.08, 6),
+      style === 'tombak_kayu' && tier < 2 ? glow : metal,
+    );
     head.rotation.x = Math.PI / 2;
-    head.position.z = 1.76;
+    head.position.z = tipZ;
     head.castShadow = true;
     g.add(head);
+
+    if (tier >= 1) {
+      const crossbar = new THREE.Mesh(new THREE.BoxGeometry(0.28 + tier * 0.06, 0.05, 0.06), gold);
+      crossbar.position.z = 1.52 + tier * 0.04;
+      g.add(crossbar);
+    }
+    if (tier >= 2) {
+      // Trisula side prongs!
+      for (const dir of [-1, 1]) {
+        const prong = new THREE.Mesh(new THREE.ConeGeometry(0.065, 0.42 + tier * 0.04, 5), glow);
+        prong.rotation.x = Math.PI / 2;
+        prong.position.set(dir * (0.16 + tier * 0.02), 0, tipZ - 0.08);
+        g.add(prong);
+      }
+    }
+    if (tier >= 3) {
+      addPommelCrystal(1.52 + tier * 0.04, 1.25);
+      const butt = new THREE.Mesh(new THREE.ConeGeometry(0.07, 0.24, 5), gold);
+      butt.rotation.x = -Math.PI / 2;
+      butt.position.z = -0.45;
+      g.add(butt);
+    }
+    if (tier >= 4) {
+      addOrbitHalo(1.52 + tier * 0.04, 0.26);
+    }
   } else if (style === 'gada_besi' || style === 'palu_raksasa') {
-    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.06, 1.15, 8), wood);
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.062, 1.18 + tier * 0.07, 8), wood);
     shaft.rotation.x = Math.PI / 2;
-    shaft.position.z = 0.45;
+    shaft.position.z = 0.46;
     g.add(shaft);
 
-    const head = style === 'palu_raksasa'
-      ? new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.42, 0.62), metal)
-      : new THREE.Mesh(new THREE.DodecahedronGeometry(0.28, 0), metal);
-    head.position.z = 1.05;
-    head.castShadow = true;
-    g.add(head);
+    const headZ = 1.06 + tier * 0.05;
+    if (style === 'palu_raksasa') {
+      const hw = 0.46 + tier * 0.055;
+      const head = new THREE.Mesh(new THREE.BoxGeometry(hw, 0.42 + tier * 0.03, 0.64 + tier * 0.05), metal);
+      head.position.z = headZ;
+      head.castShadow = true;
+      g.add(head);
 
-    const band = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.035, 6, 10), gold);
-    band.position.z = 1.05;
-    g.add(band);
+      if (tier >= 1) {
+        const goldCap = new THREE.Mesh(new THREE.BoxGeometry(hw + 0.04, 0.46, 0.14), gold);
+        goldCap.position.z = headZ;
+        g.add(goldCap);
+      }
+      if (tier >= 2) {
+        for (const dir of [-1, 1]) {
+          const cap = new THREE.Mesh(new THREE.BoxGeometry(hw * 0.9, 0.36, 0.08), glow);
+          cap.position.set(0, 0, headZ + dir * (0.34 + tier * 0.025));
+          g.add(cap);
+        }
+      }
+      if (tier >= 3) {
+        for (const dir of [-1, 1]) {
+          const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.09, 0), crystal);
+          gem.position.set(dir * (hw * 0.52), 0, headZ);
+          g.add(gem);
+        }
+      }
+    } else {
+      // gada_besi
+      const head = new THREE.Mesh(new THREE.DodecahedronGeometry(0.28 + tier * 0.028, 0), metal);
+      head.position.z = headZ;
+      head.castShadow = true;
+      g.add(head);
+
+      const band = new THREE.Mesh(new THREE.TorusGeometry(0.24 + tier * 0.02, 0.038, 6, 12), gold);
+      band.position.z = headZ;
+      g.add(band);
+
+      if (tier >= 1) {
+        const spikeCount = tier >= 2 ? 6 : 4;
+        for (let i = 0; i < spikeCount; i++) {
+          const a = (i / spikeCount) * Math.PI * 2;
+          const sp = new THREE.Mesh(new THREE.ConeGeometry(0.052, 0.22 + tier * 0.02, 4), i % 2 === 0 ? gold : glow);
+          sp.position.set(Math.cos(a) * (0.28 + tier * 0.02), Math.sin(a) * (0.28 + tier * 0.02), headZ);
+          sp.rotation.z = a - Math.PI / 2;
+          g.add(sp);
+        }
+      }
+      if (tier >= 3) {
+        const crown = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.28, 5), crystal);
+        crown.rotation.x = Math.PI / 2;
+        crown.position.z = headZ + 0.34;
+        g.add(crown);
+      }
+    }
+
+    if (tier >= 4) {
+      addOrbitHalo(headZ, 0.36);
+    }
   } else if (style === 'cambuk_air') {
-    const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.045, 0.34, 8), gold);
+    const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.048, 0.36, 8), gold);
     handle.rotation.x = Math.PI / 2;
     g.add(handle);
+
+    const reach = 1 + tier * 0.08;
     const curve = new THREE.CatmullRomCurve3([
       new THREE.Vector3(0, 0, 0.16),
-      new THREE.Vector3(0.18, 0.08, 0.62),
-      new THREE.Vector3(-0.14, 0.04, 1.12),
-      new THREE.Vector3(0.08, 0.12, 1.56),
+      new THREE.Vector3(0.18, 0.08, 0.62 * reach),
+      new THREE.Vector3(-0.14, 0.04, 1.12 * reach),
+      new THREE.Vector3(0.08, 0.12, 1.56 * reach),
     ]);
-    const whip = new THREE.Mesh(new THREE.TubeGeometry(curve, 14, 0.045, 6, false), glow);
+    const whip = new THREE.Mesh(new THREE.TubeGeometry(curve, 16, 0.045 + tier * 0.006, 6, false), glow);
     g.add(whip);
+
+    if (tier >= 1) {
+      const pearl = new THREE.Mesh(new THREE.SphereGeometry(0.075, 8, 8), crystal);
+      pearl.position.set(0.08, 0.12, 1.56 * reach);
+      g.add(pearl);
+    }
+    if (tier >= 2) {
+      const curve2 = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(0, 0, 0.18),
+        new THREE.Vector3(-0.15, 0.06, 0.65 * reach),
+        new THREE.Vector3(0.16, 0.1, 1.18 * reach),
+        new THREE.Vector3(0.08, 0.12, 1.56 * reach),
+      ]);
+      const whip2 = new THREE.Mesh(new THREE.TubeGeometry(curve2, 14, 0.025, 5, false), gold);
+      g.add(whip2);
+    }
+    if (tier >= 3) {
+      addPommelCrystal(0.2, 1.15);
+    }
+    if (tier >= 4) {
+      addOrbitHalo(0.32, 0.24);
+    }
   } else if (style === 'kipas_daun') {
-    const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.04, 0.32, 8), wood);
+    const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.044, 0.34, 8), wood);
     handle.rotation.x = Math.PI / 2;
     g.add(handle);
-    const fan = new THREE.Mesh(new THREE.CircleGeometry(0.48, 8, -Math.PI * 0.42, Math.PI * 0.84), glow);
+
+    const radius = 0.48 + tier * 0.055;
+    const fanMat = glow.clone();
+    fanMat.side = THREE.DoubleSide;
+    const fan = new THREE.Mesh(new THREE.CircleGeometry(radius, 10, -Math.PI * 0.44, Math.PI * 0.88), fanMat);
     fan.position.z = 0.22;
     fan.rotation.x = -Math.PI / 2;
     fan.rotation.z = -Math.PI / 2;
-    const mat = fan.material as THREE.MeshStandardMaterial;
-    mat.side = THREE.DoubleSide;
     g.add(fan);
-    const rib = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.04, 0.54), gold);
+
+    const rib = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.045, 0.56 + tier * 0.05), gold);
     rib.position.z = 0.42;
     g.add(rib);
+
+    if (tier >= 1) {
+      for (const dir of [-1, 1]) {
+        const sideRib = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.03, 0.5 + tier * 0.04), gold);
+        sideRib.position.set(dir * 0.18, 0, 0.38);
+        sideRib.rotation.y = dir * 0.55;
+        g.add(sideRib);
+      }
+    }
+    if (tier >= 2) {
+      const trimArc = new THREE.Mesh(
+        new THREE.TorusGeometry(radius, 0.024, 6, 12, Math.PI * 0.85),
+        gold,
+      );
+      trimArc.position.z = 0.22;
+      trimArc.rotation.x = -Math.PI / 2;
+      trimArc.rotation.z = -Math.PI * 0.92;
+      g.add(trimArc);
+    }
+    if (tier >= 3) {
+      addPommelCrystal(0.24, 1.2);
+    }
+    if (tier >= 4) {
+      addOrbitHalo(0.32, 0.26);
+    }
   } else {
     // belati_petir
-    const hilt = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.042, 0.26, 8), wood);
+    const hilt = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.044, 0.28, 8), wood);
     hilt.rotation.x = Math.PI / 2;
     g.add(hilt);
-    const blade = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.85, 4), glow);
+
+    const bladeLen = 0.85 + tier * 0.1;
+    const blade = new THREE.Mesh(new THREE.ConeGeometry(0.08 + tier * 0.012, bladeLen, 4), glow);
     blade.rotation.x = Math.PI / 2;
-    blade.position.z = 0.55;
+    blade.position.z = 0.55 + tier * 0.05;
     g.add(blade);
-    const guard = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.06, 0.06), gold);
-    guard.position.z = 0.15;
+
+    const guard = new THREE.Mesh(new THREE.BoxGeometry(0.22 + tier * 0.05, 0.06, 0.065), gold);
+    guard.position.z = 0.16;
     g.add(guard);
+
+    if (tier >= 1) {
+      for (const dir of [-1, 1]) {
+        const bolt = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.04, 0.24), gold);
+        bolt.position.set(dir * 0.14, 0, 0.26);
+        bolt.rotation.y = dir * 0.45;
+        g.add(bolt);
+      }
+    }
+    if (tier >= 2) {
+      for (const dir of [-1, 1]) {
+        const sideDagger = new THREE.Mesh(new THREE.ConeGeometry(0.042, 0.52, 4), metal);
+        sideDagger.rotation.x = Math.PI / 2;
+        sideDagger.position.set(dir * 0.14, 0, 0.44);
+        g.add(sideDagger);
+      }
+    }
+    if (tier >= 3) {
+      addPommelCrystal(0.22, 1.15);
+    }
+    if (tier >= 4) {
+      addOrbitHalo(0.28, 0.22);
+    }
   }
 
   return g;
 }
 
-export function createHeroModel(char: CharacterDefinition): ArticulatedFighter {
+export function setHeroWeaponTier(
+  fighter: ArticulatedFighter,
+  style: WeaponStyle,
+  accent: number,
+  tier: number,
+): void {
+  const pivot = fighter.weaponPivot;
+  while (pivot.children.length > 0) {
+    const child = pivot.children[0];
+    pivot.remove(child);
+    child.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        obj.geometry.dispose();
+        if (Array.isArray(obj.material)) obj.material.forEach((m) => m.dispose());
+        else obj.material.dispose();
+      }
+    });
+  }
+  pivot.add(buildWeapon(style, accent, tier));
+}
+
+export function createHeroModel(char: CharacterDefinition, weaponTier = 0): ArticulatedFighter {
   const root = new THREE.Group();
   const hitMeshes: THREE.Mesh[] = [];
 
@@ -345,7 +656,7 @@ export function createHeroModel(char: CharacterDefinition): ArticulatedFighter {
   // Weapon pivot on right hand
   const weaponPivot = new THREE.Group();
   weaponPivot.position.set(0, -0.52, 0.1);
-  weaponPivot.add(buildWeapon(char.weaponStyle, char.colorAccent));
+  weaponPivot.add(buildWeapon(char.weaponStyle, char.colorAccent, weaponTier));
   armR.add(weaponPivot);
 
   // Aura ring (visible on buff / ultimate)
@@ -1048,4 +1359,196 @@ export function createShurikenMesh(colorHex: number): THREE.Mesh {
     roughness: 0.2,
   });
   return new THREE.Mesh(geo, mat);
+}
+
+/**
+ * Fierce Quadruped Beast Companion (Harimau, Serigala, Banteng, Komodo)
+ * accompanying bosses in Missions 2, 3, 4, and 5 across all 10 heroes.
+ */
+export function createBeastModel(speciesInput?: BeastSpeciesDef): ArticulatedFighter {
+  const species = speciesInput ?? BEAST_SPECIES.harimau;
+  const kind = species.kind;
+  const s = species.scale;
+  const root = new THREE.Group();
+  const hitMeshes: THREE.Mesh[] = [];
+  const shadowPlane = addShadowDisc(root, 1.15 * s);
+
+  const primaryMat = new THREE.MeshStandardMaterial({
+    color: species.primaryColor,
+    roughness: kind === 'komodo' ? 0.82 : 0.65,
+    metalness: kind === 'banteng' ? 0.24 : 0.1,
+  });
+  const secondaryMat = new THREE.MeshStandardMaterial({
+    color: species.secondaryColor,
+    roughness: 0.72,
+    metalness: 0.15,
+  });
+  const hornMat = new THREE.MeshStandardMaterial({
+    color: 0xf1e7d0,
+    roughness: 0.35,
+    metalness: 0.2,
+  });
+  const glowMat = new THREE.MeshStandardMaterial({
+    color: species.accentColor,
+    emissive: species.accentColor,
+    emissiveIntensity: 0.9,
+    roughness: 0.28,
+  });
+
+  const body = new THREE.Group();
+  body.position.y = (kind === 'komodo' ? 0.52 : 0.76) * s;
+  body.scale.setScalar(s);
+  root.add(body);
+
+  // Quadruped torso + shoulders
+  const torsoLen = kind === 'komodo' ? 1.75 : 1.38;
+  const torsoH = kind === 'komodo' ? 0.42 : kind === 'banteng' ? 0.68 : 0.56;
+  const torsoW = kind === 'banteng' ? 0.74 : kind === 'komodo' ? 0.62 : 0.54;
+  const torso = new THREE.Mesh(new THREE.BoxGeometry(torsoW, torsoH, torsoLen), primaryMat);
+  torso.position.y = 0.08;
+  torso.castShadow = true;
+  body.add(torso);
+  hitMeshes.push(torso);
+
+  if (kind === 'harimau') {
+    for (let i = -1; i <= 1; i++) {
+      const stripe = new THREE.Mesh(new THREE.BoxGeometry(torsoW + 0.04, torsoH * 0.82, 0.16), secondaryMat);
+      stripe.position.set(0, 0.1, i * 0.38);
+      body.add(stripe);
+    }
+  } else if (kind === 'banteng') {
+    const hump = new THREE.Mesh(new THREE.DodecahedronGeometry(0.42, 0), secondaryMat);
+    hump.position.set(0, 0.42, 0.34);
+    body.add(hump);
+    hitMeshes.push(hump);
+  } else if (kind === 'serigala') {
+    const ruff = new THREE.Mesh(new THREE.ConeGeometry(0.44, 0.56, 7), secondaryMat);
+    ruff.rotation.x = Math.PI / 2;
+    ruff.position.set(0, 0.22, 0.54);
+    body.add(ruff);
+  } else {
+    // komodo dorsal ridge plates
+    for (let i = -2; i <= 2; i++) {
+      const ridge = new THREE.Mesh(new THREE.ConeGeometry(0.1, 0.24, 4), glowMat);
+      ridge.position.set(0, 0.38, i * 0.28);
+      body.add(ridge);
+    }
+  }
+
+  // Head + Snout + Fangs/Horns + Glowing Predator Eyes
+  const head = new THREE.Group();
+  head.position.set(0, kind === 'komodo' ? 0.16 : 0.36, torsoLen * 0.5 + 0.12);
+
+  const cranium = new THREE.Mesh(
+    new THREE.BoxGeometry(kind === 'banteng' ? 0.52 : 0.44, 0.38, 0.46),
+    primaryMat,
+  );
+  cranium.castShadow = true;
+  head.add(cranium);
+  hitMeshes.push(cranium);
+
+  const snout = new THREE.Mesh(
+    new THREE.BoxGeometry(0.32, 0.22, kind === 'komodo' ? 0.48 : 0.32),
+    secondaryMat,
+  );
+  snout.position.set(0, -0.06, 0.32);
+  head.add(snout);
+
+  for (const dir of [-1, 1]) {
+    const eye = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.06, 0.05), glowMat);
+    eye.position.set(dir * 0.14, 0.08, 0.24);
+    head.add(eye);
+
+    if (kind === 'banteng') {
+      const horn = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.48, 5), hornMat);
+      horn.position.set(dir * 0.28, 0.24, 0.04);
+      horn.rotation.z = -dir * 0.95;
+      horn.rotation.x = 0.35;
+      head.add(horn);
+    } else if (kind === 'harimau' || kind === 'serigala') {
+      const ear = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.2, 4), secondaryMat);
+      ear.position.set(dir * 0.16, 0.26, -0.06);
+      head.add(ear);
+      const fang = new THREE.Mesh(new THREE.ConeGeometry(0.032, 0.14, 4), hornMat);
+      fang.position.set(dir * 0.09, -0.18, 0.4);
+      fang.rotation.x = Math.PI;
+      head.add(fang);
+    }
+  }
+  body.add(head);
+
+  // 4 Articulated Legs: armL/armR = front paws, legL/legR = hind paws
+  const makeBeastLeg = (xOff: number, zOff: number) => {
+    const limb = new THREE.Group();
+    limb.position.set(xOff, -0.12, zOff);
+    const legH = kind === 'komodo' ? 0.42 : 0.64;
+    const upper = new THREE.Mesh(new THREE.BoxGeometry(0.2, legH, 0.22), primaryMat);
+    upper.position.y = -legH * 0.48;
+    upper.castShadow = true;
+    const paw = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.12, 0.28), secondaryMat);
+    paw.position.set(0, -legH + 0.04, 0.05);
+    limb.add(upper, paw);
+    hitMeshes.push(upper);
+    return limb;
+  };
+
+  const legX = torsoW * 0.42;
+  const frontZ = torsoLen * 0.35;
+  const backZ = -torsoLen * 0.35;
+  const armL = makeBeastLeg(-legX, frontZ);
+  const armR = makeBeastLeg(legX, frontZ);
+  const legL = makeBeastLeg(-legX, backZ);
+  const legR = makeBeastLeg(legX, backZ);
+  body.add(armL, armR, legL, legR);
+
+  // Articulated Tail (sash pivot)
+  const sash = new THREE.Group();
+  sash.position.set(0, 0.16, -torsoLen * 0.5);
+  const tailLen = kind === 'komodo' ? 1.15 : 0.85;
+  const tail = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.14, tailLen), secondaryMat);
+  tail.position.set(0, -0.05, -tailLen * 0.46);
+  tail.rotation.x = 0.28;
+  const tailTip = new THREE.Mesh(new THREE.OctahedronGeometry(0.11, 0), glowMat);
+  tailTip.position.set(0, -0.18, -tailLen * 0.92);
+  sash.add(tail, tailTip);
+  body.add(sash);
+
+  const weaponPivot = new THREE.Group();
+  body.add(weaponPivot);
+
+  const auraRing = new THREE.Mesh(
+    new THREE.RingGeometry(0.82 * s, 1.08 * s, 20),
+    new THREE.MeshBasicMaterial({
+      color: species.accentColor,
+      transparent: true,
+      opacity: 0.26,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    }),
+  );
+  auraRing.rotation.x = -Math.PI / 2;
+  auraRing.position.y = 0.05;
+  root.add(auraRing);
+
+  const shieldDome = new THREE.Mesh(
+    new THREE.SphereGeometry(0.1, 6, 6),
+    new THREE.MeshBasicMaterial({ visible: false }),
+  );
+  root.add(shieldDome);
+
+  return {
+    root,
+    body,
+    head,
+    armL,
+    armR,
+    legL,
+    legR,
+    weaponPivot,
+    sash,
+    auraRing,
+    shieldDome,
+    hitMeshes,
+    shadowPlane,
+  };
 }

@@ -507,6 +507,7 @@ export type CoopSyncPacket =
   | { kind: 'kill'; ids: number[] }
   | { kind: 'post'; postNumber: number }
   | { kind: 'action'; action: 'dash' | 'jump' }
+  | { kind: 'weapon'; tier: number }
   | { kind: 'death'; deaths: number; postNumber: number }
   | { kind: 'respawn'; postNumber: number }
   | { kind: 'clear'; score: number; elapsed: number; isFinalStage: boolean }
@@ -576,6 +577,9 @@ export function serializeCoopSyncPacket(packet: CoopSyncPacket): string[] {
     chunks.push(`${COOP_SYNC_PREFIX}P:${p}`);
   } else if (packet.kind === 'action') {
     chunks.push(`${COOP_SYNC_PREFIX}A:${packet.action}`);
+  } else if (packet.kind === 'weapon') {
+    const t = Math.max(0, Math.min(4, Math.round(packet.tier)));
+    chunks.push(`${COOP_SYNC_PREFIX}W:${t}`);
   } else if (packet.kind === 'death') {
     const d = Math.max(1, Math.min(COOP_MAX_DEATHS, Math.round(packet.deaths)));
     const p = Math.max(1, Math.min(10, Math.round(packet.postNumber)));
@@ -630,6 +634,11 @@ export function parseCoopSyncPacket(text: string): CoopSyncPacket | null {
   if (body.startsWith('A:')) {
     const act = body.slice(2);
     if (act === 'dash' || act === 'jump') return { kind: 'action', action: act };
+    return null;
+  }
+  if (body.startsWith('W:')) {
+    const tier = Number(body.slice(2));
+    if (Number.isInteger(tier) && tier >= 0 && tier <= 4) return { kind: 'weapon', tier };
     return null;
   }
   if (body.startsWith('X:')) {

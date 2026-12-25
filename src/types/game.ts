@@ -280,6 +280,10 @@ export interface GameProgress {
   adminTestMode: boolean;
   /** Map characterId -> array of completed stage numbers (1..5) */
   completedStages: Record<string, number[]>;
+  /** Highest unlocked weapon tier per characterId (0 = base, 1..4 = upgrade 1..4) */
+  unlockedWeaponTiers?: Record<string, number>;
+  /** Currently equipped weapon tier per characterId (0..4) */
+  equippedWeaponTiers?: Record<string, number>;
   /** Best score per characterId */
   bestScores: Record<string, number>;
   /** Best completion time in seconds for full 5-stage clear */

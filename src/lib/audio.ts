@@ -283,6 +283,29 @@ class SoundEngine {
     });
   }
 
+  coronation(): void {
+    this.unlock();
+    // Deep Keraton gong + Pelog royal brass fanfare rising into golden chord
+    this.tone('sine', 98, 49, 1.8, 0.28, 0);
+    this.tone('sine', 146.83, 146.83, 1.4, 0.14, 0.04);
+    const melody = [293.66, 329.63, 440, 587.33, 659.25, 880, 1174.66];
+    melody.forEach((n, i) => {
+      const delay = 0.22 + i * 0.14;
+      this.tone('triangle', n, n * 1.005, 0.95, 0.13, delay);
+      this.tone('sine', n * 0.5, n * 0.5, 1.1, 0.09, delay);
+    });
+    // Final triumphant chord
+    [293.66, 440, 587.33, 880].forEach((n) => {
+      this.tone('triangle', n, n, 1.8, 0.09, 1.32);
+    });
+  }
+
+  beastRoar(): void {
+    this.unlock();
+    this.tone('sawtooth', 145, 58, 0.36, 0.16);
+    this.noise(0.3, 0.15, 480, 0.02);
+  }
+
   defeat(): void {
     this.unlock();
     this.tone('sawtooth', 220, 146, 0.45, 0.12);

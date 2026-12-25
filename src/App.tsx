@@ -3,6 +3,7 @@ import {
   CHARACTERS,
   getCharacterById,
   getNextCharacter,
+  isCharacterComplete,
   isCharacterUnlocked,
 } from './data/characters';
 import { PejuangEngine } from './game/engine';
@@ -39,6 +40,7 @@ import { AdminPanel } from './components/AdminPanel';
 import { CharacterSelect } from './components/CharacterSelect';
 import { CoopInGameComms } from './components/CoopCommsPanel';
 import { CoopModal } from './components/CoopModal';
+import { CoronationCeremony } from './components/CoronationCeremony';
 import { GameHUD } from './components/GameHUD';
 import { HadithGateModal } from './components/HadithGateModal';
 import { HadithHistoryModal } from './components/HadithHistoryModal';
@@ -127,6 +129,7 @@ export default function App() {
   const [coopExitNotice, setCoopExitNotice] = useState<string | null>(null);
   const [hadithHistoryOpen, setHadithHistoryOpen] = useState(false);
   const [hadithGatePost, setHadithGatePost] = useState<number | null>(null);
+  const [coronationOpen, setCoronationOpen] = useState(false);
   const [trialExpiredOpen, setTrialExpiredOpen] = useState(false);
   const [isTouch, setIsTouch] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -152,14 +155,20 @@ export default function App() {
     : lobbyCommsIdentity;
 
   const coopComms = useCoopComms(activeCommsIdentity, coopModalOpen || inGameChatOpen);
+  const equippedWeaponTier = storage.getEquippedWeaponTier(selectedChar.id, progress);
+  const liberatedCount = CHARACTERS.filter((c) => isCharacterComplete(c.id, progress)).length;
+  const allHeroesComplete = liberatedCount === CHARACTERS.length;
+
   const prefsRef = useRef({
     graphicsQuality: progress.graphicsQuality,
     cameraZoom: progress.cameraZoom,
+    weaponTier: equippedWeaponTier,
     globalConfig,
   });
   prefsRef.current = {
     graphicsQuality: progress.graphicsQuality,
     cameraZoom: progress.cameraZoom,
+    weaponTier: equippedWeaponTier,
     globalConfig,
   };
 
@@ -306,6 +315,7 @@ export default function App() {
         onHudUpdate: (snap) => setHud(snap),
         onStageClear: ({ score, elapsed, isFinalStage }) => {
           setEndStats({ score, elapsed });
+          const wasAllDone = CHARACTERS.every((c) => isCharacterComplete(c.id, storage.getProgress()));
           const updated = storage.markStageComplete(
             selectedChar.id,
             activeMission.stage,
@@ -313,6 +323,10 @@ export default function App() {
             isFinalStage ? elapsed : undefined,
           );
           setProgress(updated);
+          const nowAllDone = CHARACTERS.every((c) => isCharacterComplete(c.id, updated));
+          if (isFinalStage && nowAllDone && !wasAllDone) {
+            setCoronationOpen(true);
+          }
         },
         onGameOver: ({ score, elapsed }) => {
           setEndStats({ score, elapsed });
@@ -730,6 +744,14 @@ export default function App() {
             sfx.click();
             setSelectedStage(s);
           }}
+          onEquipWeaponTier={(charId, tier) => {
+            sfx.click();
+            setProgress(storage.equipWeaponTier(charId, tier));
+          }}
+          onOpenCoronation={() => {
+            sfx.click();
+            setCoronationOpen(true);
+          }}
           onBack={() => {
             sfx.click();
             setScreen('title');
@@ -748,6 +770,7 @@ export default function App() {
         <StoryIntro
           character={resolvedSelectedChar}
           mission={activeMission}
+          weaponTier={equippedWeaponTier}
           onStart={handleStartBattle}
           onBack={() => {
             sfx.click();
@@ -864,6 +887,9 @@ export default function App() {
               score={endStats.score}
               elapsed={endStats.elapsed}
               unlockedNextHeroName={getNextCharacter(selectedChar.id)?.name}
+              liberatedCount={liberatedCount}
+              allHeroesComplete={allHeroesComplete}
+              onOpenCoronation={() => setCoronationOpen(true)}
               onNextHero={handleNextHero}
               onRoster={() => {
                 leaveCoopIfActive();
@@ -962,6 +988,16 @@ export default function App() {
             setCoopModalOpen(false);
           }}
           onStartCoopMatch={handleStartCoopMatch}
+        />
+      )}
+
+      {coronationOpen && (
+        <CoronationCeremony
+          onClose={() => {
+            setCoronationOpen(false);
+            leaveCoopIfActive();
+            setScreen('roster');
+          }}
         />
       )}
 

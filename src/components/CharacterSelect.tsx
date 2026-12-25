@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   Clock,
   Compass,
+  Crown,
   Info,
   Lock,
   Maximize2,
@@ -21,9 +22,12 @@ import {
   getPreviousCharacter,
   getUnlockedCount,
   hasAllUnlocked,
+  isCharacterComplete,
   isCharacterUnlocked,
 } from '../data/characters';
 import { getMissionPathForStage } from '../data/missionPaths';
+import { getHeroWeapons } from '../data/weapons';
+import { storage } from '../lib/storage';
 import type { CharacterDefinition, GameProgress, MissionDefinition } from '../types/game';
 import {
   CharacterMissionMapModal,
@@ -45,6 +49,8 @@ interface CharacterSelectProps {
   onStartTrial: () => void;
   onSelectChar: (char: CharacterDefinition) => void;
   onSelectStage: (stage: number) => void;
+  onEquipWeaponTier: (charId: string, tier: number) => void;
+  onOpenCoronation: () => void;
   onBack: () => void;
   onLaunchMission: (char: CharacterDefinition, mission: MissionDefinition) => void;
   onOpenAccess: (tab: 'buy' | 'code') => void;
@@ -78,6 +84,8 @@ export function CharacterSelect({
   onStartTrial,
   onSelectChar,
   onSelectStage,
+  onEquipWeaponTier,
+  onOpenCoronation,
   onBack,
   onLaunchMission,
   onOpenAccess,
@@ -103,6 +111,12 @@ export function CharacterSelect({
   const charUnlocked = isCharacterUnlocked(selectedChar.id, progress);
   const prevChar = getPreviousCharacter(selectedChar.id);
   const unlockedCount = getUnlockedCount(progress);
+  const allHeroesComplete = CHARACTERS.every((c) => isCharacterComplete(c.id, progress));
+
+  const heroWeapons = getHeroWeapons(selectedChar.id);
+  const maxWeaponTier = storage.getUnlockedWeaponTier(selectedChar.id, progress);
+  const equippedWeaponTier = storage.getEquippedWeaponTier(selectedChar.id, progress);
+  const activeWeapon = heroWeapons[equippedWeaponTier] ?? heroWeapons[0];
 
   const isStageUnlocked = (stage: number) => {
     if (hasAllUnlocked(progress)) return true;
@@ -119,6 +133,46 @@ export function CharacterSelect({
   ];
 
   const activePath = getMissionPathForStage(activeMission.stage);
+
+  const renderWeaponTierBar = (compact: boolean) => (
+    <div className={compact ? 'space-y-1' : 'space-y-1'}>
+      <div className="flex items-center justify-between gap-1 text-[9px] sm:text-[10px]">
+        <span className="truncate font-semibold text-[#F0C96F]">{activeWeapon.name}</span>
+        <span className="shrink-0 font-mono-tab text-[#9FE8B5]">x{activeWeapon.damageMult.toFixed(1)}</span>
+      </div>
+      <div className="grid grid-cols-5 gap-1">
+        {heroWeapons.map((w) => {
+          const unlocked = w.tier <= maxWeaponTier;
+          const active = w.tier === equippedWeaponTier;
+          return (
+            <button
+              key={w.tier}
+              type="button"
+              disabled={!unlocked}
+              onClick={() => onEquipWeaponTier(selectedChar.id, w.tier)}
+              title={
+                unlocked
+                  ? `${w.name} (x${w.damageMult.toFixed(1)})`
+                  : `Terkunci — Selesaikan Misi ${w.tier}`
+              }
+              className={`flex items-center justify-center gap-0.5 rounded border font-mono-tab transition-colors ${
+                compact ? 'py-0.5 text-[8px]' : 'py-0.5 text-[9px]'
+              } ${
+                active
+                  ? 'bg-[#8F1D26] border-[#F0C96F] text-[#FFF3D1] font-bold'
+                  : unlocked
+                    ? 'bg-[#1F1916] border-white/15 text-[#D8CCB4] hover:border-[#D4A243]/60'
+                    : 'bg-[#120F0D] border-white/5 text-[#6D6354] opacity-55 cursor-not-allowed'
+              }`}
+            >
+              {!unlocked && <Lock className="w-2 h-2 shrink-0" />}
+              <span>{w.tier === 0 ? 'Asli' : `U${w.tier}`}</span>
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
 
   const renderMissionGrid = (compact: boolean) => (
     <div className={`grid grid-cols-5 ${compact ? 'gap-1' : 'gap-1.5'}`}>
@@ -347,6 +401,17 @@ export function CharacterSelect({
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0 text-[11px]">
+          {allHeroesComplete && (
+            <button
+              type="button"
+              onClick={onOpenCoronation}
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-gradient-to-b from-[#D4A243] to-[#A6781E] text-[#1A120B] font-bold whitespace-nowrap shadow"
+            >
+              <Crown className="w-3.5 h-3.5 shrink-0" />
+              <span className="hidden sm:inline">Penobatan Raja</span>
+              <span className="sm:hidden">Raja</span>
+            </button>
+          )}
           {mode !== 'desktop' && (
             <button
               onClick={() => setInfoOpen(true)}
@@ -392,7 +457,7 @@ export function CharacterSelect({
           {/* Top: 3D Hero Showcase + Compact Stats (44% height) */}
           <div className="flex-[4.4] min-h-0 flex gap-2 overflow-hidden">
             <div className="relative w-[50%] h-full min-h-0 rounded-xl overflow-hidden bg-gradient-to-b from-[#241916] via-[#171210] to-[#0F0D0C] border border-[#D4A243]/35 shrink-0">
-              <CharacterPreview3D character={selectedChar} />
+              <CharacterPreview3D character={selectedChar} weaponTier={equippedWeaponTier} />
               <div className="pointer-events-none absolute top-1.5 left-1.5 flex items-center gap-1">
                 <ElementCrest element={selectedChar.element} color={selectedChar.accentHex} size={16} />
                 <span className="text-[9px] font-medium text-[#F5EFE2]">{selectedChar.elementLabel}</span>
@@ -424,9 +489,8 @@ export function CharacterSelect({
                   </div>
                 ))}
               </div>
-              <div className="text-[9px] sm:text-[10px] text-[#C9BFA9] border-t border-white/10 pt-1 shrink-0 space-y-0.5">
-                <div className="text-[#F0C96F] font-semibold truncate">{selectedChar.jutsuName}</div>
-                <div className="truncate">{selectedChar.weaponName}</div>
+              <div className="border-t border-white/10 pt-1 shrink-0">
+                {renderWeaponTierBar(true)}
               </div>
             </div>
           </div>
@@ -464,7 +528,7 @@ export function CharacterSelect({
         <div className="flex-1 min-h-0 flex flex-row gap-1.5 p-1.5 safe-pad-x safe-pad-bottom overflow-hidden touch-none-strict">
           {/* Col 1: 3D Preview */}
           <div className="relative w-[26%] h-full min-h-0 rounded-xl overflow-hidden bg-gradient-to-b from-[#241916] via-[#171210] to-[#0F0D0C] border border-[#D4A243]/35 shrink-0">
-            <CharacterPreview3D character={selectedChar} />
+            <CharacterPreview3D character={selectedChar} weaponTier={equippedWeaponTier} />
             <div className="pointer-events-none absolute top-1.5 left-1.5 flex items-center gap-1">
               <ElementCrest element={selectedChar.element} color={selectedChar.accentHex} size={14} />
               <span className="text-[9px] text-[#F5EFE2] font-medium">{selectedChar.elementLabel}</span>
@@ -479,7 +543,7 @@ export function CharacterSelect({
             </div>
           </div>
 
-          {/* Col 2: Compact Stats + Mission Picker + Pinned CTA */}
+          {/* Col 2: Compact Stats + Weapon Tier + Mission Picker + Pinned CTA */}
           <div className="flex-1 min-w-0 h-full min-h-0 flex flex-col justify-between gap-1 bg-[#15110F]/80 border border-white/10 rounded-xl p-2 overflow-hidden">
             <div className="grid grid-cols-4 gap-1.5 text-[9px] shrink-0">
               {statItems.map((s) => (
@@ -498,6 +562,8 @@ export function CharacterSelect({
               ))}
             </div>
 
+            <div className="shrink-0">{renderWeaponTierBar(true)}</div>
+
             <div className="flex flex-col gap-1 min-h-0">
               <div className="flex items-center justify-between gap-2 text-[10px] shrink-0">
                 <span className="font-semibold truncate" style={{ color: activePath.accentHex }}>
@@ -513,9 +579,6 @@ export function CharacterSelect({
                 </button>
               </div>
               {renderMissionGrid(true)}
-              <p className="text-[9px] text-[#C9BFA9] truncate">
-                {activePath.routeStyleLabel} — {activeMission.objective}
-              </p>
             </div>
 
             <div className="flex items-center justify-between gap-2 shrink-0">
@@ -537,7 +600,7 @@ export function CharacterSelect({
         <div className="flex-1 min-h-0 flex flex-row gap-3 xl:gap-4 p-3 xl:p-4 overflow-hidden">
           {/* Col 1: Full-height 3D Hero Showcase */}
           <div className="relative w-[34%] xl:w-[37%] h-full min-h-0 rounded-xl overflow-hidden bg-gradient-to-b from-[#241916] via-[#171210] to-[#0F0D0C] border border-[#D4A243]/35 shrink-0">
-            <CharacterPreview3D character={selectedChar} />
+            <CharacterPreview3D character={selectedChar} weaponTier={equippedWeaponTier} />
             <div className="pointer-events-none absolute top-3 left-3 flex items-center gap-2">
               <ElementCrest element={selectedChar.element} color={selectedChar.accentHex} size={22} />
               <span className="text-xs font-medium text-[#F5EFE2]">
@@ -581,14 +644,12 @@ export function CharacterSelect({
             </div>
 
             <div className="grid grid-cols-2 gap-2 pt-2 border-t border-white/10 text-[11px] min-h-0 overflow-hidden">
-              <div className="min-w-0 overflow-hidden">
-                <div className="flex items-center gap-1 text-[#F0C96F] font-semibold mb-0.5 truncate">
+              <div className="min-w-0 overflow-hidden space-y-1">
+                <div className="flex items-center gap-1 text-[#F0C96F] font-semibold truncate">
                   <Swords className="w-3 h-3 shrink-0" />
-                  <span className="truncate">{selectedChar.weaponName}</span>
+                  <span className="truncate">Senjata (5 Tingkat)</span>
                 </div>
-                <p className="text-[#B8AC96] leading-snug line-clamp-2">
-                  Kombo jarak dekat, Serbu, dash & 10 pos penjagaan.
-                </p>
+                {renderWeaponTierBar(false)}
               </div>
               <div className="min-w-0 overflow-hidden">
                 <div className="flex items-center gap-1 text-[#F0C96F] font-semibold mb-0.5 truncate">
