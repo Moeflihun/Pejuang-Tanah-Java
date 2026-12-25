@@ -15,6 +15,7 @@ import {
   Skull,
   Sparkles,
   Swords,
+  Wifi,
   X,
 } from 'lucide-react';
 import {
@@ -51,6 +52,8 @@ interface CharacterSelectProps {
   onSelectStage: (stage: number) => void;
   onEquipWeaponTier: (charId: string, tier: number) => void;
   onOpenCoronation: () => void;
+  coopReturnMode?: 'create' | 'join' | null;
+  onOpenCoopFromRoster?: () => void;
   onBack: () => void;
   onLaunchMission: (char: CharacterDefinition, mission: MissionDefinition) => void;
   onOpenAccess: (tab: 'buy' | 'code') => void;
@@ -86,6 +89,8 @@ export function CharacterSelect({
   onSelectStage,
   onEquipWeaponTier,
   onOpenCoronation,
+  coopReturnMode = null,
+  onOpenCoopFromRoster,
   onBack,
   onLaunchMission,
   onOpenAccess,
@@ -226,28 +231,55 @@ export function CharacterSelect({
 
   const renderLaunchButtons = (compact: boolean) =>
     canPlay ? (
-      <button
-        onClick={() => onLaunchMission(selectedChar, activeMission)}
-        disabled={!charUnlocked || !isStageUnlocked(activeMission.stage)}
-        className={`inline-flex items-center justify-center gap-1.5 bg-gradient-to-b from-[#9E222D] to-[#6B121B] hover:from-[#B52A36] hover:to-[#7D1721] disabled:opacity-50 disabled:cursor-not-allowed text-[#F5EFE2] font-semibold rounded-lg border border-[#D4A243]/80 transition-colors whitespace-nowrap ${
-          compact ? 'w-full px-3 py-1.5 text-[11px]' : 'px-5 py-2.5 text-sm'
-        }`}
-      >
-        {charUnlocked ? (
-          <Play className="w-3.5 h-3.5 fill-current shrink-0" />
-        ) : (
-          <Lock className="w-3.5 h-3.5 shrink-0 text-[#F0C96F]" />
+      <div className={`flex items-center gap-1.5 ${compact ? 'w-full' : ''}`}>
+        <button
+          onClick={() => onLaunchMission(selectedChar, activeMission)}
+          disabled={!charUnlocked || !isStageUnlocked(activeMission.stage)}
+          className={`inline-flex items-center justify-center gap-1.5 bg-gradient-to-b from-[#9E222D] to-[#6B121B] hover:from-[#B52A36] hover:to-[#7D1721] disabled:opacity-50 disabled:cursor-not-allowed text-[#F5EFE2] font-semibold rounded-lg border border-[#D4A243]/80 transition-colors whitespace-nowrap ${
+            compact ? 'flex-1 min-w-0 px-2.5 py-1.5 text-[11px]' : 'px-5 py-2.5 text-sm'
+          }`}
+        >
+          {charUnlocked ? (
+            <Play className="w-3.5 h-3.5 fill-current shrink-0" />
+          ) : (
+            <Lock className="w-3.5 h-3.5 shrink-0 text-[#F0C96F]" />
+          )}
+          <span className="truncate">
+            {!charUnlocked && prevChar
+              ? compact
+                ? `Tamatkan ${prevChar.name.split(' ')[0]} (5/5)`
+                : `Selesaikan 5 Misi ${prevChar.name}`
+              : isStageUnlocked(activeMission.stage)
+                ? `Mulai Misi ${activeMission.stage}`
+                : `Selesaikan Misi ${activeMission.stage - 1}`}
+          </span>
+        </button>
+        {onOpenCoopFromRoster && (
+          <button
+            type="button"
+            onClick={onOpenCoopFromRoster}
+            className={`inline-flex items-center justify-center gap-1.5 font-semibold rounded-lg border transition-colors whitespace-nowrap shrink-0 ${
+              coopReturnMode
+                ? 'bg-[#0F3549] hover:bg-[#154863] border-[#38BDF8] text-[#E0F2FE]'
+                : 'bg-[#0F2230]/90 hover:bg-[#163348] border-[#38BDF8]/50 text-[#7DD3FC]'
+            } ${compact ? 'px-2.5 py-1.5 text-[10px]' : 'px-4 py-2.5 text-xs sm:text-sm'}`}
+            title="Buka Menu Main Online 2P dengan karakter & senjata ini"
+          >
+            <Wifi className="w-3.5 h-3.5 shrink-0" />
+            <span>
+              {coopReturnMode
+                ? compact
+                  ? 'Bawa 2P'
+                  : coopReturnMode === 'join'
+                    ? 'Bawa ke Gabung Ruang'
+                    : 'Bawa ke Buat Ruang'
+                : compact
+                  ? '2P'
+                  : 'Online 2P'}
+            </span>
+          </button>
         )}
-        <span className="truncate">
-          {!charUnlocked && prevChar
-            ? compact
-              ? `Tamatkan ${prevChar.name.split(' ')[0]} (5/5)`
-              : `Selesaikan 5 Misi ${prevChar.name}`
-            : isStageUnlocked(activeMission.stage)
-              ? `Mulai Misi ${activeMission.stage}`
-              : `Selesaikan Misi ${activeMission.stage - 1}`}
-        </span>
-      </button>
+      </div>
     ) : (
       <div className={`flex items-center gap-1.5 ${compact ? 'w-full' : 'flex-wrap'}`}>
         {!progress.trialExhausted && (
@@ -401,6 +433,17 @@ export function CharacterSelect({
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0 text-[11px]">
+          {coopReturnMode && onOpenCoopFromRoster && (
+            <button
+              type="button"
+              onClick={onOpenCoopFromRoster}
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#0F3549] hover:bg-[#154863] border border-[#38BDF8] text-[#E0F2FE] font-semibold whitespace-nowrap"
+            >
+              <Wifi className="w-3.5 h-3.5 shrink-0" />
+              <span className="hidden sm:inline">Kembali ke Online 2P</span>
+              <span className="sm:hidden">2P</span>
+            </button>
+          )}
           {allHeroesComplete && (
             <button
               type="button"

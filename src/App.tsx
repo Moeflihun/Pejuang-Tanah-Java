@@ -123,6 +123,11 @@ export default function App() {
   });
   const [adminOpen, setAdminOpen] = useState(false);
   const [coopModalOpen, setCoopModalOpen] = useState(false);
+  const [coopDraft, setCoopDraft] = useState<{
+    tab: 'create' | 'join';
+    joinCode: string;
+    fromCoop: boolean;
+  }>({ tab: 'create', joinCode: '', fromCoop: false });
   const [activeCoop, setActiveCoop] = useState<ActiveCoopSession | null>(null);
   const [lobbyCommsIdentity, setLobbyCommsIdentity] = useState<CoopCommsIdentity | null>(null);
   const [inGameChatOpen, setInGameChatOpen] = useState(false);
@@ -627,7 +632,7 @@ export default function App() {
     engineRef.current?.setPartnerState(null);
   }, []);
 
-  const handleOpenCoop = () => {
+  const handleOpenCoop = (preserveDraft = false) => {
     sfx.click();
     if (globalConfig.maintenanceMode && !progress.adminTestMode) {
       setMaintenanceNotice('Game sedang dalam perawatan Admin. Silakan coba lagi sebentar.');
@@ -640,6 +645,9 @@ export default function App() {
         setAccessModal({ open: true, tab: 'buy' });
       }
       return;
+    }
+    if (!preserveDraft) {
+      setCoopDraft({ tab: 'create', joinCode: '', fromCoop: false });
     }
     setCoopModalOpen(true);
   };
@@ -654,6 +662,7 @@ export default function App() {
     sawPartnerRef.current = false;
     setCoopExitNotice(null);
     setCoopModalOpen(false);
+    setCoopDraft({ tab: 'create', joinCode: '', fromCoop: false });
     setInGameChatOpen(false);
     setActiveCoop(session);
     coopRoomRef.current = room;
@@ -709,7 +718,7 @@ export default function App() {
             enterFullscreenIfTouch();
             handleQuickPlay();
           }}
-          onOpenCoop={handleOpenCoop}
+          onOpenCoop={() => handleOpenCoop(false)}
           onOpenAccess={(tab) => {
             sfx.click();
             setAccessModal({ open: true, tab });
@@ -752,8 +761,11 @@ export default function App() {
             sfx.click();
             setCoronationOpen(true);
           }}
+          coopReturnMode={coopDraft.fromCoop ? coopDraft.tab : null}
+          onOpenCoopFromRoster={() => handleOpenCoop(true)}
           onBack={() => {
             sfx.click();
+            setCoopDraft({ tab: 'create', joinCode: '', fromCoop: false });
             setScreen('title');
           }}
           onLaunchMission={(char, mission) => {
@@ -981,11 +993,26 @@ export default function App() {
           progress={progress}
           defaultCharId={selectedChar.id}
           defaultStage={selectedStage}
+          initialTab={coopDraft.tab}
+          initialJoinCode={coopDraft.joinCode}
           comms={coopComms}
           onLobbyIdentityChange={setLobbyCommsIdentity}
+          onEquipWeaponTier={(charId, tier) => {
+            sfx.click();
+            setProgress(storage.equipWeaponTier(charId, tier));
+          }}
+          onOpenRosterPicker={({ charId, stage, tab, joinCode }) => {
+            sfx.click();
+            setSelectedChar(getCharacterById(charId));
+            setSelectedStage(stage);
+            setCoopDraft({ tab, joinCode, fromCoop: true });
+            setCoopModalOpen(false);
+            setScreen('roster');
+          }}
           onClose={() => {
             setLobbyCommsIdentity(null);
             setCoopModalOpen(false);
+            setCoopDraft({ tab: 'create', joinCode: '', fromCoop: false });
           }}
           onStartCoopMatch={handleStartCoopMatch}
         />

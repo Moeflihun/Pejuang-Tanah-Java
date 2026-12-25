@@ -1,16 +1,19 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
+  ArrowRight,
   Check,
   CheckCircle2,
   Copy,
   Lock,
   Play,
   Share2,
+  Swords,
   Users,
   Wifi,
   X,
 } from 'lucide-react';
 import { CHARACTERS, getCharacterById, isCharacterUnlocked } from '../data/characters';
+import { getHeroWeapons, getWeaponForTier } from '../data/weapons';
 import {
   createCoopRoom,
   getLocalCoopPlayerId,
@@ -19,16 +22,20 @@ import {
   joinCoopRoom,
   leaveCoopRoom,
   normalizeRoomCode,
+  pushCoopSyncPacket,
   startCoopMatch,
   subscribeCoopRoom,
+  subscribeCoopSyncPackets,
   syncGuestUnlockStatus,
   updateCoopRoomMission,
   type ActiveCoopSession,
   type CoopRole,
   type CoopRoom,
 } from '../lib/coop';
+import { storage } from '../lib/storage';
 import type { GameProgress } from '../types/game';
 import type { CoopCommsIdentity } from '../lib/coopComms';
+import { CharacterPreview3D } from './CharacterPreview3D';
 import { CoopLobbyComms, type CoopCommsController } from './CoopCommsPanel';
 import { ElementCrest } from './Icons';
 
@@ -36,8 +43,17 @@ interface CoopModalProps {
   progress: GameProgress;
   defaultCharId: string;
   defaultStage: number;
+  initialTab?: 'create' | 'join';
+  initialJoinCode?: string;
   comms?: CoopCommsController;
   onLobbyIdentityChange?: (id: CoopCommsIdentity | null) => void;
+  onEquipWeaponTier: (charId: string, tier: number) => void;
+  onOpenRosterPicker: (ctx: {
+    charId: string;
+    stage: number;
+    tab: 'create' | 'join';
+    joinCode: string;
+  }) => void;
   onClose: () => void;
   onStartCoopMatch: (session: ActiveCoopSession, room: CoopRoom) => void;
 }
@@ -46,14 +62,18 @@ export function CoopModal({
   progress,
   defaultCharId,
   defaultStage,
+  initialTab = 'create',
+  initialJoinCode = '',
   comms,
   onLobbyIdentityChange,
+  onEquipWeaponTier,
+  onOpenRosterPicker,
   onClose,
   onStartCoopMatch,
 }: CoopModalProps) {
   const [playerId] = useState(() => getLocalCoopPlayerId());
   const [playerName, setPlayerName] = useState(() => getLocalCoopPlayerName() || 'Pejuang');
-  const [tab, setTab] = useState<'create' | 'join'>('create');
+  const [tab, setTab] = useState<'create' | 'join'>(initialTab);
 
   const safeDefaultChar = isCharacterUnlocked(defaultCharId, progress)
     ? defaultCharId
@@ -62,7 +82,7 @@ export function CoopModal({
   const [createStage, setCreateStage] = useState(
     isMissionUnlockedLocally(safeDefaultChar, defaultStage, progress) ? defaultStage : 1,
   );
-  const [joinCode, setJoinCode] = useState('');
+  const [joinCode, setJoinCode] = useState(() => normalizeRoomCode(initialJoinCode));
   const [joinCharId, setJoinCharId] = useState(safeDefaultChar);
 
   const [busy, setBusy] = useState(false);
@@ -71,6 +91,8 @@ export function CoopModal({
 
   const [room, setRoom] = useState<CoopRoom | null>(null);
   const [role, setRole] = useState<CoopRole | null>(null);
+  const [partnerLobbyWeaponTier, setPartnerLobbyWeaponTier] = useState<number | null>(null);
+  const lobbyWeaponAnnouncedRef = useRef<string>('');
 
   // Live room subscription while inside waiting lobby
   useEffect(() => {
@@ -80,18 +102,46 @@ export function CoopModal({
         setError('Ruangan ditutup oleh Host.');
         setRoom(null);
         setRole(null);
+        setPartnerLobbyWeaponTier(null);
         return;
       }
       if (live.status === 'ended') {
         setError('Sesi ruangan berakhir.');
         setRoom(null);
         setRole(null);
+        setPartnerLobbyWeaponTier(null);
         return;
       }
       setRoom(live);
     });
     return () => unsub();
   }, [room?.code]);
+
+  // Listen for partner weapon changes inside the waiting lobby
+  useEffect(() => {
+    if (!room?.code || room.status !== 'waiting') return;
+    const unsub = subscribeCoopSyncPackets(room.code, playerId, (packet) => {
+      if (packet.kind === 'weapon') {
+        setPartnerLobbyWeaponTier(packet.tier);
+      }
+    });
+    return () => unsub();
+  }, [room?.code, room?.status, playerId]);
+
+  // Broadcast local weapon tier in waiting lobby once both players are present
+  useEffect(() => {
+    if (!room || !role || room.status !== 'waiting' || !room.guestId) {
+      lobbyWeaponAnnouncedRef.current = '';
+      return;
+    }
+    const myCharId = role === 'host' ? room.hostCharId : room.guestCharId;
+    const myTier = storage.getEquippedWeaponTier(myCharId, progress);
+    const key = `${room.code}:${role}:${room.guestId}:${myCharId}:${myTier}`;
+    if (lobbyWeaponAnnouncedRef.current === key) return;
+    lobbyWeaponAnnouncedRef.current = key;
+    const myName = role === 'host' ? room.hostName : room.guestName;
+    void pushCoopSyncPacket(room.code, role, playerId, myName, { kind: 'weapon', tier: myTier });
+  }, [room, role, playerId, progress]);
 
   // Guest automatically re-verifies local mission unlock whenever Host changes mission
   useEffect(() => {
@@ -154,6 +204,7 @@ export function CoopModal({
         setError(res.message);
         return;
       }
+      setPartnerLobbyWeaponTier(null);
       setRoom(res.room);
       setRole('host');
     } finally {
@@ -176,6 +227,7 @@ export function CoopModal({
         setError(res.message);
         return;
       }
+      setPartnerLobbyWeaponTier(null);
       setRoom(res.room);
       setRole(res.room.hostId === playerId ? 'host' : 'guest');
     } finally {
@@ -212,6 +264,7 @@ export function CoopModal({
     }
     setRoom(null);
     setRole(null);
+    setPartnerLobbyWeaponTier(null);
     setError('');
   };
 
@@ -241,6 +294,154 @@ export function CoopModal({
     : false;
   const bothReady =
     Boolean(room?.guestId) && Boolean(room?.hostUnlocked) && Boolean(room?.guestUnlocked);
+
+  const renderHeroWeaponPreview = (charId: string, currentTab: 'create' | 'join', stageForPicker: number) => {
+    const hero = getCharacterById(charId);
+    const weapons = getHeroWeapons(hero.id);
+    const maxTier = storage.getUnlockedWeaponTier(hero.id, progress);
+    const equippedTier = storage.getEquippedWeaponTier(hero.id, progress);
+    const activeWeapon = weapons[equippedTier] ?? weapons[0];
+    const doneStages = (progress.completedStages[hero.id] ?? []).length;
+
+    return (
+      <div className="rounded-xl bg-[#1A1411] border border-[#D4A243]/45 p-2.5 flex flex-col sm:flex-row gap-2.5">
+        {/* Live 3D Character + Evolved Weapon Preview */}
+        <div className="relative w-full sm:w-28 h-32 sm:h-36 rounded-lg overflow-hidden bg-gradient-to-b from-[#251A16] via-[#171210] to-[#0F0D0C] border border-white/10 shrink-0">
+          <CharacterPreview3D character={hero} weaponTier={equippedTier} />
+          <div className="pointer-events-none absolute top-1.5 left-1.5 flex items-center gap-1">
+            <ElementCrest element={hero.element} color={hero.accentHex} size={14} />
+            <span className="text-[9px] font-semibold text-[#F5EFE2]">{hero.elementLabel}</span>
+          </div>
+          <div className="pointer-events-none absolute bottom-1 right-1.5 text-[9px] font-mono-tab text-[#F0C96F]">
+            {doneStages}/5
+          </div>
+        </div>
+
+        {/* Hero Identity, Owned Weapon Selector, and Jump to Pilih Pejuang */}
+        <div className="flex-1 min-w-0 flex flex-col justify-between gap-2">
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0">
+              <div className="font-display text-sm font-bold text-[#F5EFE2] truncate">
+                {hero.name}
+              </div>
+              <div className="text-[10px] text-[#C9BFA9] truncate">
+                {hero.title} · {hero.region}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() =>
+                onOpenRosterPicker({
+                  charId: hero.id,
+                  stage: stageForPicker,
+                  tab: currentTab,
+                  joinCode,
+                })
+              }
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-[#2A201A] hover:bg-[#3A2C23] border border-[#F0C96F]/55 text-[10px] font-semibold text-[#F0C96F] shrink-0 whitespace-nowrap"
+            >
+              <span>Pilih Pejuang</span>
+              <ArrowRight className="w-3 h-3" />
+            </button>
+          </div>
+
+          {/* Active weapon summary + 5-tier owned weapon switcher */}
+          <div className="rounded-lg bg-[#120E0C] border border-white/10 p-2 space-y-1.5">
+            <div className="flex items-center justify-between gap-1.5 text-[11px]">
+              <span className="inline-flex items-center gap-1 font-semibold text-[#F0C96F] truncate">
+                <Swords className="w-3 h-3 shrink-0" />
+                <span className="truncate">{activeWeapon.name}</span>
+              </span>
+              <span className="shrink-0 font-mono-tab text-[10px] px-1.5 py-0.5 rounded bg-[#781720] text-[#FFF3D1]">
+                x{activeWeapon.damageMult.toFixed(1)}
+              </span>
+            </div>
+            <div className="text-[10px] text-[#B8AC96] line-clamp-1">{activeWeapon.desc}</div>
+            <div className="grid grid-cols-5 gap-1">
+              {weapons.map((w) => {
+                const unlocked = w.tier <= maxTier;
+                const active = w.tier === equippedTier;
+                return (
+                  <button
+                    key={w.tier}
+                    type="button"
+                    disabled={!unlocked}
+                    onClick={() => onEquipWeaponTier(hero.id, w.tier)}
+                    title={
+                      unlocked
+                        ? `${w.name} (x${w.damageMult.toFixed(1)})`
+                        : `Terkunci — Selesaikan Misi ${w.tier}`
+                    }
+                    className={`flex items-center justify-center gap-0.5 py-1 rounded border font-mono-tab text-[9px] transition-colors ${
+                      active
+                        ? 'bg-[#8F1D26] border-[#F0C96F] text-[#FFF3D1] font-bold'
+                        : unlocked
+                          ? 'bg-[#1E1815] border-white/15 text-[#E5D8BF] hover:border-[#D4A243]/60'
+                          : 'bg-[#100D0B] border-white/5 text-[#665D50] opacity-55 cursor-not-allowed'
+                    }`}
+                  >
+                    {!unlocked && <Lock className="w-2.5 h-2.5 shrink-0" />}
+                    <span>{w.tier === 0 ? 'Asli' : `U${w.tier}`}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  };
+
+  const renderLobbySlotWeapon = (slotCharId: string, isMe: boolean, remoteTier: number | null) => {
+    const ch = getCharacterById(slotCharId);
+    const weapons = getHeroWeapons(ch.id);
+    const myMaxTier = storage.getUnlockedWeaponTier(ch.id, progress);
+    const tierToShow = isMe
+      ? storage.getEquippedWeaponTier(ch.id, progress)
+      : (remoteTier ?? 0);
+    const weapon = getWeaponForTier(ch.id, tierToShow);
+
+    return (
+      <div className="mt-1.5 pt-1.5 border-t border-white/10 space-y-1">
+        <div className="flex items-center justify-between gap-1 text-[10px]">
+          <span className="inline-flex items-center gap-1 text-[#F0C96F] font-medium truncate">
+            <Swords className="w-2.5 h-2.5 shrink-0" />
+            <span className="truncate">{weapon.name}</span>
+          </span>
+          {(isMe || remoteTier !== null) && (
+            <span className="font-mono-tab text-[9px] text-[#9FE8B5] shrink-0">
+              x{weapon.damageMult.toFixed(1)}
+            </span>
+          )}
+        </div>
+        {isMe && (
+          <div className="grid grid-cols-5 gap-0.5">
+            {weapons.map((w) => {
+              const unlocked = w.tier <= myMaxTier;
+              const active = w.tier === tierToShow;
+              return (
+                <button
+                  key={w.tier}
+                  type="button"
+                  disabled={!unlocked}
+                  onClick={() => onEquipWeaponTier(ch.id, w.tier)}
+                  className={`py-0.5 rounded border font-mono-tab text-[8px] transition-colors ${
+                    active
+                      ? 'bg-[#8F1D26] border-[#F0C96F] text-[#FFF3D1] font-bold'
+                      : unlocked
+                        ? 'bg-[#120E0C] border-white/15 text-[#D8CCB4]'
+                        : 'bg-[#0D0A09] border-white/5 text-[#5D5448] opacity-50 cursor-not-allowed'
+                  }`}
+                >
+                  {w.tier === 0 ? 'Asli' : `U${w.tier}`}
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    );
+  };
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/82 p-2.5 sm:p-4 safe-pad-y safe-pad-x">
@@ -334,6 +535,8 @@ export function CoopModal({
                     </select>
                   </div>
 
+                  {renderHeroWeaponPreview(createCharId, 'create', createStage)}
+
                   <div>
                     <label className="block text-[11px] text-[#C9BFA9] mb-1">
                       Pilih Misi (Keduanya Wajib Sudah Membuka)
@@ -415,8 +618,10 @@ export function CoopModal({
                     </select>
                   </div>
 
+                  {renderHeroWeaponPreview(joinCharId, 'join', defaultStage)}
+
                   <p className="text-[11px] text-[#B8AC96] leading-relaxed bg-[#1B1614] border border-[#D4A243]/25 rounded-lg p-2.5">
-                    Sistem akan memeriksa progres misi Anda secara otomatis. Jika misi ruangan masih terkunci di akun Anda, Anda belum dapat bergabung.
+                    Pastikan karakter & senjata di atas sudah sesuai sebelum bergabung. Sistem juga memeriksa apakah misi ruangan sudah terbuka di akun Anda.
                   </p>
 
                   <button
@@ -520,7 +725,7 @@ export function CoopModal({
                   <div className="text-[10px] text-[#C9BFA9] truncate">
                     {getCharacterById(room.hostCharId).name}
                   </div>
-                  <div className="mt-1.5 inline-flex items-center gap-1 text-[10px] font-medium">
+                  <div className="mt-1 inline-flex items-center gap-1 text-[10px] font-medium">
                     {room.hostUnlocked ? (
                       <>
                         <CheckCircle2 className="w-3 h-3 text-[#7DD196]" />
@@ -533,6 +738,7 @@ export function CoopModal({
                       </>
                     )}
                   </div>
+                  {renderLobbySlotWeapon(room.hostCharId, role === 'host', partnerLobbyWeaponTier)}
                 </div>
 
                 {/* Slot 2: Guest */}
@@ -552,7 +758,7 @@ export function CoopModal({
                       <div className="text-[10px] text-[#C9BFA9] truncate">
                         {getCharacterById(room.guestCharId).name}
                       </div>
-                      <div className="mt-1.5 inline-flex items-center gap-1 text-[10px] font-medium">
+                      <div className="mt-1 inline-flex items-center gap-1 text-[10px] font-medium">
                         {room.guestUnlocked ? (
                           <>
                             <CheckCircle2 className="w-3 h-3 text-[#7DD196]" />
@@ -565,6 +771,7 @@ export function CoopModal({
                           </>
                         )}
                       </div>
+                      {renderLobbySlotWeapon(room.guestCharId, role === 'guest', partnerLobbyWeaponTier)}
                     </>
                   ) : (
                     <div className="py-2 text-[11px] text-[#8E8371]">
