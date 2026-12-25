@@ -327,9 +327,9 @@ export function CharacterSelect({
   };
 
   return (
-    <div className="relative w-full h-full flex flex-col bg-[#0F0D0C] overflow-hidden select-none">
+    <div className="fixed inset-0 w-full h-full max-h-[100dvh] flex flex-col bg-[#0F0D0C] overflow-hidden overscroll-none select-none touch-none-strict">
       {/* Ultra-compact Header (fits every screen cleanly) */}
-      <header className="flex items-center justify-between gap-2 px-2.5 sm:px-4 py-1 sm:py-2 safe-pad-top safe-pad-x bg-[#15110F] border-b border-[#D4A243]/25 shrink-0">
+      <header className="flex items-center justify-between gap-2 px-2.5 sm:px-4 py-1 sm:py-1.5 safe-pad-top safe-pad-x bg-[#15110F] border-b border-[#D4A243]/25 shrink-0">
         <div className="flex items-center gap-1.5 min-w-0">
           <button
             onClick={onBack}
@@ -461,9 +461,9 @@ export function CharacterSelect({
       )}
 
       {mode === 'landscape' && (
-        <div className="flex-1 min-h-0 flex flex-row gap-2 p-1.5 safe-pad-x safe-pad-bottom overflow-hidden">
+        <div className="flex-1 min-h-0 flex flex-row gap-1.5 p-1.5 safe-pad-x safe-pad-bottom overflow-hidden touch-none-strict">
           {/* Col 1: 3D Preview */}
-          <div className="relative w-[28%] h-full min-h-0 rounded-xl overflow-hidden bg-gradient-to-b from-[#241916] via-[#171210] to-[#0F0D0C] border border-[#D4A243]/35 shrink-0">
+          <div className="relative w-[26%] h-full min-h-0 rounded-xl overflow-hidden bg-gradient-to-b from-[#241916] via-[#171210] to-[#0F0D0C] border border-[#D4A243]/35 shrink-0">
             <CharacterPreview3D character={selectedChar} />
             <div className="pointer-events-none absolute top-1.5 left-1.5 flex items-center gap-1">
               <ElementCrest element={selectedChar.element} color={selectedChar.accentHex} size={14} />
@@ -527,7 +527,7 @@ export function CharacterSelect({
           </div>
 
           {/* Col 3: All 10 Heroes in crisp 2x5 grid — ZERO vertical scrolling! */}
-          <aside className="w-[30%] max-w-[235px] h-full min-h-0 shrink-0 grid grid-cols-2 grid-rows-5 gap-1 overflow-hidden">
+          <aside className="w-[31%] max-w-[235px] h-full min-h-0 shrink-0 grid grid-cols-2 grid-rows-5 gap-1 overflow-hidden">
             {CHARACTERS.map((char) => renderHeroGridCell(char, 'landscape'))}
           </aside>
         </div>

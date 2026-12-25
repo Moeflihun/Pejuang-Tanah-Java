@@ -8,6 +8,7 @@ import {
 import { PejuangEngine } from './game/engine';
 import { sfx } from './lib/audio';
 import { getCachedGlobalConfig, subscribeGlobalConfig } from './lib/cloudSync';
+import { applyCharacterSkills } from './lib/skillConfig';
 import {
   clearCoopCache,
   deleteCoopPlayerState,
@@ -170,6 +171,7 @@ export default function App() {
     engineRef.current?.setGlobalConfig(globalConfig);
   }, [globalConfig]);
 
+  const resolvedSelectedChar = applyCharacterSkills(selectedChar, globalConfig);
   const isTrial = storage.isTrialActive(progress);
   const canPlay = storage.canPlay(progress);
 
@@ -201,11 +203,25 @@ export default function App() {
       setIsTouch(coarse || 'ontouchstart' in window || navigator.maxTouchPoints > 0);
     };
     check();
-    window.addEventListener('resize', check);
-    const onFs = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    const resetScroll = () => {
+      window.scrollTo(0, 0);
+      if (document.documentElement) document.documentElement.scrollTop = 0;
+      if (document.body) document.body.scrollTop = 0;
+    };
+    const onFs = () => {
+      setIsFullscreen(Boolean(document.fullscreenElement));
+      resetScroll();
+    };
+    const onResize = () => {
+      check();
+      resetScroll();
+    };
+    window.addEventListener('resize', onResize);
+    window.addEventListener('orientationchange', resetScroll);
     document.addEventListener('fullscreenchange', onFs);
     return () => {
-      window.removeEventListener('resize', check);
+      window.removeEventListener('resize', onResize);
+      window.removeEventListener('orientationchange', resetScroll);
       document.removeEventListener('fullscreenchange', onFs);
     };
   }, []);
@@ -534,7 +550,7 @@ export default function App() {
   const collectedCount = (progress.completedStages[selectedChar.id] ?? []).length;
 
   return (
-    <div className="relative w-full h-full overflow-hidden bg-[#0F0D0C]">
+    <div className="fixed inset-0 w-full h-full max-h-[100dvh] overflow-hidden overscroll-none bg-[#0F0D0C]">
       {screen === 'title' && (
         <TitleScreen
           progress={progress}
@@ -573,7 +589,7 @@ export default function App() {
 
       {screen === 'roster' && (
         <CharacterSelect
-          selectedChar={selectedChar}
+          selectedChar={resolvedSelectedChar}
           selectedStage={selectedStage}
           progress={progress}
           canPlay={canPlay}
@@ -606,7 +622,7 @@ export default function App() {
 
       {screen === 'story_intro' && (
         <StoryIntro
-          character={selectedChar}
+          character={resolvedSelectedChar}
           mission={activeMission}
           onStart={handleStartBattle}
           onBack={() => {
@@ -617,9 +633,9 @@ export default function App() {
       )}
 
       {screen === 'playing' && (
-        <div className="relative w-full h-full overflow-hidden bg-[#0F0D0C]">
+        <div className="fixed inset-0 w-full h-full max-h-[100dvh] overflow-hidden overscroll-none touch-none-strict bg-[#0F0D0C]">
           {/* Isolated WebGL canvas mount */}
-          <div ref={canvasMountRef} className="w-full h-full" />
+          <div ref={canvasMountRef} className="w-full h-full touch-none-strict" />
 
           {webglLost && (
             <div className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#0F0D0C]/95 text-center p-6">
@@ -640,17 +656,13 @@ export default function App() {
 
           <GameHUD
             hud={hud}
-            character={selectedChar}
+            character={resolvedSelectedChar}
             mission={activeMission}
             collectedCount={collectedCount}
             muted={progress.muted}
-            isFullscreen={isFullscreen}
             trialRemainingSec={isTrial ? progress.trialRemainingSec : null}
             onPause={() => engineRef.current?.setPaused(true)}
             onToggleMute={toggleMute}
-            onToggleFullscreen={toggleFullscreen}
-            onZoomIn={() => engineRef.current?.adjustCameraZoom(-0.14)}
-            onZoomOut={() => engineRef.current?.adjustCameraZoom(0.14)}
           />
 
           {activeCoop && hud.phase === 'playing' && (
@@ -666,7 +678,7 @@ export default function App() {
           {isTouch && hud.phase === 'playing' && (
             <TouchControls
               hud={hud}
-              character={selectedChar}
+              character={resolvedSelectedChar}
               onMove={handleTouchMove}
               onAction={handleTouchAction}
             />

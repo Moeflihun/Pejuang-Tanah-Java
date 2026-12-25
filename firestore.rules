@@ -47,7 +47,7 @@ service cloud.firestore {
           'trialMinutes', 'post1HpBonusPct',
           'playerHpMultiplier', 'playerDamageMultiplier',
           'enemyHpMultiplier', 'enemyDamageMultiplier', 'bossShieldMultiplier',
-          'hadithStrictPercent', 'announcement', 'maintenanceMode', 'updatedAt'
+          'hadithStrictPercent', 'announcement', 'maintenanceMode', 'characterSkills', 'updatedAt'
         ])
         && data.bankName is string && data.bankName.size() <= 60
         && data.accountNumber is string && data.accountNumber.size() <= 40
@@ -66,6 +66,17 @@ service cloud.firestore {
         && data.hadithStrictPercent is number && data.hadithStrictPercent >= 50 && data.hadithStrictPercent <= 100
         && data.announcement is string && data.announcement.size() <= 240
         && data.maintenanceMode is bool
+        && (
+          !('characterSkills' in data)
+          || (
+            data.characterSkills is map
+            && data.characterSkills.size() <= 10
+            && data.characterSkills.keys().hasOnly([
+              'raden-agni', 'ki-bima-bhumi', 'sari-tirta', 'arya-bayu', 'kilat-jaya',
+              'gatot-loha', 'dewi-daun', 'karsa-bayangan', 'raksa-agung', 'wira-rimba'
+            ])
+          )
+        )
         && data.updatedAt is timestamp;
     }
 

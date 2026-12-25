@@ -16,6 +16,7 @@ import {
 import { auth, db, handleFirestoreError, OperationType } from '../firebase';
 import type { AccessCodeRecord, GlobalGameConfig, PurchaseOrder } from '../types/game';
 import { DEFAULT_PAYMENT } from './storage';
+import { sanitizeCharacterSkillsMap } from './skillConfig';
 
 const GLOBAL_CONFIG_KEY = 'ptj_global_config_v1';
 
@@ -31,6 +32,7 @@ export const DEFAULT_GLOBAL_CONFIG: GlobalGameConfig = {
   hadithStrictPercent: 100,
   announcement: '',
   maintenanceMode: false,
+  characterSkills: {},
 };
 
 function clampNum(val: unknown, min: number, max: number, fallback: number): number {
@@ -60,6 +62,7 @@ export function sanitizeGlobalConfig(raw: Partial<GlobalGameConfig>): GlobalGame
     hadithStrictPercent: Math.round(clampNum(raw.hadithStrictPercent, 50, 100, 100)),
     announcement: String(raw.announcement ?? '').slice(0, 240),
     maintenanceMode: Boolean(raw.maintenanceMode),
+    characterSkills: sanitizeCharacterSkillsMap(raw.characterSkills),
   };
 }
 

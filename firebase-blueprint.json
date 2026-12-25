@@ -22,6 +22,10 @@
         "hadithStrictPercent": { "type": "number" },
         "announcement": { "type": "string", "maxLength": 240 },
         "maintenanceMode": { "type": "boolean" },
+        "characterSkills": {
+          "type": "object",
+          "description": "Override pengaturan Jurus & Ulti per karakter (maksimal 10 ID karakter valid)."
+        },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": [

@@ -13,6 +13,7 @@ import type {
 } from '../types/game';
 import { sfx } from '../lib/audio';
 import { DEFAULT_GLOBAL_CONFIG } from '../lib/cloudSync';
+import { resolveCharacterSkill } from '../lib/skillConfig';
 import { getCharacterById } from '../data/characters';
 import { STALE_PARTNER_MS, type CoopActionKind, type CoopPlayerState } from '../lib/coop';
 import {
@@ -477,6 +478,9 @@ export class PejuangEngine {
     const w = container.clientWidth || window.innerWidth;
     const h = container.clientHeight || window.innerHeight;
     this.renderer.setSize(w, h);
+    this.renderer.domElement.style.display = 'block';
+    this.renderer.domElement.style.touchAction = 'none';
+    this.renderer.domElement.style.userSelect = 'none';
     container.innerHTML = '';
     container.appendChild(this.renderer.domElement);
 
@@ -544,12 +548,14 @@ export class PejuangEngine {
     this.showBanner(`M${this.mission.stage}: ${this.mission.title}`, `${this.mission.directionLabel} · Pos 1/${POST_COUNT}`, 2.2);
 
     window.addEventListener('resize', this.handleResize);
+    window.addEventListener('orientationchange', this.handleResize);
+    window.visualViewport?.addEventListener('resize', this.handleResize);
     window.addEventListener('keydown', this.handleKeyDown, { passive: false });
     window.addEventListener('keyup', this.handleKeyUp);
     window.addEventListener('blur', this.handleBlur);
     document.addEventListener('visibilitychange', this.handleVisibility);
     this.renderer.domElement.addEventListener('wheel', this.handleWheel, { passive: false });
-    this.renderer.domElement.addEventListener('touchstart', this.handleTouchStart, { passive: true });
+    this.renderer.domElement.addEventListener('touchstart', this.handleTouchStart, { passive: false });
     this.renderer.domElement.addEventListener('touchmove', this.handleTouchMove, { passive: false });
     this.renderer.domElement.addEventListener('touchend', this.handleTouchEnd, { passive: true });
     this.renderer.domElement.addEventListener('webglcontextlost', this.handleContextLost);
@@ -947,23 +953,12 @@ export class PejuangEngine {
   };
 
   private handleTouchStart = (e: TouchEvent): void => {
-    if (e.touches.length === 2) {
-      const dx = e.touches[0].clientX - e.touches[1].clientX;
-      const dy = e.touches[0].clientY - e.touches[1].clientY;
-      this.pinchDist = Math.hypot(dx, dy);
-    }
+    e.preventDefault();
+    this.pinchDist = null;
   };
 
   private handleTouchMove = (e: TouchEvent): void => {
-    if (e.touches.length === 2 && this.pinchDist !== null) {
-      e.preventDefault();
-      const dx = e.touches[0].clientX - e.touches[1].clientX;
-      const dy = e.touches[0].clientY - e.touches[1].clientY;
-      const dist = Math.hypot(dx, dy);
-      const diff = (this.pinchDist - dist) * 0.0045;
-      this.pinchDist = dist;
-      this.adjustCameraZoom(diff);
-    }
+    e.preventDefault();
   };
 
   private handleTouchEnd = (): void => {
@@ -1104,11 +1099,12 @@ export class PejuangEngine {
   }
 
   private handleResize = (): void => {
-    const w = this.container.clientWidth || window.innerWidth;
-    const h = this.container.clientHeight || window.innerHeight;
+    const vv = window.visualViewport;
+    const w = this.container.clientWidth || (vv ? vv.width : window.innerWidth);
+    const h = this.container.clientHeight || (vv ? vv.height : window.innerHeight);
     this.camera.aspect = w / Math.max(1, h);
     this.camera.updateProjectionMatrix();
-    this.renderer.setSize(w, h);
+    this.renderer.setSize(Math.round(w), Math.round(h));
   };
 
   private handleBlur = (): void => {
@@ -1504,62 +1500,65 @@ export class PejuangEngine {
   }
 
   private doJutsu(): void {
-    if (this.cdJutsu > 0 || this.pChakra < 26) return;
-    this.cdJutsu = 3.0;
-    this.pChakra -= 26;
+    const sk = resolveCharacterSkill(this.character, this.globalConfig);
+    if (this.cdJutsu > 0 || this.pChakra < sk.jutsuChakra) return;
+    this.cdJutsu = sk.jutsuCooldown;
+    this.pChakra -= sk.jutsuChakra;
     sfx.jutsu(this.character.element);
     this.markCoopAction('jutsu');
     this.shakeAmp = Math.max(this.shakeAmp, 0.5);
 
     const el = this.character.element;
     const accent = this.character.colorAccent;
-    const power = 56 + Math.round(this.character.stats.chakra * 0.52);
-    this.spawnRing(this.pPos, accent, 0.8, 9.2, 0.55);
+    const dmgMult = sk.jutsuDamageMult;
+    const radMult = sk.jutsuRadiusMult;
+    const power = Math.round((56 + Math.round(this.character.stats.chakra * 0.52)) * dmgMult);
+    this.spawnRing(this.pPos, accent, 0.8, 9.2 * radMult, 0.55);
     this.spawnParticles(this.pPos, accent, 20, 12, 1.25);
 
     const unlocked = () => this.enemies.filter((e) => e.postNumber <= this.currentPost);
 
     if (el === 'api') {
       for (const e of unlocked()) {
-        if (Math.hypot(e.pos.x - this.pPos.x, e.pos.z - this.pPos.z) < 10.5) {
-          this.damageEnemy(e, power + 18, 15, this.pPos, true);
+        if (Math.hypot(e.pos.x - this.pPos.x, e.pos.z - this.pPos.z) < 10.5 * radMult) {
+          this.damageEnemy(e, power + Math.round(18 * dmgMult), 15, this.pPos, true);
         }
       }
     } else if (el === 'tanah') {
       for (let i = 0; i < 6; i++) {
         const a = (i / 6) * Math.PI * 2;
-        this.spawnPillar(this.pPos.x + Math.cos(a) * 4.2, this.pPos.z + Math.sin(a) * 4.2, 0x8b6c46, 4.4, 1.0);
+        this.spawnPillar(this.pPos.x + Math.cos(a) * 4.2 * radMult, this.pPos.z + Math.sin(a) * 4.2 * radMult, 0x8b6c46, 4.4, 1.0);
       }
       for (const e of unlocked()) {
-        if (Math.hypot(e.pos.x - this.pPos.x, e.pos.z - this.pPos.z) < 10.2) {
-          this.damageEnemy(e, power + 12, 16, this.pPos, true);
+        if (Math.hypot(e.pos.x - this.pPos.x, e.pos.z - this.pPos.z) < 10.2 * radMult) {
+          this.damageEnemy(e, power + Math.round(12 * dmgMult), 16, this.pPos, true);
         }
       }
     } else if (el === 'air') {
-      this.pHp = Math.min(this.pMaxHp, this.pHp + 38);
+      this.pHp = Math.min(this.pMaxHp, this.pHp + Math.round(38 * Math.max(0.5, dmgMult)));
       for (const e of unlocked()) {
-        if (Math.hypot(e.pos.x - this.pPos.x, e.pos.z - this.pPos.z) < 9.8) {
+        if (Math.hypot(e.pos.x - this.pPos.x, e.pos.z - this.pPos.z) < 9.8 * radMult) {
           this.damageEnemy(e, power, 18, this.pPos, true);
         }
       }
     } else if (el === 'udara') {
       for (const e of unlocked()) {
-        if (Math.hypot(e.pos.x - this.pPos.x, e.pos.z - this.pPos.z) < 11.5) {
-          this.damageEnemy(e, power + 6, 24, this.pPos, true);
+        if (Math.hypot(e.pos.x - this.pPos.x, e.pos.z - this.pPos.z) < 11.5 * radMult) {
+          this.damageEnemy(e, power + Math.round(6 * dmgMult), 24, this.pPos, true);
         }
       }
     } else if (el === 'kilat') {
-      const target = this.findNearestUnlockedEnemy(20);
+      const target = this.findNearestUnlockedEnemy(20 * radMult);
       if (target) {
         const tx = target.pos.x - Math.sin(this.pYaw) * 1.4;
         const tz = target.pos.z - Math.cos(this.pYaw) * 1.4;
         this.pPos.set(tx, getGroundHeightAt(tx, tz), tz);
         this.clampPlayerBounds();
-        this.spawnRing(this.pPos, accent, 0.4, 6.2, 0.35);
+        this.spawnRing(this.pPos, accent, 0.4, 6.2 * radMult, 0.35);
       }
       for (const e of unlocked()) {
-        if (Math.hypot(e.pos.x - this.pPos.x, e.pos.z - this.pPos.z) < 8.8) {
-          this.damageEnemy(e, power + 20, 12, this.pPos, true);
+        if (Math.hypot(e.pos.x - this.pPos.x, e.pos.z - this.pPos.z) < 8.8 * radMult) {
+          this.damageEnemy(e, power + Math.round(20 * dmgMult), 12, this.pPos, true);
         }
       }
     } else if (el === 'besi') {
@@ -1567,16 +1566,16 @@ export class PejuangEngine {
       this.buffLabel = 'Perisai Baja';
       this.buffTimer = 6.5;
       for (const e of unlocked()) {
-        if (Math.hypot(e.pos.x - this.pPos.x, e.pos.z - this.pPos.z) < 8.8) {
-          this.damageEnemy(e, power + 10, 18, this.pPos, true);
+        if (Math.hypot(e.pos.x - this.pPos.x, e.pos.z - this.pPos.z) < 8.8 * radMult) {
+          this.damageEnemy(e, power + Math.round(10 * dmgMult), 18, this.pPos, true);
         }
       }
     } else if (el === 'daun') {
       // Melee leaf cyclone slam around player (no ranged gun spam!)
       for (const e of unlocked()) {
-        if (Math.hypot(e.pos.x - this.pPos.x, e.pos.z - this.pPos.z) < 11.0) {
+        if (Math.hypot(e.pos.x - this.pPos.x, e.pos.z - this.pPos.z) < 11.0 * radMult) {
           e.snareTimer = 2.8;
-          this.damageEnemy(e, power + 12, 12, this.pPos, true);
+          this.damageEnemy(e, power + Math.round(12 * dmgMult), 12, this.pPos, true);
         }
       }
     } else if (el === 'bayangan') {
@@ -1589,38 +1588,41 @@ export class PejuangEngine {
       this.buffLabel = 'Amukan Raksasa';
       this.buffTimer = 7.0;
       for (const e of unlocked()) {
-        if (Math.hypot(e.pos.x - this.pPos.x, e.pos.z - this.pPos.z) < 9.5) {
-          this.damageEnemy(e, power + 18, 19, this.pPos, true);
+        if (Math.hypot(e.pos.x - this.pPos.x, e.pos.z - this.pPos.z) < 9.5 * radMult) {
+          this.damageEnemy(e, power + Math.round(18 * dmgMult), 19, this.pPos, true);
         }
       }
     } else if (el === 'kayu') {
       for (let i = 0; i < 6; i++) {
         const a = (i / 6) * Math.PI * 2;
-        this.spawnPillar(this.pPos.x + Math.cos(a) * 4.5, this.pPos.z + Math.sin(a) * 4.5, 0x4f7836, 4.8, 1.6);
+        this.spawnPillar(this.pPos.x + Math.cos(a) * 4.5 * radMult, this.pPos.z + Math.sin(a) * 4.5 * radMult, 0x4f7836, 4.8, 1.6);
       }
       for (const e of unlocked()) {
-        if (Math.hypot(e.pos.x - this.pPos.x, e.pos.z - this.pPos.z) < 10.5) {
+        if (Math.hypot(e.pos.x - this.pPos.x, e.pos.z - this.pPos.z) < 10.5 * radMult) {
           e.snareTimer = 3.4;
-          this.damageEnemy(e, power + 4, 12, this.pPos, true);
+          this.damageEnemy(e, power + Math.round(4 * dmgMult), 12, this.pPos, true);
         }
       }
     }
   }
 
   private doUltimate(): void {
-    if (this.cdUltimate > 0 || this.pChakra < 65) return;
-    this.cdUltimate = 9.0;
-    this.pChakra -= 65;
+    const sk = resolveCharacterSkill(this.character, this.globalConfig);
+    if (this.cdUltimate > 0 || this.pChakra < sk.ultimateChakra) return;
+    this.cdUltimate = sk.ultimateCooldown;
+    this.pChakra -= sk.ultimateChakra;
     this.hitstop = 0.095;
     this.cameraZoomTimer = 0.9;
     this.shakeAmp = 0.92;
     sfx.ultimate(this.character.element);
     this.markCoopAction('ultimate');
-    this.showBanner(this.character.ultimateName, '', 1.6);
+    this.showBanner(sk.ultimateName, '', 1.6);
 
     const accent = this.character.colorAccent;
     const el = this.character.element;
-    const baseDmg = 135 + Math.round(this.character.stats.chakra * 1.1);
+    const dmgMult = sk.ultimateDamageMult;
+    const radMult = sk.ultimateRadiusMult;
+    const baseDmg = Math.round((135 + Math.round(this.character.stats.chakra * 1.1)) * dmgMult);
     const unlocked = this.enemies.filter((e) => e.postNumber <= this.currentPost);
 
     switch (el) {
@@ -1629,17 +1631,17 @@ export class PejuangEngine {
         this.damageBoost = 1.45;
         this.buffLabel = 'Murka Merapi';
         this.buffTimer = 8.5;
-        this.spawnRing(this.pPos, 0xff5722, 1.2, 22, 0.9);
-        this.spawnRing(this.pPos, 0xffc107, 0.8, 16, 0.65);
+        this.spawnRing(this.pPos, 0xff5722, 1.2, 22 * radMult, 0.9);
+        this.spawnRing(this.pPos, 0xffc107, 0.8, 16 * radMult, 0.65);
         this.spawnParticles(this.pPos, 0xff6b2b, 42, 18, 1.5);
         for (let i = 0; i < 12; i++) {
           const a = (i / 12) * Math.PI * 2;
-          const r = i % 2 === 0 ? 5.5 : 10.5;
+          const r = (i % 2 === 0 ? 5.5 : 10.5) * radMult;
           this.spawnPillar(this.pPos.x + Math.cos(a) * r, this.pPos.z + Math.sin(a) * r, 0xff5722, 8.2, 1.4);
         }
         for (const e of [...unlocked]) {
-          if (Math.hypot(e.pos.x - this.pPos.x, e.pos.z - this.pPos.z) < 22) {
-            this.damageEnemy(e, baseDmg + 35, 24, this.pPos, true);
+          if (Math.hypot(e.pos.x - this.pPos.x, e.pos.z - this.pPos.z) < 22 * radMult) {
+            this.damageEnemy(e, baseDmg + Math.round(35 * dmgMult), 24, this.pPos, true);
           }
         }
         break;
@@ -1650,18 +1652,18 @@ export class PejuangEngine {
         this.shieldFactor = 0.42;
         this.buffLabel = 'Puncak Cadas';
         this.buffTimer = 9.0;
-        this.spawnRing(this.pPos, 0x9c7b56, 1.0, 21, 0.95);
-        this.spawnRing(this.pPos, 0xf0c96f, 0.6, 12, 0.7);
+        this.spawnRing(this.pPos, 0x9c7b56, 1.0, 21 * radMult, 0.95);
+        this.spawnRing(this.pPos, 0xf0c96f, 0.6, 12 * radMult, 0.7);
         this.spawnParticles(this.pPos, 0xa38560, 38, 15, 1.7);
         for (let i = 0; i < 10; i++) {
           const a = (i / 10) * Math.PI * 2;
-          this.spawnPillar(this.pPos.x + Math.cos(a) * 8.2, this.pPos.z + Math.sin(a) * 8.2, 0x7c6244, 7.8, 1.9);
+          this.spawnPillar(this.pPos.x + Math.cos(a) * 8.2 * radMult, this.pPos.z + Math.sin(a) * 8.2 * radMult, 0x7c6244, 7.8, 1.9);
         }
         for (const e of [...unlocked]) {
-          if (Math.hypot(e.pos.x - this.pPos.x, e.pos.z - this.pPos.z) < 21) {
+          if (Math.hypot(e.pos.x - this.pPos.x, e.pos.z - this.pPos.z) < 21 * radMult) {
             e.state = 'stagger';
             e.stateTimer = Math.max(e.stateTimer, 2.2);
-            this.damageEnemy(e, baseDmg + 25, 28, this.pPos, true);
+            this.damageEnemy(e, baseDmg + Math.round(25 * dmgMult), 28, this.pPos, true);
           }
         }
         break;
@@ -1669,20 +1671,20 @@ export class PejuangEngine {
 
       case 'air': {
         // Sari Tirta — Tsunami Segara Kidul: ocean surge + +35% HP wave restore + pushback
-        const healAmt = Math.round(this.pMaxHp * 0.35);
+        const healAmt = Math.round(this.pMaxHp * Math.min(0.85, 0.35 * Math.max(0.5, dmgMult)));
         this.pHp = Math.min(this.pMaxHp, this.pHp + healAmt);
         this.buffLabel = 'Restorasi Samudra';
         this.buffTimer = 5.5;
-        this.spawnRing(this.pPos, 0x00bcd4, 1.4, 24, 1.0);
-        this.spawnRing(this.pPos, 0x80deea, 0.8, 18, 0.75);
+        this.spawnRing(this.pPos, 0x00bcd4, 1.4, 24 * radMult, 1.0);
+        this.spawnRing(this.pPos, 0x80deea, 0.8, 18 * radMult, 0.75);
         this.spawnParticles(this.pPos, 0x38bdf8, 40, 14, 1.35);
         for (let i = 0; i < 8; i++) {
           const a = (i / 8) * Math.PI * 2;
-          this.spawnPillar(this.pPos.x + Math.cos(a) * 7.5, this.pPos.z + Math.sin(a) * 7.5, 0x0284c7, 6.2, 1.5);
+          this.spawnPillar(this.pPos.x + Math.cos(a) * 7.5 * radMult, this.pPos.z + Math.sin(a) * 7.5 * radMult, 0x0284c7, 6.2, 1.5);
         }
         for (const e of [...unlocked]) {
-          if (Math.hypot(e.pos.x - this.pPos.x, e.pos.z - this.pPos.z) < 24) {
-            this.damageEnemy(e, baseDmg + 10, 34, this.pPos, true);
+          if (Math.hypot(e.pos.x - this.pPos.x, e.pos.z - this.pPos.z) < 24 * radMult) {
+            this.damageEnemy(e, baseDmg + Math.round(10 * dmgMult), 34, this.pPos, true);
           }
         }
         break;
@@ -1693,19 +1695,19 @@ export class PejuangEngine {
         this.speedFactor = 1.42;
         this.buffLabel = 'Topan Langit';
         this.buffTimer = 9.0;
-        this.spawnRing(this.pPos, 0xc8f4ff, 0.9, 23, 0.8);
-        this.spawnRing(this.pPos, 0x67e8f9, 2.2, 14, 0.95);
+        this.spawnRing(this.pPos, 0xc8f4ff, 0.9, 23 * radMult, 0.8);
+        this.spawnRing(this.pPos, 0x67e8f9, 2.2, 14 * radMult, 0.95);
         this.spawnParticles(this.pPos, 0xe0f2fe, 44, 22, 1.2);
         for (let i = 0; i < 10; i++) {
           const a = (i / 10) * Math.PI * 2;
-          this.spawnPillar(this.pPos.x + Math.cos(a) * 6.8, this.pPos.z + Math.sin(a) * 6.8, 0xbde8f5, 9.5, 0.9);
+          this.spawnPillar(this.pPos.x + Math.cos(a) * 6.8 * radMult, this.pPos.z + Math.sin(a) * 6.8 * radMult, 0xbde8f5, 9.5, 0.9);
         }
         for (const e of [...unlocked]) {
-          if (Math.hypot(e.pos.x - this.pPos.x, e.pos.z - this.pPos.z) < 23) {
+          if (Math.hypot(e.pos.x - this.pPos.x, e.pos.z - this.pPos.z) < 23 * radMult) {
             e.vel.y = 10.5;
             e.state = 'stagger';
             e.stateTimer = Math.max(e.stateTimer, 1.8);
-            this.damageEnemy(e, baseDmg + 18, 26, this.pPos, true);
+            this.damageEnemy(e, baseDmg + Math.round(18 * dmgMult), 26, this.pPos, true);
           }
         }
         break;
@@ -1717,13 +1719,13 @@ export class PejuangEngine {
         this.damageBoost = 1.25;
         this.buffLabel = 'Aura Halintar';
         this.buffTimer = 9.5;
-        this.spawnRing(this.pPos, 0xffe066, 0.8, 24, 0.6);
-        this.spawnRing(this.pPos, 0x38bdf8, 1.4, 18, 0.7);
+        this.spawnRing(this.pPos, 0xffe066, 0.8, 24 * radMult, 0.6);
+        this.spawnRing(this.pPos, 0x38bdf8, 1.4, 18 * radMult, 0.7);
         this.spawnParticles(this.pPos, 0xfff3a0, 40, 20, 1.3);
         for (const e of [...unlocked]) {
-          if (Math.hypot(e.pos.x - this.pPos.x, e.pos.z - this.pPos.z) < 24) {
+          if (Math.hypot(e.pos.x - this.pPos.x, e.pos.z - this.pPos.z) < 24 * radMult) {
             this.spawnPillar(e.pos.x, e.pos.z, 0xfef08a, 11.5, 0.65);
-            this.damageEnemy(e, baseDmg + 30, 18, this.pPos, true);
+            this.damageEnemy(e, baseDmg + Math.round(30 * dmgMult), 18, this.pPos, true);
           }
         }
         break;
@@ -1734,18 +1736,18 @@ export class PejuangEngine {
         this.shieldFactor = 0.25;
         this.buffLabel = 'Zirah Emas';
         this.buffTimer = 10.5;
-        this.spawnRing(this.pPos, 0xd4a243, 1.0, 20, 0.9);
-        this.spawnRing(this.pPos, 0x94a3b8, 0.6, 15, 0.75);
+        this.spawnRing(this.pPos, 0xd4a243, 1.0, 20 * radMult, 0.9);
+        this.spawnRing(this.pPos, 0x94a3b8, 0.6, 15 * radMult, 0.75);
         this.spawnParticles(this.pPos, 0xf0c96f, 36, 14, 1.4);
         for (let i = 0; i < 8; i++) {
           const a = (i / 8) * Math.PI * 2;
-          this.spawnPillar(this.pPos.x + Math.cos(a) * 6.5, this.pPos.z + Math.sin(a) * 6.5, 0x64748b, 6.8, 1.65);
+          this.spawnPillar(this.pPos.x + Math.cos(a) * 6.5 * radMult, this.pPos.z + Math.sin(a) * 6.5 * radMult, 0x64748b, 6.8, 1.65);
         }
         for (const e of [...unlocked]) {
-          if (Math.hypot(e.pos.x - this.pPos.x, e.pos.z - this.pPos.z) < 20) {
+          if (Math.hypot(e.pos.x - this.pPos.x, e.pos.z - this.pPos.z) < 20 * radMult) {
             e.state = 'stagger';
             e.stateTimer = Math.max(e.stateTimer, 2.0);
-            this.damageEnemy(e, baseDmg + 28, 30, this.pPos, true);
+            this.damageEnemy(e, baseDmg + Math.round(28 * dmgMult), 30, this.pPos, true);
           }
         }
         break;
@@ -1753,21 +1755,21 @@ export class PejuangEngine {
 
       case 'daun': {
         // Dewi Daun — Tarian Rimba Seribu Bilah: razor leaf cyclone + long snare + 18% nature heal
-        this.pHp = Math.min(this.pMaxHp, this.pHp + Math.round(this.pMaxHp * 0.18));
+        this.pHp = Math.min(this.pMaxHp, this.pHp + Math.round(this.pMaxHp * Math.min(0.6, 0.18 * Math.max(0.5, dmgMult))));
         this.speedFactor = 1.25;
         this.buffLabel = 'Lilitan Alam';
         this.buffTimer = 7.5;
-        this.spawnRing(this.pPos, 0x4ade80, 1.1, 22, 0.9);
-        this.spawnRing(this.pPos, 0xf0c96f, 0.7, 15, 0.7);
+        this.spawnRing(this.pPos, 0x4ade80, 1.1, 22 * radMult, 0.9);
+        this.spawnRing(this.pPos, 0xf0c96f, 0.7, 15 * radMult, 0.7);
         this.spawnParticles(this.pPos, 0x86efac, 48, 16, 1.25);
         for (let i = 0; i < 10; i++) {
           const a = (i / 10) * Math.PI * 2;
-          this.spawnPillar(this.pPos.x + Math.cos(a) * 7.2, this.pPos.z + Math.sin(a) * 7.2, 0x22c55e, 6.5, 1.15);
+          this.spawnPillar(this.pPos.x + Math.cos(a) * 7.2 * radMult, this.pPos.z + Math.sin(a) * 7.2 * radMult, 0x22c55e, 6.5, 1.15);
         }
         for (const e of [...unlocked]) {
-          if (Math.hypot(e.pos.x - this.pPos.x, e.pos.z - this.pPos.z) < 22) {
+          if (Math.hypot(e.pos.x - this.pPos.x, e.pos.z - this.pPos.z) < 22 * radMult) {
             e.snareTimer = 4.6;
-            this.damageEnemy(e, baseDmg + 16, 16, this.pPos, true);
+            this.damageEnemy(e, baseDmg + Math.round(16 * dmgMult), 16, this.pPos, true);
           }
         }
         break;
@@ -1782,12 +1784,12 @@ export class PejuangEngine {
         this.spawnShadowClone();
         this.buffLabel = 'Gerhana Kembar';
         this.buffTimer = 8.0;
-        this.spawnRing(this.pPos, 0x7c3aed, 1.0, 20, 0.8);
-        this.spawnRing(this.pPos, 0x1e1b4b, 0.8, 16, 0.95);
+        this.spawnRing(this.pPos, 0x7c3aed, 1.0, 20 * radMult, 0.8);
+        this.spawnRing(this.pPos, 0x1e1b4b, 0.8, 16 * radMult, 0.95);
         this.spawnParticles(this.pPos, 0xa78bfa, 38, 15, 1.3);
         for (const e of [...unlocked]) {
-          if (Math.hypot(e.pos.x - this.pPos.x, e.pos.z - this.pPos.z) < 20) {
-            this.damageEnemy(e, baseDmg + 24, 20, this.pPos, true);
+          if (Math.hypot(e.pos.x - this.pPos.x, e.pos.z - this.pPos.z) < 20 * radMult) {
+            this.damageEnemy(e, baseDmg + Math.round(24 * dmgMult), 20, this.pPos, true);
           }
         }
         break;
@@ -1799,16 +1801,16 @@ export class PejuangEngine {
         this.shieldFactor = 0.6;
         this.buffLabel = 'Wujud Raksasa';
         this.buffTimer = 11.0;
-        this.spawnRing(this.pPos, accent, 1.4, 24, 1.0);
-        this.spawnRing(this.pPos, 0xf0c96f, 1.0, 18, 0.8);
+        this.spawnRing(this.pPos, accent, 1.4, 24 * radMult, 1.0);
+        this.spawnRing(this.pPos, 0xf0c96f, 1.0, 18 * radMult, 0.8);
         this.spawnParticles(this.pPos, accent, 42, 18, 1.85);
         for (let i = 0; i < 8; i++) {
           const a = (i / 8) * Math.PI * 2;
-          this.spawnPillar(this.pPos.x + Math.cos(a) * 8.0, this.pPos.z + Math.sin(a) * 8.0, accent, 8.8, 1.75);
+          this.spawnPillar(this.pPos.x + Math.cos(a) * 8.0 * radMult, this.pPos.z + Math.sin(a) * 8.0 * radMult, accent, 8.8, 1.75);
         }
         for (const e of [...unlocked]) {
-          if (Math.hypot(e.pos.x - this.pPos.x, e.pos.z - this.pPos.z) < 22) {
-            this.damageEnemy(e, baseDmg + 40, 32, this.pPos, true);
+          if (Math.hypot(e.pos.x - this.pPos.x, e.pos.z - this.pPos.z) < 22 * radMult) {
+            this.damageEnemy(e, baseDmg + Math.round(40 * dmgMult), 32, this.pPos, true);
           }
         }
         break;
@@ -1820,18 +1822,18 @@ export class PejuangEngine {
         this.shieldFactor = 0.52;
         this.buffLabel = 'Benteng Rimba';
         this.buffTimer = 8.5;
-        this.spawnRing(this.pPos, 0x4f7836, 1.1, 22, 0.95);
-        this.spawnRing(this.pPos, 0xa3e635, 0.7, 15, 0.75);
+        this.spawnRing(this.pPos, 0x4f7836, 1.1, 22 * radMult, 0.95);
+        this.spawnRing(this.pPos, 0xa3e635, 0.7, 15 * radMult, 0.75);
         this.spawnParticles(this.pPos, 0x65a30d, 40, 14, 1.55);
         for (let i = 0; i < 12; i++) {
           const a = (i / 12) * Math.PI * 2;
-          const r = i % 2 === 0 ? 6.2 : 9.8;
+          const r = (i % 2 === 0 ? 6.2 : 9.8) * radMult;
           this.spawnPillar(this.pPos.x + Math.cos(a) * r, this.pPos.z + Math.sin(a) * r, 0x5c3d28, 7.6, 1.5);
         }
         for (const e of [...unlocked]) {
-          if (Math.hypot(e.pos.x - this.pPos.x, e.pos.z - this.pPos.z) < 22) {
+          if (Math.hypot(e.pos.x - this.pPos.x, e.pos.z - this.pPos.z) < 22 * radMult) {
             e.snareTimer = 4.4;
-            this.damageEnemy(e, baseDmg + 20, 16, this.pPos, true);
+            this.damageEnemy(e, baseDmg + Math.round(20 * dmgMult), 16, this.pPos, true);
           }
         }
         break;
@@ -2502,10 +2504,11 @@ export class PejuangEngine {
           const a = (i / 6) * Math.PI * 2;
           this.spawnPillar(this.partnerPos.x + Math.cos(a) * 6.4, this.partnerPos.z + Math.sin(a) * 6.4, charDef.colorAccent, 6.8, 1.1);
         }
-        this.showBanner(`${st.name}: ${charDef.ultimateName}`, '', 1.5);
+        const partnerSk = resolveCharacterSkill(charDef, this.globalConfig);
+        this.showBanner(`${st.name}: ${partnerSk.ultimateName}`, '', 1.5);
         for (const e of [...unlocked]) {
-          if (Math.hypot(e.pos.x - this.partnerPos.x, e.pos.z - this.partnerPos.z) < 20) {
-            this.damageEnemy(e, 95, 22, this.partnerPos, true);
+          if (Math.hypot(e.pos.x - this.partnerPos.x, e.pos.z - this.partnerPos.z) < 20 * partnerSk.ultimateRadiusMult) {
+            this.damageEnemy(e, Math.round(95 * partnerSk.ultimateDamageMult), 22, this.partnerPos, true);
           }
         }
       } else if (st.action === 'hurt') {
@@ -3011,6 +3014,8 @@ export class PejuangEngine {
         ultimate: this.cdUltimate,
         dash: this.cdDash,
       },
+      jutsuChakra: resolveCharacterSkill(this.character, this.globalConfig).jutsuChakra,
+      ultimateChakra: resolveCharacterSkill(this.character, this.globalConfig).ultimateChakra,
       activeBuff: this.buffLabel,
       activeBuffTime: this.buffTimer,
       zoneName: zone.zoneName,
@@ -3033,6 +3038,8 @@ export class PejuangEngine {
     cancelAnimationFrame(this.frameId);
     clearTimeout(this.frameId);
     window.removeEventListener('resize', this.handleResize);
+    window.removeEventListener('orientationchange', this.handleResize);
+    window.visualViewport?.removeEventListener('resize', this.handleResize);
     window.removeEventListener('keydown', this.handleKeyDown);
     window.removeEventListener('keyup', this.handleKeyUp);
     window.removeEventListener('blur', this.handleBlur);

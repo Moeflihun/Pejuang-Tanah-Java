@@ -1,4 +1,4 @@
-import { Clock, CloudRain, Leaf, Maximize2, Minimize2, Pause, ScrollText, Shield, Sun, Volume2, VolumeX, Wind, ZoomIn, ZoomOut } from 'lucide-react';
+import { Clock, CloudRain, Leaf, Pause, ScrollText, Shield, Sun, Volume2, VolumeX, Wind } from 'lucide-react';
 import type { CharacterDefinition, HudSnapshot, MissionDefinition, WeatherKind } from '../types/game';
 import { ElementCrest } from './Icons';
 
@@ -16,13 +16,9 @@ interface GameHUDProps {
   mission: MissionDefinition;
   collectedCount: number;
   muted: boolean;
-  isFullscreen: boolean;
   trialRemainingSec?: number | null;
   onPause: () => void;
   onToggleMute: () => void;
-  onToggleFullscreen: () => void;
-  onZoomIn: () => void;
-  onZoomOut: () => void;
 }
 
 function fmtTrial(sec: number): string {
@@ -36,13 +32,9 @@ export function GameHUD({
   character,
   collectedCount,
   muted,
-  isFullscreen,
   trialRemainingSec = null,
   onPause,
   onToggleMute,
-  onToggleFullscreen,
-  onZoomIn,
-  onZoomOut,
 }: GameHUDProps) {
   const hpPct = Math.max(0, Math.min(100, (hud.hp / Math.max(1, hud.maxHp)) * 100));
   const chakraPct = Math.max(0, Math.min(100, (hud.chakra / Math.max(1, hud.maxChakra)) * 100));
@@ -53,7 +45,7 @@ export function GameHUD({
       : 0;
 
   return (
-    <div className="pointer-events-none absolute inset-0 z-10 flex flex-col justify-between p-2 sm:p-3 safe-pad-top safe-pad-x">
+    <div className="pointer-events-none touch-none-strict absolute inset-0 z-10 flex flex-col justify-between overflow-hidden p-2 sm:p-3 safe-pad-top safe-pad-bottom safe-pad-x">
       {/* Top Row: Minimal HP/Chakra | Slim Boss Bar | Compact Icon Controls + Radar */}
       <div className="flex items-start justify-between gap-2">
         {/* Top-left: Compact Player HP & Chakra + Optional Online P2 Partner Bar */}
@@ -181,32 +173,11 @@ export function GameHUD({
               {collectedCount}/5
             </span>
             <button
-              onClick={onZoomOut}
-              className="p-1 text-[#E7DDC7] hover:text-[#F0C96F] rounded"
-              aria-label="Zoom Out"
-            >
-              <ZoomOut className="w-3.5 h-3.5" />
-            </button>
-            <button
-              onClick={onZoomIn}
-              className="p-1 text-[#E7DDC7] hover:text-[#F0C96F] rounded"
-              aria-label="Zoom In"
-            >
-              <ZoomIn className="w-3.5 h-3.5" />
-            </button>
-            <button
               onClick={onToggleMute}
               className="p-1 text-[#E7DDC7] hover:text-[#F0C96F] rounded"
               aria-label={muted ? 'Nyalakan Suara' : 'Matikan Suara'}
             >
               {muted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
-            </button>
-            <button
-              onClick={onToggleFullscreen}
-              className="p-1 text-[#E7DDC7] hover:text-[#F0C96F] rounded"
-              aria-label="Layar Penuh"
-            >
-              {isFullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
             </button>
             <button
               onClick={onPause}
@@ -217,8 +188,8 @@ export function GameHUD({
             </button>
           </div>
 
-          {/* Mini-map radar (compact on mobile so view stays wide open) */}
-          <div className="relative w-14 h-14 sm:w-[74px] sm:h-[74px] rounded-full bg-[#0F0D0C]/68 border border-[#D4A243]/40 overflow-hidden">
+          {/* Mini-map radar (compact on mobile landscape so action controls never overlap) */}
+          <div className="relative w-12 h-12 sm:w-[64px] sm:h-[64px] lg:w-[74px] lg:h-[74px] rounded-full bg-[#0F0D0C]/68 border border-[#D4A243]/40 overflow-hidden">
             <div className="absolute inset-1.5 rounded-full border border-[#D4A243]/15" />
             {hud.blips.map((b, i) => {
               const left = 50 + b.x * 42;
@@ -320,7 +291,7 @@ export function GameHUD({
           <span aria-hidden="true">·</span>
           <span
             className="font-semibold"
-            style={{ color: hud.cooldowns.ultimate <= 0 && hud.chakra >= 65 ? character.accentHex : '#9E927B' }}
+            style={{ color: hud.cooldowns.ultimate <= 0 && hud.chakra >= (hud.ultimateChakra ?? 65) ? character.accentHex : '#9E927B' }}
           >
             U: {character.ultimateName}
             {hud.cooldowns.ultimate > 0 ? ` (${Math.ceil(hud.cooldowns.ultimate)}d)` : ''}

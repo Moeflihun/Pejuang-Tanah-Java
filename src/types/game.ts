@@ -179,6 +179,8 @@ export interface HudSnapshot {
     ultimate: number;
     dash: number;
   };
+  jutsuChakra?: number;
+  ultimateChakra?: number;
   activeBuff: string;
   activeBuffTime: number;
   zoneName: string;
@@ -231,6 +233,21 @@ export interface PaymentSettings {
   priceLabel: string;
 }
 
+export interface CharacterSkillOverride {
+  jutsuName?: string;
+  jutsuDesc?: string;
+  jutsuChakra: number;
+  jutsuCooldown: number;
+  jutsuDamageMult: number;
+  jutsuRadiusMult: number;
+  ultimateName?: string;
+  ultimateDesc?: string;
+  ultimateChakra: number;
+  ultimateCooldown: number;
+  ultimateDamageMult: number;
+  ultimateRadiusMult: number;
+}
+
 export interface GlobalGameConfig extends PaymentSettings {
   trialMinutes: number;
   post1HpBonusPct: number;
@@ -242,6 +259,7 @@ export interface GlobalGameConfig extends PaymentSettings {
   hadithStrictPercent: number;
   announcement: string;
   maintenanceMode: boolean;
+  characterSkills?: Record<string, CharacterSkillOverride>;
 }
 
 export type GraphicsQuality = 'hemat' | 'seimbang' | 'tinggi';

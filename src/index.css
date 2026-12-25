@@ -37,11 +37,18 @@
     font-family: var(--font-sans);
     -webkit-tap-highlight-color: transparent;
     overscroll-behavior: none;
-    touch-action: manipulation;
+    touch-action: none;
   }
 
   button {
     cursor: pointer;
+    touch-action: manipulation;
+  }
+
+  input,
+  textarea,
+  select {
+    touch-action: auto;
   }
 
   button:focus-visible,
@@ -101,6 +108,10 @@
 }
 
 /* Scrollbar styling for modals/rosters */
+.custom-scroll {
+  touch-action: pan-y;
+  -webkit-overflow-scrolling: touch;
+}
 .custom-scroll::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -120,19 +131,22 @@
   touch-action: none;
   user-select: none;
   -webkit-user-select: none;
+  overscroll-behavior: none;
 }
 
-.safe-pad-top {
-  padding-top: max(0.5rem, env(safe-area-inset-top));
-}
-.safe-pad-bottom {
-  padding-bottom: max(0.65rem, env(safe-area-inset-bottom));
-}
-.safe-pad-x {
-  padding-left: max(0.6rem, env(safe-area-inset-left));
-  padding-right: max(0.6rem, env(safe-area-inset-right));
-}
-.safe-pad-y {
-  padding-top: max(0.5rem, env(safe-area-inset-top));
-  padding-bottom: max(0.65rem, env(safe-area-inset-bottom));
+@layer utilities {
+  .safe-pad-top {
+    padding-top: max(0.35rem, env(safe-area-inset-top));
+  }
+  .safe-pad-bottom {
+    padding-bottom: max(0.4rem, env(safe-area-inset-bottom));
+  }
+  .safe-pad-x {
+    padding-left: max(0.5rem, env(safe-area-inset-left));
+    padding-right: max(0.5rem, env(safe-area-inset-right));
+  }
+  .safe-pad-y {
+    padding-top: max(0.35rem, env(safe-area-inset-top));
+    padding-bottom: max(0.4rem, env(safe-area-inset-bottom));
+  }
 }

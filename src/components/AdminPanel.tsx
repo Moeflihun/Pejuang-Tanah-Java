@@ -11,32 +11,45 @@ import {
   MessageCircle,
   Plus,
   RefreshCw,
+  RotateCcw,
   Settings,
   Shield,
   ShoppingBag,
   Sliders,
+  Sparkles,
   Trash2,
   X,
   XCircle,
+  Zap,
 } from 'lucide-react';
+import { CHARACTERS } from '../data/characters';
 import { ADMIN_EMAIL, auth, googleProvider } from '../firebase';
 import {
   addCloudCode,
+  cacheGlobalConfig,
   deleteCloudCode,
   deleteCloudOrder,
   listCloudCodes,
   listCloudOrders,
+  sanitizeGlobalConfig,
   saveGlobalConfigToCloud,
   toggleCloudCode,
   updateCloudOrderStatus,
 } from '../lib/cloudSync';
+import {
+  createDefaultSkillOverride,
+  isSkillCustomized,
+  resolveCharacterSkill,
+} from '../lib/skillConfig';
 import { ADMIN_PASSWORD, storage, TRIAL_DURATION_SEC } from '../lib/storage';
 import type {
   AccessCodeRecord,
+  CharacterSkillOverride,
   GameProgress,
   GlobalGameConfig,
   PurchaseOrder,
 } from '../types/game';
+import { ElementCrest } from './Icons';
 
 interface AdminPanelProps {
   progress: GameProgress;
@@ -97,6 +110,7 @@ export function AdminPanel({
   const authed = isCloudAdmin || passwordAuthed;
 
   const [tab, setTab] = useState<'settings' | 'orders' | 'codes' | 'payment'>('settings');
+  const [selectedSkillCharId, setSelectedSkillCharId] = useState<string>(CHARACTERS[0].id);
   const [orders, setOrders] = useState<PurchaseOrder[]>(() => storage.getOrders());
   const [codes, setCodes] = useState<AccessCodeRecord[]>(() => storage.getCodes());
   const [cfgDraft, setCfgDraft] = useState<GlobalGameConfig>(globalConfig);
@@ -220,7 +234,9 @@ export function AdminPanel({
         onGlobalConfigChange(saved);
         flash('Tersimpan & langsung disinkronkan ke semua perangkat yang terhubung!');
       } else {
-        onGlobalConfigChange(cfgDraft);
+        const clean = sanitizeGlobalConfig(cfgDraft);
+        cacheGlobalConfig(clean);
+        onGlobalConfigChange(clean);
         flash('Tersimpan lokal. Masuk Google Admin agar berubah di semua perangkat.');
       }
     } catch (err) {
@@ -228,6 +244,52 @@ export function AdminPanel({
     } finally {
       setSaving(false);
     }
+  };
+
+  const updateHeroSkillField = <K extends keyof CharacterSkillOverride>(
+    charId: string,
+    field: K,
+    value: CharacterSkillOverride[K],
+  ) => {
+    const char = CHARACTERS.find((c) => c.id === charId);
+    if (!char) return;
+    setCfgDraft((prev) => {
+      const currentMap = prev.characterSkills ?? {};
+      const existing = currentMap[charId] ?? createDefaultSkillOverride(char);
+      return {
+        ...prev,
+        characterSkills: {
+          ...currentMap,
+          [charId]: {
+            ...existing,
+            [field]: value,
+          },
+        },
+      };
+    });
+  };
+
+  const resetHeroSkill = (charId: string) => {
+    const char = CHARACTERS.find((c) => c.id === charId);
+    setCfgDraft((prev) => {
+      const nextMap = { ...(prev.characterSkills ?? {}) };
+      delete nextMap[charId];
+      return {
+        ...prev,
+        characterSkills: nextMap,
+      };
+    });
+    if (char) {
+      flash(`Jurus & Ulti ${char.name} dikembalikan ke default (tekan Simpan untuk menerapkan).`);
+    }
+  };
+
+  const resetAllHeroSkills = () => {
+    setCfgDraft((prev) => ({
+      ...prev,
+      characterSkills: {},
+    }));
+    flash('Semua Jurus & Ulti 10 pejuang dikembalikan ke default (tekan Simpan untuk menerapkan).');
   };
 
   const handleApproveOrder = async (order: PurchaseOrder) => {
@@ -516,8 +578,18 @@ export function AdminPanel({
 
             {/* Body */}
             <div className="flex-1 min-h-0 overflow-y-auto custom-scroll p-4">
-              {tab === 'settings' && (
-                <form onSubmit={handleSaveGlobalConfig} className="space-y-3 text-xs max-w-xl">
+              {tab === 'settings' && (() => {
+                const activeHero =
+                  CHARACTERS.find((c) => c.id === selectedSkillCharId) ?? CHARACTERS[0];
+                const resolvedSkill = resolveCharacterSkill(activeHero, cfgDraft);
+                const heroOverride = cfgDraft.characterSkills?.[activeHero.id];
+                const heroCustomized = isSkillCustomized(activeHero, heroOverride);
+                const customizedCount = CHARACTERS.filter((c) =>
+                  isSkillCustomized(c, cfgDraft.characterSkills?.[c.id]),
+                ).length;
+
+                return (
+                <form onSubmit={handleSaveGlobalConfig} className="space-y-4 text-xs max-w-2xl">
                   <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
                     <div>
                       <label className="block text-[#C9BFA9] mb-1">Uji Coba (Menit)</label>
@@ -657,6 +729,318 @@ export function AdminPanel({
                     />
                   </div>
 
+                  {/* Per-Character Jurus & Ulti Configuration */}
+                  <div className="rounded-xl bg-[#1D1715] border border-[#D4A243]/35 p-3 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <Sparkles className="w-4 h-4 text-[#F0C96F] shrink-0" />
+                        <h3 className="font-display text-sm font-bold text-[#F0C96F]">
+                          Pengaturan Jurus &amp; Ulti (10 Pejuang)
+                        </h3>
+                        <span className="text-[10px] font-mono-tab px-1.5 py-0.5 rounded bg-[#0F0D0C] border border-white/10 text-[#C9BFA9]">
+                          {customizedCount}/10 diatur
+                        </span>
+                      </div>
+                      {customizedCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={resetAllHeroSkills}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#2A1F1D] hover:bg-[#3B2A26] text-[#FFABA3] border border-[#FF8A80]/30 text-[11px] font-medium"
+                        >
+                          <RotateCcw className="w-3 h-3" />
+                          <span>Reset Semua</span>
+                        </button>
+                      )}
+                    </div>
+
+                    {/* 10 Character Selector Grid */}
+                    <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5">
+                      {CHARACTERS.map((char) => {
+                        const isSelected = char.id === activeHero.id;
+                        const isEdited = isSkillCustomized(char, cfgDraft.characterSkills?.[char.id]);
+                        return (
+                          <button
+                            key={char.id}
+                            type="button"
+                            onClick={() => setSelectedSkillCharId(char.id)}
+                            className={`relative flex items-center gap-1.5 px-2 py-1.5 rounded-lg border text-left transition-colors min-w-0 ${
+                              isSelected
+                                ? 'bg-[#2D221D] border-[#F0C96F] text-[#F5EFE2]'
+                                : 'bg-[#120E0D] border-white/10 text-[#C9BFA9] hover:border-white/25'
+                            }`}
+                          >
+                            <div
+                              className="w-6 h-6 rounded flex items-center justify-center shrink-0 border border-white/15"
+                              style={{ backgroundColor: char.colorHex }}
+                            >
+                              <ElementCrest element={char.element} color={char.accentHex} size={13} />
+                            </div>
+                            <div className="min-w-0 flex-1">
+                              <div className="text-[10px] font-semibold truncate leading-tight">
+                                {char.order}. {char.name.split(' ')[0]}
+                              </div>
+                              <div className="text-[9px] text-[#9E927B] truncate leading-tight">
+                                {char.elementLabel}
+                              </div>
+                            </div>
+                            {isEdited && (
+                              <span
+                                className="w-1.5 h-1.5 rounded-full bg-[#F0C96F] shrink-0"
+                                title="Sudah diatur"
+                              />
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {/* Selected Character Jurus & Ulti Form */}
+                    <div className="rounded-lg bg-[#120E0D] border border-white/10 p-3 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-white/10">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <div
+                            className="w-7 h-7 rounded-lg flex items-center justify-center shrink-0 border border-[#F0C96F]/45"
+                            style={{ backgroundColor: activeHero.colorHex }}
+                          >
+                            <ElementCrest element={activeHero.element} color={activeHero.accentHex} size={15} />
+                          </div>
+                          <div className="min-w-0">
+                            <div className="font-display font-bold text-[#F5EFE2] text-xs sm:text-sm truncate">
+                              {activeHero.name}
+                            </div>
+                            <div className="text-[10px] text-[#A89C86] truncate">
+                              Elemen {activeHero.elementLabel} · {activeHero.weaponName}
+                            </div>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => resetHeroSkill(activeHero.id)}
+                          disabled={!heroCustomized}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#1F1917] hover:bg-[#2A221F] disabled:opacity-40 text-[#F0C96F] border border-[#D4A243]/30 text-[10px] font-medium"
+                        >
+                          <RotateCcw className="w-3 h-3" />
+                          <span>Reset Pejuang Ini</span>
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        {/* Jurus Panel */}
+                        <div className="rounded-lg bg-[#1A1412] border border-[#D4A243]/25 p-2.5 space-y-2">
+                          <div className="flex items-center gap-1.5 text-[#F0C96F] font-semibold">
+                            <Zap className="w-3.5 h-3.5 shrink-0" />
+                            <span>Jurus (Tombol L)</span>
+                          </div>
+                          <div>
+                            <label className="block text-[10px] text-[#B8AC96] mb-0.5">Nama Jurus</label>
+                            <input
+                              type="text"
+                              maxLength={48}
+                              value={heroOverride?.jutsuName ?? activeHero.jutsuName}
+                              onChange={(e) =>
+                                updateHeroSkillField(activeHero.id, 'jutsuName', e.target.value)
+                              }
+                              className="w-full px-2.5 py-1.5 rounded bg-[#0F0D0C] border border-white/15 text-[#F5EFE2] text-xs"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[10px] text-[#B8AC96] mb-0.5">Deskripsi Jurus</label>
+                            <textarea
+                              rows={2}
+                              maxLength={180}
+                              value={heroOverride?.jutsuDesc ?? activeHero.jutsuDesc}
+                              onChange={(e) =>
+                                updateHeroSkillField(activeHero.id, 'jutsuDesc', e.target.value)
+                              }
+                              className="w-full px-2.5 py-1.5 rounded bg-[#0F0D0C] border border-white/15 text-[#F5EFE2] text-[11px] resize-none"
+                            />
+                          </div>
+                          <div className="grid grid-cols-2 gap-2">
+                            <div>
+                              <label className="block text-[10px] text-[#B8AC96] mb-0.5">Chakra (5-100)</label>
+                              <input
+                                type="number"
+                                min={5}
+                                max={100}
+                                value={resolvedSkill.jutsuChakra}
+                                onChange={(e) =>
+                                  updateHeroSkillField(
+                                    activeHero.id,
+                                    'jutsuChakra',
+                                    Number(e.target.value) || 26,
+                                  )
+                                }
+                                className="w-full px-2 py-1.5 rounded bg-[#0F0D0C] border border-white/15 font-mono-tab text-[#F5EFE2]"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[10px] text-[#B8AC96] mb-0.5">Cooldown (dtk)</label>
+                              <input
+                                type="number"
+                                step={0.5}
+                                min={0.5}
+                                max={30}
+                                value={resolvedSkill.jutsuCooldown}
+                                onChange={(e) =>
+                                  updateHeroSkillField(
+                                    activeHero.id,
+                                    'jutsuCooldown',
+                                    Number(e.target.value) || 3,
+                                  )
+                                }
+                                className="w-full px-2 py-1.5 rounded bg-[#0F0D0C] border border-white/15 font-mono-tab text-[#F5EFE2]"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[10px] text-[#B8AC96] mb-0.5">Damage (x)</label>
+                              <input
+                                type="number"
+                                step={0.1}
+                                min={0.3}
+                                max={5}
+                                value={resolvedSkill.jutsuDamageMult}
+                                onChange={(e) =>
+                                  updateHeroSkillField(
+                                    activeHero.id,
+                                    'jutsuDamageMult',
+                                    Number(e.target.value) || 1,
+                                  )
+                                }
+                                className="w-full px-2 py-1.5 rounded bg-[#0F0D0C] border border-white/15 font-mono-tab text-[#F5EFE2]"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[10px] text-[#B8AC96] mb-0.5">Radius (x)</label>
+                              <input
+                                type="number"
+                                step={0.1}
+                                min={0.5}
+                                max={2.5}
+                                value={resolvedSkill.jutsuRadiusMult}
+                                onChange={(e) =>
+                                  updateHeroSkillField(
+                                    activeHero.id,
+                                    'jutsuRadiusMult',
+                                    Number(e.target.value) || 1,
+                                  )
+                                }
+                                className="w-full px-2 py-1.5 rounded bg-[#0F0D0C] border border-white/15 font-mono-tab text-[#F5EFE2]"
+                              />
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Ulti Panel */}
+                        <div className="rounded-lg bg-[#1A1412] border border-[#FF7B29]/30 p-2.5 space-y-2">
+                          <div
+                            className="flex items-center gap-1.5 font-semibold"
+                            style={{ color: activeHero.accentHex }}
+                          >
+                            <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                            <span>Ulti (Tombol U)</span>
+                          </div>
+                          <div>
+                            <label className="block text-[10px] text-[#B8AC96] mb-0.5">Nama Ulti</label>
+                            <input
+                              type="text"
+                              maxLength={48}
+                              value={heroOverride?.ultimateName ?? activeHero.ultimateName}
+                              onChange={(e) =>
+                                updateHeroSkillField(activeHero.id, 'ultimateName', e.target.value)
+                              }
+                              className="w-full px-2.5 py-1.5 rounded bg-[#0F0D0C] border border-white/15 text-[#F5EFE2] text-xs"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[10px] text-[#B8AC96] mb-0.5">Deskripsi Ulti</label>
+                            <textarea
+                              rows={2}
+                              maxLength={180}
+                              value={heroOverride?.ultimateDesc ?? activeHero.ultimateDesc}
+                              onChange={(e) =>
+                                updateHeroSkillField(activeHero.id, 'ultimateDesc', e.target.value)
+                              }
+                              className="w-full px-2.5 py-1.5 rounded bg-[#0F0D0C] border border-white/15 text-[#F5EFE2] text-[11px] resize-none"
+                            />
+                          </div>
+                          <div className="grid grid-cols-2 gap-2">
+                            <div>
+                              <label className="block text-[10px] text-[#B8AC96] mb-0.5">Chakra (10-100)</label>
+                              <input
+                                type="number"
+                                min={10}
+                                max={100}
+                                value={resolvedSkill.ultimateChakra}
+                                onChange={(e) =>
+                                  updateHeroSkillField(
+                                    activeHero.id,
+                                    'ultimateChakra',
+                                    Number(e.target.value) || 65,
+                                  )
+                                }
+                                className="w-full px-2 py-1.5 rounded bg-[#0F0D0C] border border-white/15 font-mono-tab text-[#F5EFE2]"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[10px] text-[#B8AC96] mb-0.5">Cooldown (dtk)</label>
+                              <input
+                                type="number"
+                                step={0.5}
+                                min={1}
+                                max={60}
+                                value={resolvedSkill.ultimateCooldown}
+                                onChange={(e) =>
+                                  updateHeroSkillField(
+                                    activeHero.id,
+                                    'ultimateCooldown',
+                                    Number(e.target.value) || 9,
+                                  )
+                                }
+                                className="w-full px-2 py-1.5 rounded bg-[#0F0D0C] border border-white/15 font-mono-tab text-[#F5EFE2]"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[10px] text-[#B8AC96] mb-0.5">Damage (x)</label>
+                              <input
+                                type="number"
+                                step={0.1}
+                                min={0.3}
+                                max={5}
+                                value={resolvedSkill.ultimateDamageMult}
+                                onChange={(e) =>
+                                  updateHeroSkillField(
+                                    activeHero.id,
+                                    'ultimateDamageMult',
+                                    Number(e.target.value) || 1,
+                                  )
+                                }
+                                className="w-full px-2 py-1.5 rounded bg-[#0F0D0C] border border-white/15 font-mono-tab text-[#F5EFE2]"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[10px] text-[#B8AC96] mb-0.5">Radius (x)</label>
+                              <input
+                                type="number"
+                                step={0.1}
+                                min={0.5}
+                                max={2.5}
+                                value={resolvedSkill.ultimateRadiusMult}
+                                onChange={(e) =>
+                                  updateHeroSkillField(
+                                    activeHero.id,
+                                    'ultimateRadiusMult',
+                                    Number(e.target.value) || 1,
+                                  )
+                                }
+                                className="w-full px-2 py-1.5 rounded bg-[#0F0D0C] border border-white/15 font-mono-tab text-[#F5EFE2]"
+                              />
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
                   <button
                     type="submit"
                     disabled={saving}
@@ -669,7 +1053,8 @@ export function AdminPanel({
                         : 'Simpan Pengaturan Lokal'}
                   </button>
                 </form>
-              )}
+                );
+              })()}
 
               {tab === 'payment' && (
                 <form onSubmit={handleSaveGlobalConfig} className="space-y-3 text-xs sm:text-sm max-w-lg">
