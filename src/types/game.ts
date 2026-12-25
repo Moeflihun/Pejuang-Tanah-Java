@@ -195,6 +195,15 @@ export interface HudSnapshot {
   partnerName?: string;
   partnerHp?: number;
   partnerMaxHp?: number;
+  coopMode?: boolean;
+  localDeaths?: number;
+  maxDeaths?: number;
+  partnerDeaths?: number;
+  isRespawning?: boolean;
+  respawnTimer?: number;
+  isSpectating?: boolean;
+  partnerSpectating?: boolean;
+  coopAllDead?: boolean;
 }
 
 export type WeatherKind =

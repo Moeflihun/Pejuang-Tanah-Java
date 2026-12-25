@@ -245,11 +245,15 @@ export function VictoryModal({
 export function GameOverModal({
   score,
   elapsed,
+  subtitle,
+  retryLabel = 'Coba Lagi',
   onRetry,
   onRoster,
 }: {
   score: number;
   elapsed: number;
+  subtitle?: string;
+  retryLabel?: string;
   onRetry: () => void;
   onRoster: () => void;
 }) {
@@ -260,6 +264,9 @@ export function GameOverModal({
           <h2 className="font-display text-xl sm:text-2xl font-bold text-[#FF8A80]">
             Pejuang Tumbang
           </h2>
+          {subtitle && (
+            <p className="text-[11px] text-[#E7DDC7] mt-1">{subtitle}</p>
+          )}
         </div>
         <div className="p-4 sm:p-5 overflow-y-auto custom-scroll">
           <div className="grid grid-cols-2 gap-2.5 mb-4">
@@ -280,7 +287,7 @@ export function GameOverModal({
               className="inline-flex items-center justify-center gap-2 py-2.5 bg-[#8F1D26] hover:bg-[#A6232E] text-[#F5EFE2] text-sm font-semibold rounded-lg border border-[#D4A243]/60"
             >
               <RotateCcw className="w-4 h-4" />
-              <span>Coba Lagi</span>
+              <span>{retryLabel}</span>
             </button>
             <button
               onClick={onRoster}

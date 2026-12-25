@@ -500,12 +500,18 @@ function normalizeRoom(code: string, d: Partial<CoopRoom>): CoopRoom {
 // ---------------------------------------------------------------------------
 
 export const COOP_SYNC_PREFIX = '§PTJ§';
+export const COOP_MAX_DEATHS = 5;
 
 export type CoopSyncPacket =
   | { kind: 'dmg'; entries: Array<{ id: number; dmg: number; heavy?: boolean }> }
   | { kind: 'kill'; ids: number[] }
   | { kind: 'post'; postNumber: number }
-  | { kind: 'action'; action: 'dash' | 'jump' };
+  | { kind: 'action'; action: 'dash' | 'jump' }
+  | { kind: 'death'; deaths: number; postNumber: number }
+  | { kind: 'respawn'; postNumber: number }
+  | { kind: 'clear'; score: number; elapsed: number; isFinalStage: boolean }
+  | { kind: 'fail' }
+  | { kind: 'restart' };
 
 export function hashCoopSeed(roomCode: string, a = 0, b = 0): number {
   let h = 2166136261 >>> 0;
@@ -569,6 +575,21 @@ export function serializeCoopSyncPacket(packet: CoopSyncPacket): string[] {
     chunks.push(`${COOP_SYNC_PREFIX}P:${p}`);
   } else if (packet.kind === 'action') {
     chunks.push(`${COOP_SYNC_PREFIX}A:${packet.action}`);
+  } else if (packet.kind === 'death') {
+    const d = Math.max(1, Math.min(COOP_MAX_DEATHS, Math.round(packet.deaths)));
+    const p = Math.max(1, Math.min(10, Math.round(packet.postNumber)));
+    chunks.push(`${COOP_SYNC_PREFIX}X:${d}:${p}`);
+  } else if (packet.kind === 'respawn') {
+    const p = Math.max(1, Math.min(10, Math.round(packet.postNumber)));
+    chunks.push(`${COOP_SYNC_PREFIX}R:${p}`);
+  } else if (packet.kind === 'clear') {
+    const sc = Math.max(0, Math.round(packet.score));
+    const el = Math.max(0, Math.round(packet.elapsed));
+    chunks.push(`${COOP_SYNC_PREFIX}C:${sc}:${el}:${packet.isFinalStage ? 1 : 0}`);
+  } else if (packet.kind === 'fail') {
+    chunks.push(`${COOP_SYNC_PREFIX}F`);
+  } else if (packet.kind === 'restart') {
+    chunks.push(`${COOP_SYNC_PREFIX}N`);
   }
   return chunks.filter((c) => c.length <= 200);
 }
@@ -608,6 +629,43 @@ export function parseCoopSyncPacket(text: string): CoopSyncPacket | null {
     if (act === 'dash' || act === 'jump') return { kind: 'action', action: act };
     return null;
   }
+  if (body.startsWith('X:')) {
+    const [dStr, pStr] = body.slice(2).split(':');
+    const deaths = Number(dStr);
+    const postNumber = Number(pStr);
+    if (
+      Number.isInteger(deaths) &&
+      deaths >= 1 &&
+      deaths <= COOP_MAX_DEATHS &&
+      Number.isInteger(postNumber) &&
+      postNumber >= 1 &&
+      postNumber <= 10
+    ) {
+      return { kind: 'death', deaths, postNumber };
+    }
+    return null;
+  }
+  if (body.startsWith('R:')) {
+    const p = Number(body.slice(2));
+    if (Number.isInteger(p) && p >= 1 && p <= 10) return { kind: 'respawn', postNumber: p };
+    return null;
+  }
+  if (body.startsWith('C:')) {
+    const [scStr, elStr, finStr] = body.slice(2).split(':');
+    const score = Number(scStr);
+    const elapsed = Number(elStr);
+    if (Number.isFinite(score) && score >= 0 && Number.isFinite(elapsed) && elapsed >= 0) {
+      return {
+        kind: 'clear',
+        score: Math.round(score),
+        elapsed: Math.round(elapsed),
+        isFinalStage: finStr === '1',
+      };
+    }
+    return null;
+  }
+  if (body === 'F') return { kind: 'fail' };
+  if (body === 'N') return { kind: 'restart' };
   return null;
 }
 

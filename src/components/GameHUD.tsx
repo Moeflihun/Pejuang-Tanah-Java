@@ -1,4 +1,4 @@
-import { Clock, CloudRain, Leaf, Pause, ScrollText, Shield, Sun, Volume2, VolumeX, Wind } from 'lucide-react';
+import { Clock, CloudRain, Eye, Heart, Leaf, Pause, ScrollText, Shield, Skull, Sun, Volume2, VolumeX, Wind } from 'lucide-react';
 import type { CharacterDefinition, HudSnapshot, MissionDefinition, WeatherKind } from '../types/game';
 import { ElementCrest } from './Icons';
 
@@ -90,6 +90,25 @@ export function GameHUD({
                   }}
                 />
               </div>
+              {/* Online 2P local deaths/lives indicator (max 5) */}
+              {hud.coopMode && (
+                <div className="flex items-center justify-between text-[8.5px] sm:text-[9.5px] leading-none mt-1">
+                  <span className="inline-flex items-center gap-0.5 text-[#F0C96F]">
+                    {Array.from({ length: hud.maxDeaths ?? 5 }).map((_, idx) => {
+                      const alive = idx < (hud.maxDeaths ?? 5) - (hud.localDeaths ?? 0);
+                      return (
+                        <Heart
+                          key={idx}
+                          className={`w-2.5 h-2.5 ${alive ? 'text-[#58D68D] fill-[#58D68D]' : 'text-[#5B4D46] fill-transparent'}`}
+                        />
+                      );
+                    })}
+                  </span>
+                  <span className={`font-mono-tab font-semibold ${(hud.localDeaths ?? 0) >= (hud.maxDeaths ?? 5) ? 'text-[#FF8A80]' : 'text-[#C9BFA9]'}`}>
+                    Mati {hud.localDeaths ?? 0}/{hud.maxDeaths ?? 5}
+                  </span>
+                </div>
+              )}
             </div>
           </div>
 
@@ -100,17 +119,33 @@ export function GameHUD({
                   {hud.partnerTag || 'P2'} · {hud.partnerName || 'Rekan'}
                 </span>
                 <span className="font-mono-tab text-[#E0F2FE] shrink-0">
-                  {hud.partnerHp ?? 0}
+                  {hud.partnerSpectating ? 'HABIS' : hud.partnerHp ?? 0}
                 </span>
               </div>
               <div className="h-1.5 rounded bg-black/70 overflow-hidden">
                 <div
                   className="h-full transition-all duration-150"
                   style={{
-                    width: `${Math.max(0, Math.min(100, ((hud.partnerHp ?? 0) / Math.max(1, hud.partnerMaxHp ?? 1)) * 100))}%`,
+                    width: `${hud.partnerSpectating ? 0 : Math.max(0, Math.min(100, ((hud.partnerHp ?? 0) / Math.max(1, hud.partnerMaxHp ?? 1)) * 100))}%`,
                     background: 'linear-gradient(90deg, #0284C7, #38BDF8)',
                   }}
                 />
+              </div>
+              <div className="flex items-center justify-between text-[8.5px] sm:text-[9.5px] leading-none mt-1">
+                <span className="inline-flex items-center gap-0.5">
+                  {Array.from({ length: hud.maxDeaths ?? 5 }).map((_, idx) => {
+                    const alive = idx < (hud.maxDeaths ?? 5) - (hud.partnerDeaths ?? 0);
+                    return (
+                      <Heart
+                        key={idx}
+                        className={`w-2.5 h-2.5 ${alive ? 'text-[#38BDF8] fill-[#38BDF8]' : 'text-[#5B4D46] fill-transparent'}`}
+                      />
+                    );
+                  })}
+                </span>
+                <span className={`font-mono-tab font-semibold ${hud.partnerSpectating ? 'text-[#FF8A80]' : 'text-[#BAE6FD]'}`}>
+                  Mati {hud.partnerDeaths ?? 0}/{hud.maxDeaths ?? 5}
+                </span>
               </div>
             </div>
           )}
@@ -312,6 +347,36 @@ export function GameHUD({
           </div>
         )}
       </div>
+      {/* Online 2P Respawning / Spectating Compact Status Bar */}
+      {hud.phase === 'playing' && hud.coopMode && (hud.isRespawning || hud.isSpectating) && (
+        <div className="flex justify-center w-full pb-2 sm:pb-3">
+          {hud.isSpectating ? (
+            <div className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-[#0F0D0C]/86 border border-[#FF8A80]/65 text-center shadow-lg">
+              <Eye className="w-4 h-4 text-[#FF8A80] shrink-0" />
+              <div className="text-[11px] sm:text-xs leading-tight text-left">
+                <div className="font-bold text-[#FFABA3]">
+                  Batas Mati Tercapai ({hud.localDeaths ?? 5}/{hud.maxDeaths ?? 5}) · Mode Menonton
+                </div>
+                <div className="text-[10px] text-[#E7DDC7]">
+                  Menonton {hud.partnerName || 'Rekan'} · Bangkit otomatis saat misi selesai
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-[#0F0D0C]/86 border border-[#F0C96F]/70 text-center shadow-lg">
+              <Skull className="w-4 h-4 text-[#F0C96F] shrink-0" />
+              <div className="text-[11px] sm:text-xs leading-tight text-left">
+                <div className="font-bold text-[#F0C96F]">
+                  Bangkit dalam {Math.max(1, Math.ceil(hud.respawnTimer ?? 1))} detik...
+                </div>
+                <div className="text-[10px] text-[#E7DDC7]">
+                  Mati {hud.localDeaths ?? 0}/{hud.maxDeaths ?? 5} · Melanjutkan jumlah musuh rekan
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }

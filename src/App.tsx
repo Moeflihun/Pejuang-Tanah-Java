@@ -355,6 +355,10 @@ export default function App() {
           if (!session) return;
           void updateCoopRoomPost(session.roomCode, nextPost);
         },
+        onCoopRestart: () => {
+          setHadithGatePost(null);
+          setRunKey((k) => k + 1);
+        },
       },
       {
         ...prefsRef.current,
@@ -725,7 +729,7 @@ export default function App() {
             />
           )}
 
-          {isTouch && hud.phase === 'playing' && (
+          {isTouch && hud.phase === 'playing' && !hud.isRespawning && !hud.isSpectating && (
             <TouchControls
               hud={hud}
               character={resolvedSelectedChar}
@@ -802,7 +806,26 @@ export default function App() {
             <GameOverModal
               score={endStats.score}
               elapsed={endStats.elapsed}
-              onRetry={() => setRunKey((k) => k + 1)}
+              subtitle={
+                hud.coopMode && hud.coopAllDead
+                  ? 'Kedua pemain telah mati 5/5 kali. Misi harus diulang dari awal.'
+                  : undefined
+              }
+              retryLabel={hud.coopMode ? 'Ulangi Misi Bersama' : 'Coba Lagi'}
+              onRetry={() => {
+                const session = activeCoopRef.current;
+                if (session) {
+                  void pushCoopSyncPacket(
+                    session.roomCode,
+                    session.role,
+                    session.playerId,
+                    session.playerName,
+                    { kind: 'restart' },
+                  );
+                }
+                setHadithGatePost(null);
+                setRunKey((k) => k + 1);
+              }}
               onRoster={() => {
                 leaveCoopIfActive();
                 setScreen('roster');

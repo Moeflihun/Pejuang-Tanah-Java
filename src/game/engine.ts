@@ -16,6 +16,7 @@ import { DEFAULT_GLOBAL_CONFIG } from '../lib/cloudSync';
 import { resolveCharacterSkill } from '../lib/skillConfig';
 import { getCharacterById } from '../data/characters';
 import {
+  COOP_MAX_DEATHS,
   STALE_PARTNER_MS,
   createSeededRng,
   hashCoopSeed,
@@ -68,6 +69,7 @@ export interface EngineCallbacks {
   }) => void;
   onCoopSyncEmit?: (packet: CoopSyncPacket) => void;
   onPostAdvance?: (nextPost: number) => void;
+  onCoopRestart?: () => void;
 }
 
 interface EnemyEntity {
@@ -441,6 +443,17 @@ export class PejuangEngine {
   private lastEmitPos = new THREE.Vector3(9999, 9999, 9999);
   private lastEmitHp = -1;
   private coopEmitDirty = false;
+  private localDeaths = 0;
+  private partnerDeaths = 0;
+  private isLocalDead = false;
+  private isSpectating = false;
+  private respawnTimer = 0;
+  private lastDeathPost = 1;
+  private bothDeadPending = false;
+  private partnerDeadTemp = false;
+  private partnerPost = 1;
+  private coopClearEmitted = false;
+  private coopFailEmitted = false;
 
   // Scroll (spawns at Pos 10 after final boss + wave cleared)
   private scrollMesh: THREE.Group | null = null;
@@ -925,6 +938,11 @@ export class PejuangEngine {
     this.postClearedFlags.add(postNumber);
     this.postStates[postNumber - 1] = 'done';
 
+    // Spectators do not get locked in Hadith modal; living partner opens the gate and syncs it
+    if (this.isSpectating) {
+      return;
+    }
+
     // Grant +20% (or Admin-configured %) max & current HP bonus after clearing EVERY guarded post!
     const pct = Math.max(0, Math.min(100, this.globalConfig.post1HpBonusPct ?? 20));
     const bonus = Math.round(this.pMaxHp * (pct / 100));
@@ -946,6 +964,135 @@ export class PejuangEngine {
     sfx.setMusicIntensity('ducked');
     sfx.scrollPickup();
     this.callbacks.onHadithGate?.(postNumber);
+    this.emitHud();
+  }
+
+  private syncPostProgressTo(targetPost: number): void {
+    const clampedTarget = Math.max(this.currentPost, Math.min(POST_COUNT, targetPost));
+    if (clampedTarget <= this.currentPost) return;
+    this.pendingHadithPost = null;
+
+    for (let p = 1; p < clampedTarget; p++) {
+      this.postClearedFlags.add(p);
+      this.postStates[p - 1] = 'done';
+      const gate = this.env?.gates.find((g) => g.postNumber === p);
+      if (gate && !gate.opened) {
+        gate.opened = true;
+        gate.pillarGlows.forEach((c) => {
+          const mat = c.material as THREE.MeshStandardMaterial;
+          mat.color.setHex(0x58d68d);
+          mat.emissive.setHex(0x2e8b57);
+        });
+      }
+      // Retire any unkilled local remnants of earlier posts so the player strictly continues the living partner's current post count
+      const wave = this.postWaves.get(p);
+      if (wave) {
+        wave.remainingGuards = 0;
+        wave.bossesSpawned = wave.bossesToSpawn;
+        wave.bossesAlive = 0;
+      }
+    }
+
+    this.currentPost = clampedTarget;
+    this.postStates[clampedTarget - 1] = 'active';
+    this.populatePost(clampedTarget, true);
+
+    if (clampedTarget + 1 <= POST_COUNT) {
+      const nz = getPostCenterZ(clampedTarget + 1);
+      const ncx = getPathCenterX(nz);
+      this.spawnSingleGuard(clampedTarget + 1, 'melee', ncx - 7, nz + 9);
+      this.spawnSingleGuard(clampedTarget + 1, 'ranged', ncx + 7, nz + 9);
+      this.spawnPostRaja(clampedTarget + 1);
+    }
+    sfx.setMusicIntensity(this.currentPost === POST_COUNT ? 'boss' : 'battle');
+  }
+
+  private getActiveFocusPos(): THREE.Vector3 {
+    if (
+      (this.isLocalDead || this.isSpectating) &&
+      this.partnerState &&
+      this.partnerDeaths < COOP_MAX_DEATHS
+    ) {
+      return this.partnerPos;
+    }
+    return this.pPos;
+  }
+
+  private triggerCoopMissionFail(emitPacket: boolean): void {
+    if (this.phase === 'game_over' || this.phase === 'victory' || this.phase === 'stage_clear') return;
+    if (emitPacket && this.isCoopOnline && !this.coopFailEmitted) {
+      this.coopFailEmitted = true;
+      this.callbacks.onCoopSyncEmit?.({ kind: 'fail' });
+    }
+    this.isLocalDead = false;
+    this.isSpectating = false;
+    this.respawnTimer = 0;
+    this.phase = 'game_over';
+    this.showBanner('Keduanya Tumbang (5/5)', 'Misi gagal · ulangi kembali', 3.0);
+    sfx.stopHeroMusic();
+    sfx.defeat();
+    this.emitHud();
+    this.callbacks.onGameOver({ score: this.score, elapsed: this.elapsed });
+  }
+
+  private respawnLocalPlayer(): void {
+    if (!this.isCoopOnline || this.isSpectating || this.phase !== 'playing') return;
+    const partnerAlive = Boolean(
+      this.partnerState &&
+        this.partnerState.hp > 0 &&
+        !this.partnerDeadTemp &&
+        this.partnerDeaths < COOP_MAX_DEATHS,
+    );
+
+    if (partnerAlive && !this.bothDeadPending) {
+      if (this.partnerPost > this.currentPost) {
+        this.syncPostProgressTo(this.partnerPost);
+      }
+      const side = this.localCoopRole === 'host' ? -2.2 : 2.2;
+      const rz = THREE.MathUtils.clamp(this.partnerPos.z + 1.4, FIELD_NORTH_Z + 2.5, FIELD_SOUTH_Z - 2.0);
+      const bounds = getWorldXBoundsAtZ(rz);
+      const rx = THREE.MathUtils.clamp(this.partnerPos.x + side, bounds.minX + 1.8, bounds.maxX - 1.8);
+      const ry = getGroundHeightAt(rx, rz);
+      this.pPos.set(rx, ry, rz);
+      this.showBanner(
+        'Bangkit di Samping Rekan!',
+        `Sisa Nyawa: ${COOP_MAX_DEATHS - this.localDeaths}/${COOP_MAX_DEATHS}`,
+        2.0,
+      );
+    } else {
+      const targetPost = Math.max(this.currentPost, this.lastDeathPost);
+      if (targetPost > this.currentPost) {
+        this.syncPostProgressTo(targetPost);
+      }
+      const cz = getPostCenterZ(targetPost);
+      const bounds = getWorldXBoundsAtZ(cz);
+      const offset = this.localCoopRole === 'host' ? -2.4 : 2.4;
+      const rx = THREE.MathUtils.clamp(bounds.centerX + offset, bounds.minX + 2.0, bounds.maxX - 2.0);
+      const ry = getGroundHeightAt(rx, cz);
+      this.pPos.set(rx, ry, cz);
+      this.showBanner(
+        `Bangkit di Pos ${targetPost}!`,
+        `Sisa Nyawa: ${COOP_MAX_DEATHS - this.localDeaths}/${COOP_MAX_DEATHS}`,
+        2.0,
+      );
+    }
+
+    this.isLocalDead = false;
+    this.bothDeadPending = false;
+    this.respawnTimer = 0;
+    this.pHp = this.pMaxHp;
+    this.pChakra = Math.max(this.pChakra, 50);
+    this.pVel.set(0, 0, 0);
+    this.invulnTimer = 3.0;
+    this.playerModel.root.visible = true;
+    this.playerModel.root.position.copy(this.pPos);
+    this.slashArc.visible = true;
+    this.spawnRing(this.pPos, 0x58d68d, 0.8, 7.2, 0.65);
+    this.spawnParticles(this.pPos, 0xf0c96f, 20, 10, 1.2, 6);
+    sfx.scrollPickup();
+    this.coopEmitDirty = true;
+    this.coopEmitTimer = 10;
+    this.callbacks.onCoopSyncEmit?.({ kind: 'respawn', postNumber: this.currentPost });
     this.emitHud();
   }
 
@@ -1215,6 +1362,20 @@ export class PejuangEngine {
       this.scene.add(this.partnerSlashArc);
     }
 
+    if (this.partnerModel) {
+      if (this.partnerDeaths >= COOP_MAX_DEATHS) {
+        this.partnerModel.root.visible = false;
+        if (this.partnerLabelSprite) this.partnerLabelSprite.visible = false;
+      } else if (state.hp > 0) {
+        this.partnerDeadTemp = false;
+        this.partnerModel.root.visible = true;
+        if (this.partnerLabelSprite) this.partnerLabelSprite.visible = true;
+      } else {
+        this.partnerModel.root.visible = false;
+        if (this.partnerLabelSprite) this.partnerLabelSprite.visible = false;
+      }
+    }
+
     if (!this.partnerLabelSprite || this.partnerLabelName !== state.name || this.partnerLabelTag !== partnerTag) {
       if (this.partnerLabelSprite) {
         this.scene.remove(this.partnerLabelSprite);
@@ -1226,6 +1387,7 @@ export class PejuangEngine {
       this.partnerLabelTag = partnerTag;
       this.partnerLabelSprite = this.createPartnerLabelSprite(partnerTag, state.name, this.partnerCharAccentHex);
       this.partnerLabelSprite.position.set(this.partnerPos.x, this.partnerPos.y + 2.85, this.partnerPos.z);
+      this.partnerLabelSprite.visible = this.partnerDeaths < COOP_MAX_DEATHS && state.hp > 0;
       this.scene.add(this.partnerLabelSprite);
     }
   }
@@ -1262,10 +1424,68 @@ export class PejuangEngine {
         }
       }
     } else if (packet.kind === 'post') {
-      if (packet.postNumber > this.currentPost) {
+      this.partnerPost = Math.max(this.partnerPost, packet.postNumber);
+      if (this.isSpectating || this.isLocalDead) {
+        this.syncPostProgressTo(packet.postNumber);
+        this.showBanner(`Menonton di Pos ${packet.postNumber}`, '', 1.6);
+      } else if (packet.postNumber > this.currentPost) {
         this.showBanner(`Rekan di Pos ${packet.postNumber}`, '', 1.6);
       }
-    } else if (packet.kind === 'action' && this.partnerModel) {
+    } else if (packet.kind === 'death') {
+      this.partnerDeaths = Math.max(this.partnerDeaths, Math.min(COOP_MAX_DEATHS, packet.deaths));
+      this.partnerPost = Math.max(this.partnerPost, packet.postNumber);
+      const pName = this.partnerState?.name || 'Rekan';
+      if (this.partnerDeaths >= COOP_MAX_DEATHS) {
+        this.partnerDeadTemp = false;
+        if (this.partnerModel) this.partnerModel.root.visible = false;
+        if (this.partnerLabelSprite) this.partnerLabelSprite.visible = false;
+        if (this.localDeaths >= COOP_MAX_DEATHS) {
+          this.triggerCoopMissionFail(false);
+        } else {
+          this.showBanner(`${pName} Kehabisan Nyawa (5/5)`, 'Selesaikan misi agar bisa bangkit!', 2.5);
+        }
+      } else {
+        this.partnerDeadTemp = true;
+        if (this.partnerModel) this.partnerModel.root.visible = false;
+        if (this.partnerLabelSprite) this.partnerLabelSprite.visible = false;
+        if (this.isLocalDead) {
+          this.bothDeadPending = true;
+          this.showBanner('Keduanya Tumbang!', `Bangkit bersama di Pos ${this.lastDeathPost}...`, 2.0);
+        } else {
+          this.showBanner(`${pName} Gugur (${this.partnerDeaths}/5)`, 'Segera bangkit di dekatmu', 1.8);
+        }
+      }
+      this.emitHud();
+    } else if (packet.kind === 'respawn') {
+      this.partnerDeadTemp = false;
+      this.partnerPost = Math.max(this.partnerPost, packet.postNumber);
+      if (this.partnerModel && this.partnerDeaths < COOP_MAX_DEATHS) {
+        this.partnerModel.root.visible = true;
+        if (this.partnerLabelSprite) this.partnerLabelSprite.visible = true;
+        this.spawnRing(this.partnerPos, 0x58d68d, 0.8, 6.2, 0.55);
+        this.spawnParticles(this.partnerPos, 0xf0c96f, 14, 9, 1.1, 6);
+      }
+      this.emitHud();
+    } else if (packet.kind === 'clear') {
+      if (this.phase !== 'victory' && this.phase !== 'stage_clear') {
+        this.isSpectating = false;
+        this.isLocalDead = false;
+        this.respawnTimer = 0;
+        this.phase = packet.isFinalStage ? 'victory' : 'stage_clear';
+        sfx.stopHeroMusic();
+        sfx.victory();
+        this.emitHud();
+        this.callbacks.onStageClear({
+          score: Math.max(this.score, packet.score),
+          elapsed: packet.elapsed || this.elapsed,
+          isFinalStage: packet.isFinalStage,
+        });
+      }
+    } else if (packet.kind === 'fail') {
+      this.triggerCoopMissionFail(false);
+    } else if (packet.kind === 'restart') {
+      this.callbacks.onCoopRestart?.();
+    } else if (packet.kind === 'action' && this.partnerModel && !this.partnerDeadTemp && this.partnerDeaths < COOP_MAX_DEATHS) {
       if (packet.action === 'dash') {
         this.spawnParticles(this.partnerPos, 0xd8d0c0, 7, 4.5, 0.95, 1.5);
         this.spawnRing(this.partnerPos, 0x7dd3fc, 0.4, 2.8, 0.25);
@@ -1605,7 +1825,15 @@ export class PejuangEngine {
   }
 
   private damagePlayer(dmg: number, fromPos: THREE.Vector3): void {
-    if (this.invulnTimer > 0 || this.stealthTimer > 0 || this.phase !== 'playing') return;
+    if (
+      this.invulnTimer > 0 ||
+      this.stealthTimer > 0 ||
+      this.phase !== 'playing' ||
+      this.isLocalDead ||
+      this.isSpectating
+    ) {
+      return;
+    }
     const realDmg = Math.max(
       2,
       Math.round(dmg * this.shieldFactor * (this.globalConfig.enemyDamageMultiplier ?? 1)),
@@ -1626,11 +1854,79 @@ export class PejuangEngine {
     this.markCoopAction('hurt');
 
     if (this.pHp <= 0) {
-      this.phase = 'game_over';
-      sfx.stopHeroMusic();
-      sfx.defeat();
-      this.emitHud();
-      this.callbacks.onGameOver({ score: this.score, elapsed: this.elapsed });
+      if (!this.isCoopOnline) {
+        this.phase = 'game_over';
+        sfx.stopHeroMusic();
+        sfx.defeat();
+        this.emitHud();
+        this.callbacks.onGameOver({ score: this.score, elapsed: this.elapsed });
+        return;
+      }
+
+      // Online 2P Co-op: 5-death limit, respawn at living partner or last post on simultaneous death
+      this.localDeaths = Math.min(COOP_MAX_DEATHS, this.localDeaths + 1);
+      this.lastDeathPost = this.currentPost;
+      this.keys.clear();
+      this.touchMove.x = 0;
+      this.touchMove.y = 0;
+      this.buffTimer = 0;
+      this.buffLabel = '';
+      this.giantScale = 1;
+      this.shieldFactor = 1;
+      this.speedFactor = 1;
+      this.damageBoost = 1;
+      this.stealthTimer = 0;
+      this.playerModel.root.visible = false;
+      this.slashArc.visible = false;
+      this.spawnRing(this.pPos, 0xd43b3b, 0.6, 5.4, 0.55);
+      this.spawnParticles(this.pPos, 0xd43b3b, 18, 10, 1.25);
+
+      this.flushCoopSyncPackets(999);
+      this.callbacks.onCoopSyncEmit?.({
+        kind: 'death',
+        deaths: this.localDeaths,
+        postNumber: this.lastDeathPost,
+      });
+      this.coopEmitDirty = true;
+      this.coopEmitTimer = 10;
+
+      if (this.localDeaths >= COOP_MAX_DEATHS) {
+        this.isSpectating = true;
+        this.isLocalDead = false;
+        this.respawnTimer = 0;
+        if (this.partnerDeaths >= COOP_MAX_DEATHS) {
+          this.triggerCoopMissionFail(true);
+        } else {
+          const pName = this.partnerState?.name || 'Rekan';
+          this.showBanner('Nyawa Habis (5/5)!', `Menonton ${pName}...`, 3.0);
+          sfx.defeat();
+          this.emitHud();
+        }
+      } else {
+        this.isLocalDead = true;
+        this.respawnTimer = 2.6;
+        const partnerDeadNow =
+          this.partnerDeadTemp ||
+          (this.partnerState !== null && this.partnerState.hp <= 0) ||
+          this.partnerDeaths >= COOP_MAX_DEATHS;
+        if (this.partnerDeadTemp || (this.partnerState !== null && this.partnerState.hp <= 0 && this.partnerDeaths < COOP_MAX_DEATHS)) {
+          this.bothDeadPending = true;
+          this.showBanner('Keduanya Tumbang!', `Bangkit bersama di Pos ${this.lastDeathPost}...`, 2.6);
+        } else if (partnerDeadNow) {
+          this.showBanner(
+            `Gugur (${this.localDeaths}/${COOP_MAX_DEATHS})`,
+            `Bangkit di Pos ${this.lastDeathPost}...`,
+            2.6,
+          );
+        } else {
+          this.showBanner(
+            `Gugur (${this.localDeaths}/${COOP_MAX_DEATHS})`,
+            'Bangkit di dekat rekan...',
+            2.6,
+          );
+        }
+        this.emitHud();
+      }
     }
   }
 
@@ -2398,8 +2694,14 @@ export class PejuangEngine {
   }
 
   private getTargetPlayerPos(origin: THREE.Vector3): THREE.Vector3 {
-    const localHidden = this.stealthTimer > 0;
-    const partnerAlive = Boolean(this.partnerState && this.partnerState.hp > 0 && this.partnerModel);
+    const localHidden = this.stealthTimer > 0 || this.isLocalDead || this.isSpectating;
+    const partnerAlive = Boolean(
+      this.partnerState &&
+        this.partnerState.hp > 0 &&
+        this.partnerModel &&
+        !this.partnerDeadTemp &&
+        this.partnerDeaths < COOP_MAX_DEATHS,
+    );
     const partnerHidden = this.partnerStealthTimer > 0;
     if (partnerAlive && !partnerHidden) {
       if (localHidden) return this.partnerPos;
@@ -2602,9 +2904,11 @@ export class PejuangEngine {
       }
     }
 
-    this.env.skyDome.position.set(this.pPos.x, gy, this.pPos.z);
-    this.env.keyLight.position.set(this.pPos.x + 28, gy + 44, this.pPos.z + 22);
-    this.env.keyLight.target.position.set(this.pPos.x, gy, this.pPos.z - 8);
+    const envFocus = this.getActiveFocusPos();
+    const envGy = getGroundHeightAt(envFocus.x, envFocus.z);
+    this.env.skyDome.position.set(envFocus.x, envGy, envFocus.z);
+    this.env.keyLight.position.set(envFocus.x + 28, envGy + 44, envFocus.z + 22);
+    this.env.keyLight.target.position.set(envFocus.x, envGy, envFocus.z - 8);
   }
 
   private updateSimulation(dt: number): void {
@@ -2636,6 +2940,33 @@ export class PejuangEngine {
     this.cameraZoomTimer = Math.max(0, this.cameraZoomTimer - dt);
     this.blockedWarnCooldown = Math.max(0, this.blockedWarnCooldown - dt);
     this.shakeAmp = Math.max(0, this.shakeAmp - dt * 1.8);
+
+    // Dead / Respawning / Spectating loop (keeps world, partner, enemies & sync alive!)
+    if (this.isLocalDead || this.isSpectating) {
+      this.triggers.dash = false;
+      this.triggers.ultimate = false;
+      this.triggers.jutsu = false;
+      this.triggers.attack = false;
+      this.triggers.shuriken = false;
+      this.triggers.jump = false;
+      if (this.isLocalDead) {
+        this.respawnTimer = Math.max(0, this.respawnTimer - dt);
+        if (this.respawnTimer <= 0) {
+          this.respawnLocalPlayer();
+        }
+      }
+      this.updatePartner(dt);
+      this.updateEnemies(dt);
+      this.updateProjectiles(dt);
+      this.updateFx(dt);
+      this.emitCoopStateIfNeeded(dt);
+      this.flushCoopSyncPackets(dt);
+      if (this.scrollSpawned && !this.scrollCollected && this.scrollMesh) {
+        this.scrollMesh.rotation.y += dt * 1.6;
+        this.scrollMesh.position.y = this.scrollPos.y + Math.sin(this.clockTime * 3.5) * 0.25;
+      }
+      return;
+    }
 
     if (this.attackResetTimer > 0) {
       this.attackResetTimer -= dt;
@@ -2860,6 +3191,15 @@ export class PejuangEngine {
         const isFinalStage = this.mission.stage >= 5;
         this.phase = isFinalStage ? 'victory' : 'stage_clear';
         this.score += 700 + this.mission.stage * 350;
+        if (this.isCoopOnline && !this.coopClearEmitted) {
+          this.coopClearEmitted = true;
+          this.callbacks.onCoopSyncEmit?.({
+            kind: 'clear',
+            score: this.score,
+            elapsed: this.elapsed,
+            isFinalStage,
+          });
+        }
         this.emitHud();
         this.callbacks.onStageClear({
           score: this.score,
@@ -3150,9 +3490,14 @@ export class PejuangEngine {
       }
 
       const targetPos = this.getTargetPlayerPos(e.pos);
-      const bothHidden =
-        this.stealthTimer > 0 &&
-        (!this.partnerState || this.partnerState.hp <= 0 || this.partnerStealthTimer > 0);
+      const localHidden = this.stealthTimer > 0 || this.isLocalDead || this.isSpectating;
+      const partnerHidden =
+        !this.partnerState ||
+        this.partnerState.hp <= 0 ||
+        this.partnerDeadTemp ||
+        this.partnerDeaths >= COOP_MAX_DEATHS ||
+        this.partnerStealthTimer > 0;
+      const bothHidden = localHidden && partnerHidden;
       const dx = targetPos.x - e.pos.x;
       const dz = targetPos.z - e.pos.z;
       const dist = Math.hypot(dx, dz);
@@ -3325,12 +3670,21 @@ export class PejuangEngine {
       let hit = false;
       const pGround = getGroundHeightAt(this.pPos.x, this.pPos.z);
       if (
+        !this.isLocalDead &&
+        !this.isSpectating &&
         Math.hypot(this.pPos.x - p.pos.x, this.pPos.z - p.pos.z) <= 1.0 + p.radius &&
         this.pPos.y - pGround < 1.9
       ) {
         this.damagePlayer(p.damage, p.pos);
         hit = true;
-      } else if (this.partnerState && this.partnerState.hp > 0 && this.partnerModel && this.partnerStealthTimer <= 0) {
+      } else if (
+        this.partnerState &&
+        this.partnerState.hp > 0 &&
+        !this.partnerDeadTemp &&
+        this.partnerDeaths < COOP_MAX_DEATHS &&
+        this.partnerModel &&
+        this.partnerStealthTimer <= 0
+      ) {
         const ptGround = getGroundHeightAt(this.partnerPos.x, this.partnerPos.z);
         if (
           Math.hypot(this.partnerPos.x - p.pos.x, this.partnerPos.z - p.pos.z) <= 1.05 + p.radius &&
@@ -3416,24 +3770,25 @@ export class PejuangEngine {
       : 1.0;
     const zoom = (this.cameraZoomTimer > 0 ? 0.74 : 1.0) * this.userZoomCurrent * aspectBoost;
 
-    const pGround = getGroundHeightAt(this.pPos.x, this.pPos.z);
+    const focusPos = this.getActiveFocusPos();
+    const pGround = getGroundHeightAt(focusPos.x, focusPos.z);
     if (boss) {
-      _v3.addVectors(this.pPos, boss.pos).multiplyScalar(0.5);
-      const dist = Math.min(34, Math.max(11, this.pPos.distanceTo(boss.pos) * 0.62 + 9.5)) * zoom;
+      _v3.addVectors(focusPos, boss.pos).multiplyScalar(0.5);
+      const dist = Math.min(34, Math.max(11, focusPos.distanceTo(boss.pos) * 0.62 + 9.5)) * zoom;
       _camGoal.set(
-        this.pPos.x * 0.64 + boss.pos.x * 0.36,
+        focusPos.x * 0.64 + boss.pos.x * 0.36,
         pGround + (8.8 + dist * 0.25) * (isPortrait ? 1.08 : zoom),
-        Math.max(this.pPos.z, boss.pos.z) + dist * 0.88,
+        Math.max(focusPos.z, boss.pos.z) + dist * 0.88,
       );
       _camLook.set(_v3.x, _v3.y + 1.8, _v3.z);
     } else {
-      const pathCX = getPathCenterX(this.pPos.z);
+      const pathCX = getPathCenterX(focusPos.z);
       _camGoal.set(
-        this.pPos.x * 0.84 + pathCX * 0.16,
-        pGround + 11.4 * zoom + (this.pPos.y - pGround) * 0.35,
-        this.pPos.z + 16.5 * zoom,
+        focusPos.x * 0.84 + pathCX * 0.16,
+        pGround + 11.4 * zoom + (focusPos.y - pGround) * 0.35,
+        focusPos.z + 16.5 * zoom,
       );
-      _camLook.set(this.pPos.x * 0.88 + pathCX * 0.12, pGround + 1.6 + (this.pPos.y - pGround) * 0.25, this.pPos.z - 6.0);
+      _camLook.set(focusPos.x * 0.88 + pathCX * 0.12, pGround + 1.6 + (focusPos.y - pGround) * 0.25, focusPos.z - 6.0);
     }
 
     this.camCurrentPos.x = THREE.MathUtils.damp(this.camCurrentPos.x, _camGoal.x, 6.5, dt);
@@ -3561,6 +3916,15 @@ export class PejuangEngine {
       partnerName: this.partnerState?.name,
       partnerHp: this.partnerState ? Math.round(this.partnerState.hp) : undefined,
       partnerMaxHp: this.partnerState ? Math.max(1, Math.round(this.partnerState.maxHp)) : undefined,
+      coopMode: this.isCoopOnline,
+      localDeaths: this.localDeaths,
+      maxDeaths: COOP_MAX_DEATHS,
+      partnerDeaths: this.partnerDeaths,
+      isRespawning: this.isLocalDead,
+      respawnTimer: this.respawnTimer,
+      isSpectating: this.isSpectating,
+      partnerSpectating: this.partnerDeaths >= COOP_MAX_DEATHS,
+      coopAllDead: this.isCoopOnline && this.localDeaths >= COOP_MAX_DEATHS && this.partnerDeaths >= COOP_MAX_DEATHS,
     });
   }
 
