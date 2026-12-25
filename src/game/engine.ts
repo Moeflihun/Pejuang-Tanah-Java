@@ -27,6 +27,7 @@ import {
 } from '../lib/coop';
 import {
   buildArenaEnvironment,
+  configureActiveTerrain,
   FIELD_NORTH_Z,
   FIELD_SOUTH_Z,
   getGroundHeightAt,
@@ -36,8 +37,10 @@ import {
   getPostNumberAtZ,
   getWorldXBoundsAtZ,
   getZoneInfoForPost,
+  isPointInFlowingWater,
   POST_COUNT,
   POST_SPACING,
+  resolveTerrainObstacleCollision,
   type BuiltEnvironment,
 } from './environments';
 import { WeatherSystem } from './weather';
@@ -553,6 +556,7 @@ export class PejuangEngine {
     this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
     pmrem.dispose();
 
+    configureActiveTerrain(mission.pathId, this.missionHero.order);
     this.env = buildArenaEnvironment(this.scene, mission.biome, this.maxAniso, this.isSoftwareGl);
     this.weather = new WeatherSystem(this.scene, this.isSoftwareGl);
     this.currentWeatherPost = 1;
@@ -723,6 +727,8 @@ export class PejuangEngine {
 
     const model = createGuardModel(variant);
     const pos = new THREE.Vector3(clampedX, getGroundHeightAt(clampedX, clampedZ), clampedZ);
+    resolveTerrainObstacleCollision(pos, variant === 'elite' ? 1.2 : 1.0, false);
+    pos.y = getGroundHeightAt(pos.x, pos.z);
     model.root.position.copy(pos);
     this.scene.add(model.root);
 
@@ -2958,6 +2964,21 @@ export class PejuangEngine {
       if (c.position.x < -130) c.position.x = 130;
     }
 
+    // Animate flowing rivers (scrolling water ripples & whitewater foam streaks)
+    for (let i = 0; i < this.env.flowingWaters.length; i++) {
+      const fw = this.env.flowingWaters[i];
+      fw.tex.offset.x -= fw.flowDir * fw.flowSpeed * 0.28 * dt;
+      fw.tex.offset.y += Math.sin(t * 1.4 + i) * 0.015 * dt;
+    }
+    for (let i = 0; i < this.env.foamStrips.length; i++) {
+      const fs = this.env.foamStrips[i];
+      fs.mesh.position.x += fs.flowDir * fs.speed * dt;
+      const minX = fs.centerX - fs.halfSpan;
+      const maxX = fs.centerX + fs.halfSpan;
+      if (fs.mesh.position.x > maxX) fs.mesh.position.x = minX;
+      else if (fs.mesh.position.x < minX) fs.mesh.position.x = maxX;
+    }
+
     // Animate checkpoint energy gates
     for (const gate of this.env.gates) {
       if (gate.opened && gate.openProgress < 1) {
@@ -3160,7 +3181,22 @@ export class PejuangEngine {
       this.jumpsUsed = 0;
     }
 
+    // River wading physics: gentle flowing water current & splash ripples when stepping off bridges
+    const waterInfo = isPointInFlowingWater(this.pPos.x, this.pPos.z);
+    if (waterInfo.inWater && this.grounded && this.pPos.y < waterInfo.waterY + 0.15) {
+      this.pPos.x += waterInfo.flowX * dt;
+      if (Math.random() < dt * 8.5) {
+        _v3.set(this.pPos.x, waterInfo.waterY + 0.05, this.pPos.z);
+        this.spawnParticles(_v3, 0xbfefff, 2, 2.6, 0.55, 8);
+      }
+    }
+
+    // Solid rock pile / boulder collision (players can jump cleanly over lower piles!)
+    resolveTerrainObstacleCollision(this.pPos, 0.72, true);
     this.clampPlayerBounds();
+    if (this.grounded) {
+      this.pPos.y = getGroundHeightAt(this.pPos.x, this.pPos.z);
+    }
 
     const hSpeed = Math.hypot(this.pVel.x, this.pVel.z);
     const runSwing = hSpeed > 0.6 && this.grounded ? Math.sin(this.clockTime * 13) * 0.72 : 0;
@@ -3699,6 +3735,7 @@ export class PejuangEngine {
       e.pos.z += e.vel.z * dt;
 
       // NO barrier behind opened gates! Guards roam freely anywhere across the winding unlocked path!
+      resolveTerrainObstacleCollision(e.pos, e.radius, false);
       e.pos.z = THREE.MathUtils.clamp(e.pos.z, unlockedNorthZ, FIELD_SOUTH_Z - 1.5);
       const eBounds = getWorldXBoundsAtZ(e.pos.z);
       e.pos.x = THREE.MathUtils.clamp(e.pos.x, eBounds.minX + 1.6, eBounds.maxX - 1.6);

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { BiomeId, WeatherKind } from '../types/game';
+import type { BiomeId, MissionPathId, WeatherKind } from '../types/game';
 import { BIOMES } from '../data/characters';
 import { createArenaRingTexture, createSkyDomeTexture } from './textures';
 
@@ -211,6 +211,351 @@ export const ZONE_SCHEDULE: ZoneInfo[] = [
   },
 ];
 
+// ---------------------------------------------------------------------------
+// Deterministic Terrain Profile & Dynamic Road Features (Hills, Rivers,
+// Bridges, Archway Gates, Trenches/Parit, Boulder Piles)
+// ---------------------------------------------------------------------------
+
+export interface RiverCrossing {
+  z: number;
+  halfDepth: number; // along Z
+  baseY: number;
+  waterY: number;
+  depth: number;
+  flowDir: -1 | 1;
+  flowSpeed: number;
+  bridgeX: number;
+  bridgeHalfW: number;
+  bridgeArch: number;
+  style: 'timber' | 'stone' | 'royal';
+  tintHex: number;
+}
+
+export interface TrenchFeature {
+  z: number;
+  centerX: number;
+  halfW: number;
+  halfDepth: number;
+  depth: number;
+  hasPuddle: boolean;
+}
+
+export interface TerrainBoulder {
+  x: number;
+  z: number;
+  radius: number;
+  height: number;
+  style: 'mossy' | 'granite' | 'sandstone' | 'obsidian';
+  seed: number;
+}
+
+interface TerrainArchetypeConfig {
+  curveAmp1: number;
+  curveAmp2: number;
+  curveFreq1: number;
+  curveFreq2: number;
+  hillAmp: number;
+  hillFreqX: number;
+  hillFreqZ: number;
+  roadHalfW: number;
+  riverPosts: Array<{
+    afterPost: number;
+    halfDepth: number;
+    depth: number;
+    bridgeHalfW: number;
+    bridgeArch: number;
+    bridgeOffset: number;
+    flowSpeed: number;
+    style: 'timber' | 'stone' | 'royal';
+  }>;
+  trenchPosts: number[];
+  boulderDensity: number;
+}
+
+const PATH_CONFIGS: Record<MissionPathId, TerrainArchetypeConfig> = {
+  alam_liar: {
+    curveAmp1: 36,
+    curveAmp2: 18,
+    curveFreq1: 0.022,
+    curveFreq2: 0.048,
+    hillAmp: 0.95,
+    hillFreqX: 0.11,
+    hillFreqZ: 0.085,
+    roadHalfW: 24.5,
+    riverPosts: [
+      { afterPost: 1, halfDepth: 5.0, depth: 1.25, bridgeHalfW: 6.2, bridgeArch: 1.05, bridgeOffset: 0, flowSpeed: 1.65, style: 'timber' },
+      { afterPost: 3, halfDepth: 5.4, depth: 1.35, bridgeHalfW: 5.8, bridgeArch: 1.2, bridgeOffset: -2.2, flowSpeed: 1.9, style: 'timber' },
+      { afterPost: 5, halfDepth: 4.8, depth: 1.3, bridgeHalfW: 5.4, bridgeArch: 1.35, bridgeOffset: 2.0, flowSpeed: 2.35, style: 'stone' },
+      { afterPost: 8, halfDepth: 5.2, depth: 1.25, bridgeHalfW: 6.8, bridgeArch: 1.25, bridgeOffset: 0, flowSpeed: 1.5, style: 'royal' },
+    ],
+    trenchPosts: [2, 4, 6, 7],
+    boulderDensity: 20,
+  },
+  pemburu: {
+    curveAmp1: 26,
+    curveAmp2: 20,
+    curveFreq1: 0.025,
+    curveFreq2: 0.056,
+    hillAmp: 1.15,
+    hillFreqX: 0.13,
+    hillFreqZ: 0.098,
+    roadHalfW: 22.8,
+    riverPosts: [
+      { afterPost: 2, halfDepth: 4.9, depth: 1.35, bridgeHalfW: 5.2, bridgeArch: 1.25, bridgeOffset: 2.5, flowSpeed: 2.3, style: 'timber' },
+      { afterPost: 5, halfDepth: 5.5, depth: 1.45, bridgeHalfW: 5.0, bridgeArch: 1.5, bridgeOffset: -2.5, flowSpeed: 2.6, style: 'stone' },
+      { afterPost: 8, halfDepth: 5.0, depth: 1.3, bridgeHalfW: 6.4, bridgeArch: 1.3, bridgeOffset: 0, flowSpeed: 1.85, style: 'royal' },
+    ],
+    trenchPosts: [1, 3, 4, 6, 7],
+    boulderDensity: 24,
+  },
+  teka_teki: {
+    curveAmp1: 30,
+    curveAmp2: 24,
+    curveFreq1: 0.028,
+    curveFreq2: 0.068,
+    hillAmp: 0.78,
+    hillFreqX: 0.145,
+    hillFreqZ: 0.11,
+    roadHalfW: 23.2,
+    riverPosts: [
+      { afterPost: 1, halfDepth: 4.6, depth: 1.2, bridgeHalfW: 5.4, bridgeArch: 1.0, bridgeOffset: -2.5, flowSpeed: 1.4, style: 'stone' },
+      { afterPost: 4, halfDepth: 5.2, depth: 1.3, bridgeHalfW: 5.2, bridgeArch: 1.25, bridgeOffset: 2.5, flowSpeed: 1.75, style: 'stone' },
+      { afterPost: 6, halfDepth: 4.8, depth: 1.25, bridgeHalfW: 5.5, bridgeArch: 1.15, bridgeOffset: -1.8, flowSpeed: 1.6, style: 'stone' },
+      { afterPost: 8, halfDepth: 5.4, depth: 1.3, bridgeHalfW: 6.6, bridgeArch: 1.35, bridgeOffset: 0, flowSpeed: 1.5, style: 'royal' },
+    ],
+    trenchPosts: [2, 3, 5, 7, 9],
+    boulderDensity: 22,
+  },
+  bayangan: {
+    curveAmp1: 38,
+    curveAmp2: 19,
+    curveFreq1: 0.024,
+    curveFreq2: 0.058,
+    hillAmp: 1.02,
+    hillFreqX: 0.125,
+    hillFreqZ: 0.105,
+    roadHalfW: 22.5,
+    riverPosts: [
+      { afterPost: 2, halfDepth: 4.8, depth: 1.25, bridgeHalfW: 4.9, bridgeArch: 1.1, bridgeOffset: -3.2, flowSpeed: 2.2, style: 'timber' },
+      { afterPost: 4, halfDepth: 5.1, depth: 1.35, bridgeHalfW: 4.8, bridgeArch: 1.35, bridgeOffset: 3.0, flowSpeed: 2.45, style: 'timber' },
+      { afterPost: 7, halfDepth: 4.9, depth: 1.25, bridgeHalfW: 5.6, bridgeArch: 1.2, bridgeOffset: -2.0, flowSpeed: 1.9, style: 'stone' },
+    ],
+    trenchPosts: [1, 3, 5, 6, 8],
+    boulderDensity: 23,
+  },
+  diplomasi: {
+    curveAmp1: 28,
+    curveAmp2: 12,
+    curveFreq1: 0.019,
+    curveFreq2: 0.039,
+    hillAmp: 0.68,
+    hillFreqX: 0.095,
+    hillFreqZ: 0.072,
+    roadHalfW: 25.4,
+    riverPosts: [
+      { afterPost: 1, halfDepth: 5.0, depth: 1.2, bridgeHalfW: 7.4, bridgeArch: 1.15, bridgeOffset: 0, flowSpeed: 1.35, style: 'timber' },
+      { afterPost: 3, halfDepth: 5.6, depth: 1.3, bridgeHalfW: 7.2, bridgeArch: 1.25, bridgeOffset: 0, flowSpeed: 1.5, style: 'stone' },
+      { afterPost: 6, halfDepth: 5.2, depth: 1.25, bridgeHalfW: 7.2, bridgeArch: 1.3, bridgeOffset: 0, flowSpeed: 1.55, style: 'stone' },
+      { afterPost: 8, halfDepth: 6.0, depth: 1.4, bridgeHalfW: 8.2, bridgeArch: 1.45, bridgeOffset: 0, flowSpeed: 1.45, style: 'royal' },
+    ],
+    trenchPosts: [2, 4, 5, 7],
+    boulderDensity: 17,
+  },
+};
+
+let activePathId: MissionPathId = 'alam_liar';
+let activeHeroOrder = 1;
+let activeRivers: RiverCrossing[] = [];
+let activeTrenches: TrenchFeature[] = [];
+let activeBoulders: TerrainBoulder[] = [];
+
+function createSeededRand(seedInit: number): () => number {
+  let seed = seedInit >>> 0;
+  return () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+}
+
+function getBaseMacroHeightAt(z: number): number {
+  const s = THREE.MathUtils.clamp(FIELD_SOUTH_Z - z, 0, POST_COUNT * POST_SPACING);
+  const v1 = smoothstep(68, 92, s) * 1.1;
+  const v2 = smoothstep(144, 174, s) * 2.0;
+  const v3 = smoothstep(218, 248, s) * -1.45;
+  const v4 = smoothstep(292, 326, s) * 2.15;
+  return v1 + v2 + v3 + v4;
+}
+
+/** Smooth winding S-curve spine center X for any world Z coordinate. */
+export function getPathCenterX(z: number): number {
+  const s = FIELD_SOUTH_Z - z; // 0 at south start .. 380 at north castle
+  if (s <= 0) return 0;
+  const cfg = PATH_CONFIGS[activePathId];
+  const heroPhase = (activeHeroOrder - 1) * 0.42;
+  const env = Math.min(1, s / 42);
+  const smooth = env * env * (3 - 2 * env);
+  return (
+    smooth *
+    (Math.sin(s * cfg.curveFreq1 + heroPhase * 0.35) * cfg.curveAmp1 +
+      Math.sin(s * cfg.curveFreq2 + 0.7 + heroPhase * 0.5) * cfg.curveAmp2 +
+      Math.cos(s * 0.013 - 0.5) * 10 -
+      Math.sin(heroPhase * 0.35) * cfg.curveAmp1 -
+      Math.sin(0.7 + heroPhase * 0.5) * cfg.curveAmp2 -
+      10 * Math.cos(-0.5))
+  );
+}
+
+/** Configure deterministic terrain features for the active mission across all 10 heroes (synced in Online 2P). */
+export function configureActiveTerrain(pathId: MissionPathId, heroOrder: number): void {
+  activePathId = PATH_CONFIGS[pathId] ? pathId : 'alam_liar';
+  activeHeroOrder = Math.max(1, Math.min(10, Math.round(heroOrder || 1)));
+  const cfg = PATH_CONFIGS[activePathId];
+  const rand = createSeededRand(
+    activeHeroOrder * 7919 + activePathId.length * 131 + activePathId.charCodeAt(0) * 97,
+  );
+
+  // Build deterministic flowing river crossings with arched bridges
+  activeRivers = cfg.riverPosts.map((rp, idx) => {
+    const z = getPostNorthZ(rp.afterPost) + 8.5;
+    const cx = getPathCenterX(z);
+    const baseY = getBaseMacroHeightAt(z);
+    const post = getPostNumberAtZ(z);
+    const tintHex =
+      post >= 8
+        ? 0x1e6078
+        : post >= 7
+          ? 0x2a8c8f
+          : post >= 5
+            ? 0x34789c
+            : post >= 3
+              ? 0x227da3
+              : 0x2892bf;
+    return {
+      z,
+      halfDepth: rp.halfDepth,
+      baseY,
+      waterY: baseY - 0.32,
+      depth: rp.depth,
+      flowDir: (idx + activeHeroOrder) % 2 === 0 ? 1 : -1,
+      flowSpeed: rp.flowSpeed + (rand() - 0.5) * 0.35,
+      bridgeX: cx + rp.bridgeOffset * (activeHeroOrder % 2 === 0 ? -1 : 1),
+      bridgeHalfW: rp.bridgeHalfW,
+      bridgeArch: rp.bridgeArch,
+      style: rp.style,
+      tintHex,
+    };
+  });
+
+  // Build deterministic trenches / parit-parit inside select posts
+  activeTrenches = [];
+  for (const p of cfg.trenchPosts) {
+    const cz = getPostCenterZ(p);
+    const zOffset = (rand() > 0.5 ? 1 : -1) * (4.5 + rand() * 3.0);
+    const z = cz + zOffset;
+    // Skip if too close to any river crossing or gate
+    if (activeRivers.some((r) => Math.abs(r.z - z) < r.halfDepth + 6.5)) continue;
+    const cx = getPathCenterX(z);
+    const hw = getPathHalfWidth(z);
+    const sideShift = (rand() - 0.5) * hw * 0.55;
+    activeTrenches.push({
+      z,
+      centerX: cx + sideShift,
+      halfW: 7.5 + rand() * 4.5,
+      halfDepth: 2.35 + rand() * 0.85,
+      depth: 0.92 + rand() * 0.28,
+      hasPuddle: p <= 6 || p === 9 || rand() > 0.55,
+    });
+  }
+
+  // Build deterministic boulder piles / tumpukan bebatuan (flanks & tactical chicanes)
+  activeBoulders = [];
+  for (let i = 0; i < cfg.boulderDensity; i++) {
+    const t = (i + 0.4 + rand() * 0.2) / cfg.boulderDensity;
+    const z = FIELD_SOUTH_Z - 14 - t * (POST_COUNT * POST_SPACING - 48);
+    const post = getPostNumberAtZ(z);
+    if (post === 10 && Math.abs(z - getPostCenterZ(10)) < 12) continue; // Keep climax boss arena center open
+    // Avoid checkpoint energy gates & river crossings
+    if (Math.abs(z - getPostNorthZ(post)) < 6.5) continue;
+    if (post > 1 && Math.abs(z - getPostNorthZ(post - 1)) < 6.5) continue;
+    if (activeRivers.some((r) => Math.abs(r.z - z) < r.halfDepth + 6.0)) continue;
+    if (activeTrenches.some((tr) => Math.abs(tr.z - z) < tr.halfDepth + 4.5)) continue;
+
+    const cx = getPathCenterX(z);
+    const hw = getPathHalfWidth(z);
+    const side = i % 2 === 0 ? -1 : 1;
+    // Alternate between lane-edge piles and staggered mid-lane tactical cover (never dead-center spawn/scroll)
+    const laneFactor = i % 3 === 0 ? 0.34 + rand() * 0.18 : 0.62 + rand() * 0.22;
+    const x = cx + side * hw * laneFactor;
+    const radius = 1.65 + rand() * 1.15;
+    const height = 1.35 + rand() * 1.45;
+    const style: TerrainBoulder['style'] =
+      post >= 9 ? 'obsidian' : post >= 7 ? 'sandstone' : post >= 5 ? 'granite' : 'mossy';
+
+    // Ensure boulders don't overlap each other into impassable walls
+    if (activeBoulders.some((b) => Math.hypot(b.x - x, b.z - z) < b.radius + radius + 3.4)) continue;
+    activeBoulders.push({ x, z, radius, height, style, seed: Math.floor(rand() * 10000) });
+  }
+}
+
+// Initialize default terrain profile so module helpers work even before engine mounts
+configureActiveTerrain('alam_liar', 1);
+
+export function getActiveRivers(): readonly RiverCrossing[] {
+  return activeRivers;
+}
+
+export function getActiveBoulders(): readonly TerrainBoulder[] {
+  return activeBoulders;
+}
+
+export function isPointInFlowingWater(
+  x: number,
+  z: number,
+): { inWater: boolean; flowX: number; flowZ: number; waterY: number } {
+  for (const r of activeRivers) {
+    if (Math.abs(z - r.z) <= r.halfDepth - 0.15) {
+      // On top of arched bridge deck = dry & elevated!
+      if (Math.abs(x - r.bridgeX) <= r.bridgeHalfW + 0.35) {
+        return { inWater: false, flowX: 0, flowZ: 0, waterY: r.waterY };
+      }
+      return {
+        inWater: true,
+        flowX: r.flowDir * r.flowSpeed * 0.85,
+        flowZ: 0,
+        waterY: r.waterY,
+      };
+    }
+  }
+  return { inWater: false, flowX: 0, flowZ: 0, waterY: 0 };
+}
+
+/** Pushes an actor smoothly out of solid boulder piles unless they jump high enough over them. */
+export function resolveTerrainObstacleCollision(
+  pos: THREE.Vector3,
+  actorRadius: number,
+  allowJumpOver = true,
+): void {
+  for (const b of activeBoulders) {
+    const dx = pos.x - b.x;
+    const dz = pos.z - b.z;
+    const minDist = b.radius + actorRadius;
+    const dSq = dx * dx + dz * dz;
+    if (dSq >= minDist * minDist) continue;
+    if (allowJumpOver) {
+      const groundAtRock = getTerrainSurfaceHeightAt(b.x, b.z);
+      if (pos.y > groundAtRock + b.height * 0.62) continue;
+    }
+    const d = Math.sqrt(dSq);
+    if (d > 0.0001) {
+      const push = minDist - d;
+      pos.x += (dx / d) * push;
+      pos.z += (dz / d) * push;
+    } else {
+      pos.x += minDist;
+    }
+  }
+}
+
 export function getZoneInfoForPost(postNumber: number): ZoneInfo {
   const idx = THREE.MathUtils.clamp(Math.round(postNumber) - 1, 0, ZONE_SCHEDULE.length - 1);
   return ZONE_SCHEDULE[idx];
@@ -219,22 +564,6 @@ export function getZoneInfoForPost(postNumber: number): ZoneInfo {
 export function getPostNumberAtZ(z: number): number {
   const raw = Math.floor((FIELD_SOUTH_Z - z) / POST_SPACING) + 1;
   return THREE.MathUtils.clamp(raw, 1, POST_COUNT);
-}
-
-/** Smooth winding S-curve spine center X for any world Z coordinate. */
-export function getPathCenterX(z: number): number {
-  const s = FIELD_SOUTH_Z - z; // 0 at south start .. 380 at north castle
-  if (s <= 0) return 0;
-  // Blend smoothly from 0 at spawn into sweeping multi-frequency curves
-  const env = Math.min(1, s / 42);
-  const smooth = env * env * (3 - 2 * env);
-  return (
-    smooth *
-    (Math.sin(s * 0.021) * 32 +
-      Math.sin(s * 0.043 + 0.7) * 14 +
-      Math.cos(s * 0.013 - 0.5) * 10 -
-      10 * Math.cos(-0.5))
-  );
 }
 
 /** Approximate yaw angle (radians around Y) of the road tangent heading north (-Z). */
@@ -248,10 +577,10 @@ export function getPathTangentAngle(z: number): number {
 export function getPathHalfWidth(z: number): number {
   const s = THREE.MathUtils.clamp(FIELD_SOUTH_Z - z, 0, POST_COUNT * POST_SPACING);
   const postIdx = (s % POST_SPACING) / POST_SPACING; // 0..1 inside post
-  // Narrow slightly in scenic curves/gates, widen dramatically inside post battle plazas
-  const plazaBump = Math.sin(postIdx * Math.PI) * 5.2;
+  const cfg = PATH_CONFIGS[activePathId];
+  const plazaBump = Math.sin(postIdx * Math.PI) * 5.4;
   const castleBonus = s > POST_COUNT * POST_SPACING - POST_SPACING * 1.15 ? 5.5 : 0;
-  return 23.5 + plazaBump + castleBonus;
+  return cfg.roadHalfW + plazaBump + castleBonus;
 }
 
 export function getWorldXBoundsAtZ(z: number): {
@@ -270,16 +599,84 @@ function smoothstep(edge0: number, edge1: number, x: number): number {
   return t * t * (3 - 2 * t);
 }
 
-/** Smooth continuous ground elevation along the winding world path. */
-export function getGroundHeightAt(_x: number, z: number): number {
+/**
+ * Underlying terrain surface height (hills, undulating ground, carved trenches & riverbeds)
+ * WITHOUT elevated bridge decks — used to build the 3D ground mesh beneath water & bridges.
+ */
+export function getTerrainSurfaceHeightAt(x: number, z: number): number {
   const s = THREE.MathUtils.clamp(FIELD_SOUTH_Z - z, 0, POST_COUNT * POST_SPACING);
-  // Valley (Pos 1-2: 0m) -> Village (Pos 3-4: 1.0m) -> Mountains (Pos 5-6: 2.8m)
-  // -> Desert (Pos 7-8: 1.4m) -> Royal Castle Plateau (Pos 9-10: 3.4m)
-  const v1 = smoothstep(68, 92, s) * 1.0;
-  const v2 = smoothstep(144, 174, s) * 1.8;
-  const v3 = smoothstep(218, 248, s) * -1.4;
-  const v4 = smoothstep(292, 326, s) * 2.0;
-  return v1 + v2 + v3 + v4;
+  const macroY = getBaseMacroHeightAt(z);
+  const cfg = PATH_CONFIGS[activePathId];
+  const heroPhase = (activeHeroOrder - 1) * 0.77;
+  const cx = getPathCenterX(z);
+  const dx = x - cx;
+
+  // Damp undulations cleanly at spawn, Boss Plaza Pos 10 center, and checkpoint gates
+  const spawnMask = smoothstep(4, 18, s);
+  const bossDist = Math.abs(z - getPostCenterZ(POST_COUNT));
+  const bossMask = smoothstep(8, 17, bossDist);
+  const gateIdx = (s % POST_SPACING) / POST_SPACING;
+  const gateMask = 0.55 + 0.45 * Math.sin(gateIdx * Math.PI);
+
+  // Rolling hills + side embankments (higher hill ridges along outer edges!)
+  const hw = getPathHalfWidth(z);
+  const edgeNorm = Math.min(1.6, Math.abs(dx) / Math.max(1, hw));
+  const sideSlope = smoothstep(0.62, 1.35, edgeNorm) * 1.45;
+  const wave =
+    Math.sin(z * cfg.hillFreqZ + heroPhase) * 0.52 +
+    Math.cos(dx * cfg.hillFreqX + z * 0.045 - heroPhase * 0.6) * 0.34 +
+    Math.sin((dx + z * 0.6) * 0.075 + heroPhase * 0.4) * 0.24;
+  let hillLift = (wave * cfg.hillAmp + sideSlope) * spawnMask * bossMask * gateMask;
+
+  // Carve flowing riverbeds cleanly across the entire valley width
+  let riverCarve = 0;
+  let riverDampHills = 1;
+  for (const r of activeRivers) {
+    const dz = Math.abs(z - r.z);
+    if (dz < r.halfDepth + 3.4) {
+      const bank = smoothstep(r.halfDepth + 3.2, r.halfDepth - 0.8, dz);
+      riverCarve = Math.max(riverCarve, bank * r.depth);
+      riverDampHills = Math.min(riverDampHills, 1 - bank * 0.96);
+    }
+  }
+  hillLift *= riverDampHills;
+
+  // Carve recessed defensive trenches / parit-parit
+  let trenchCarve = 0;
+  for (const tr of activeTrenches) {
+    const dz = Math.abs(z - tr.z);
+    const tdx = Math.abs(x - tr.centerX);
+    if (dz < tr.halfDepth + 1.8 && tdx < tr.halfW + 2.0) {
+      const fz = smoothstep(tr.halfDepth + 1.6, tr.halfDepth - 0.7, dz);
+      const fx = smoothstep(tr.halfW + 1.8, tr.halfW - 1.4, tdx);
+      trenchCarve = Math.max(trenchCarve, tr.depth * fz * fx);
+    }
+  }
+
+  return macroY + hillLift - riverCarve - trenchCarve;
+}
+
+/**
+ * Playable ground height for all characters, enemies, shadows, particles & pickups.
+ * Seamlessly lifts actors across arched bridges while dipping them into riverbeds & trenches!
+ */
+export function getGroundHeightAt(x: number, z: number): number {
+  const terrainY = getTerrainSurfaceHeightAt(x, z);
+  for (const r of activeRivers) {
+    const dz = Math.abs(z - r.z);
+    const rampHalf = r.halfDepth + 2.4;
+    if (dz <= rampHalf) {
+      const bx = Math.abs(x - r.bridgeX);
+      if (bx <= r.bridgeHalfW + 0.55) {
+        const edgeBlend = smoothstep(r.bridgeHalfW + 0.55, r.bridgeHalfW - 0.35, bx);
+        const norm = dz / rampHalf; // 0 at bridge crown, 1 at bank ramp
+        const arch = Math.cos(norm * Math.PI * 0.5) * r.bridgeArch;
+        const deckY = r.baseY + arch + 0.12;
+        return THREE.MathUtils.lerp(terrainY, Math.max(terrainY, deckY), edgeBlend);
+      }
+    }
+  }
+  return terrainY;
 }
 
 /** Returns world-space center Z of a 1-indexed post (1..10). */
@@ -324,6 +721,20 @@ export interface WavingBanner {
   baseRotY: number;
 }
 
+export interface FlowingWater {
+  tex: THREE.CanvasTexture;
+  flowDir: -1 | 1;
+  flowSpeed: number;
+}
+
+export interface WaterFoamStrip {
+  mesh: THREE.Mesh;
+  centerX: number;
+  halfSpan: number;
+  flowDir: -1 | 1;
+  speed: number;
+}
+
 export interface BuiltEnvironment {
   group: THREE.Group;
   skyDome: THREE.Mesh;
@@ -336,6 +747,8 @@ export interface BuiltEnvironment {
   swayingTrees: SwayingTree[];
   wavingBanners: WavingBanner[];
   clouds: THREE.Group[];
+  flowingWaters: FlowingWater[];
+  foamStrips: WaterFoamStrip[];
   dispose: () => void;
 }
 
@@ -390,6 +803,43 @@ function createVoxelBlockTexture(
   return tex;
 }
 
+/** Procedural flowing river water CanvasTexture with crisp directional ripples & whitewater foam streaks. */
+function createFlowingWaterTexture(baseColorHex: number): THREE.CanvasTexture {
+  const size = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const col = new THREE.Color(baseColorHex);
+  const dark = col.clone().multiplyScalar(0.76);
+  const light = col.clone().lerp(new THREE.Color(0x9be7ff), 0.36);
+
+  ctx.fillStyle = `#${col.getHexString()}`;
+  ctx.fillRect(0, 0, size, size);
+
+  for (let y = 0; y < size; y += 8) {
+    ctx.fillStyle = y % 16 === 0 ? `#${dark.getHexString()}` : `#${light.getHexString()}`;
+    ctx.globalAlpha = 0.28;
+    ctx.fillRect(0, y, size, 4);
+  }
+  ctx.globalAlpha = 0.55;
+  ctx.fillStyle = '#e6f9ff';
+  for (let i = 0; i < 22; i++) {
+    const rx = (i * 37) % size;
+    const ry = (i * 23) % size;
+    const rw = 10 + (i % 4) * 5;
+    ctx.fillRect(rx, ry, rw, 2);
+  }
+  ctx.globalAlpha = 1;
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(8, 1.5);
+  return tex;
+}
+
 function createBarrierTexture(): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = 256;
@@ -426,7 +876,7 @@ function createBarrierTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-/** Builds a Minecraft-style composite tree group pivoted at bottom-center so it sways realistically. */
+/** Builds a composite Minecraft-style tree group pivoted at bottom-center so it sways realistically. */
 function buildVoxelTree(
   style: 'oak' | 'autumn' | 'pine' | 'palm',
   trunkMat: THREE.Material,
@@ -476,7 +926,6 @@ function buildVoxelTree(
       g.add(m);
     });
   } else {
-    // Oak / Teak / Autumn Minecraft canopy
     const trunkH = 5.4 + (scale > 1.1 ? 1.2 : 0);
     const trunk = new THREE.Mesh(new THREE.BoxGeometry(1.25, trunkH, 1.25), trunkMat);
     trunk.position.y = trunkH / 2;
@@ -501,6 +950,225 @@ function buildVoxelTree(
   return g;
 }
 
+/** Builds a composite rock pile / tumpukan bebatuan cluster grounded flush on the terrain. */
+function buildBoulderCluster(
+  boulder: TerrainBoulder,
+  stoneMat: THREE.Material,
+  darkStoneMat: THREE.Material,
+  sandstoneMat: THREE.Material,
+  mossMat: THREE.Material,
+  snowMat: THREE.Material,
+): THREE.Group {
+  const g = new THREE.Group();
+  const r = boulder.radius;
+  const h = boulder.height;
+  const rand = createSeededRand(boulder.seed + 17);
+  const mainMat =
+    boulder.style === 'sandstone'
+      ? sandstoneMat
+      : boulder.style === 'obsidian'
+        ? darkStoneMat
+        : stoneMat;
+  const subMat =
+    boulder.style === 'sandstone'
+      ? stoneMat
+      : boulder.style === 'mossy'
+        ? darkStoneMat
+        : boulder.style === 'granite'
+          ? snowMat
+          : stoneMat;
+
+  // Primary boulder core
+  const core = new THREE.Mesh(new THREE.BoxGeometry(r * 1.35, h * 0.92, r * 1.25), mainMat);
+  core.position.set(0, h * 0.42, 0);
+  core.rotation.y = rand() * Math.PI;
+  core.castShadow = true;
+  core.receiveShadow = true;
+  g.add(core);
+
+  // Stacked jagged sub-rocks (3–5 parts for rich layered silhouette!)
+  const count = 3 + (boulder.seed % 3);
+  for (let i = 0; i < count; i++) {
+    const a = (i / count) * Math.PI * 2 + rand() * 0.5;
+    const dist = r * (0.45 + rand() * 0.32);
+    const sx = r * (0.52 + rand() * 0.38);
+    const sy = h * (0.34 + rand() * 0.36);
+    const sz = r * (0.5 + rand() * 0.36);
+    const rock = new THREE.Mesh(
+      new THREE.BoxGeometry(sx, sy, sz),
+      i % 2 === 0 ? subMat : mainMat,
+    );
+    rock.position.set(Math.cos(a) * dist, sy * 0.42 + (i === 0 ? h * 0.25 : 0), Math.sin(a) * dist);
+    rock.rotation.set((rand() - 0.5) * 0.22, rand() * Math.PI, (rand() - 0.5) * 0.22);
+    rock.castShadow = true;
+    rock.receiveShadow = true;
+    g.add(rock);
+  }
+
+  // Biome top cap (moss / snow / ridge slab)
+  if (boulder.style === 'mossy' || boulder.style === 'granite') {
+    const cap = new THREE.Mesh(
+      new THREE.BoxGeometry(r * 1.05, 0.26, r * 0.96),
+      boulder.style === 'mossy' ? mossMat : snowMat,
+    );
+    cap.position.set(0, h * 0.9, 0);
+    cap.rotation.y = core.rotation.y;
+    g.add(cap);
+  }
+
+  return g;
+}
+
+/** Builds a detailed arched 3D bridge (timber, stone, or royal Nusantara) spanning a flowing river. */
+function buildArchedBridge(
+  river: RiverCrossing,
+  bridgePlankMat: THREE.Material,
+  woodMat: THREE.Material,
+  stoneMat: THREE.Material,
+  darkStoneMat: THREE.Material,
+  roofMat: THREE.Material,
+  goldMat: THREE.Material,
+  glowMat: THREE.Material,
+  flameMeshes: THREE.Mesh[],
+): THREE.Group {
+  const g = new THREE.Group();
+  const rampHalf = river.halfDepth + 2.4;
+  const fullW = river.bridgeHalfW * 2;
+  const deckMat = river.style === 'timber' ? bridgePlankMat : river.style === 'royal' ? darkStoneMat : stoneMat;
+  const railMat = river.style === 'timber' ? woodMat : river.style === 'royal' ? roofMat : darkStoneMat;
+
+  // Arched segmented planks/slabs matching getGroundHeightAt(x, z) exactly!
+  const steps = 11;
+  const stepD = (rampHalf * 2) / steps;
+  for (let i = 0; i < steps; i++) {
+    const localZ = -rampHalf + (i + 0.5) * stepD;
+    const norm = Math.abs(localZ) / rampHalf;
+    const archY = Math.cos(norm * Math.PI * 0.5) * river.bridgeArch;
+    const prevNorm = Math.abs(localZ - stepD * 0.5) / rampHalf;
+    const nextNorm = Math.abs(localZ + stepD * 0.5) / rampHalf;
+    const slopeAngle = Math.atan2(
+      (Math.cos(nextNorm * Math.PI * 0.5) - Math.cos(prevNorm * Math.PI * 0.5)) * river.bridgeArch,
+      stepD,
+    );
+
+    const slab = new THREE.Mesh(new THREE.BoxGeometry(fullW + 0.25, 0.42, stepD + 0.28), deckMat);
+    slab.position.set(0, archY - 0.1, localZ);
+    slab.rotation.x = -slopeAngle;
+    slab.castShadow = true;
+    slab.receiveShadow = true;
+    g.add(slab);
+
+    // Side railings along bridge edges
+    for (const side of [-1, 1]) {
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.95, stepD + 0.14), railMat);
+      rail.position.set(side * (river.bridgeHalfW + 0.12), archY + 0.55, localZ);
+      rail.castShadow = true;
+      g.add(rail);
+
+      if (river.style === 'royal') {
+        const cap = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.18, stepD + 0.18), goldMat);
+        cap.position.set(side * (river.bridgeHalfW + 0.12), archY + 1.08, localZ);
+        g.add(cap);
+      }
+    }
+  }
+
+  // Sturdy support piers resting in the riverbed
+  for (const side of [-1, 1]) {
+    for (const pz of [-river.halfDepth * 0.55, river.halfDepth * 0.55]) {
+      const pier = new THREE.Mesh(
+        new THREE.BoxGeometry(1.15, river.depth + river.bridgeArch + 1.2, 1.15),
+        river.style === 'timber' ? woodMat : stoneMat,
+      );
+      pier.position.set(side * (river.bridgeHalfW - 0.65), -river.depth * 0.45, pz);
+      pier.castShadow = true;
+      g.add(pier);
+    }
+
+    // Bridge entrance pillars & lanterns / braziers
+    for (const endZ of [-rampHalf + 0.5, rampHalf - 0.5]) {
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.72, 2.75, 0.72), railMat);
+      post.position.set(side * (river.bridgeHalfW + 0.16), 1.35, endZ);
+      post.castShadow = true;
+      g.add(post);
+
+      const lantern = new THREE.Mesh(
+        new THREE.BoxGeometry(0.58, 0.58, 0.58),
+        river.style === 'royal' ? goldMat : glowMat,
+      );
+      lantern.position.set(side * (river.bridgeHalfW + 0.16), 2.95, endZ);
+      g.add(lantern);
+
+      if (river.style === 'royal' && endZ > 0) {
+        const br = buildBrazier(darkStoneMat, flameMeshes);
+        br.position.set(side * (river.bridgeHalfW - 0.5), 0.15, endZ + 1.35);
+        g.add(br);
+      }
+    }
+  }
+
+  g.position.set(river.bridgeX, river.baseY, river.z);
+  return g;
+}
+
+/** Builds a decorative pass-through Nusantara archway gate (Gapura / Torii / Fortress Arch) straddling the road. */
+function buildRoadArchGate(
+  halfWidth: number,
+  style: 'bamboo' | 'candi' | 'fortress' | 'sandstone',
+  woodMat: THREE.Material,
+  stoneMat: THREE.Material,
+  darkStoneMat: THREE.Material,
+  sandstoneMat: THREE.Material,
+  roofMat: THREE.Material,
+  goldMat: THREE.Material,
+  glowMat: THREE.Material,
+): THREE.Group {
+  const g = new THREE.Group();
+  const span = Math.min(20, Math.max(12.5, halfWidth * 0.92));
+  const pillarMat =
+    style === 'bamboo'
+      ? woodMat
+      : style === 'sandstone'
+        ? sandstoneMat
+        : style === 'fortress'
+          ? darkStoneMat
+          : stoneMat;
+  const beamMat = style === 'bamboo' ? roofMat : style === 'fortress' ? darkStoneMat : pillarMat;
+
+  for (const side of [-1, 1]) {
+    const pillar = new THREE.Mesh(new THREE.BoxGeometry(1.75, 7.6, 1.75), pillarMat);
+    pillar.position.set(side * (span * 0.5), 3.8, 0);
+    pillar.castShadow = true;
+    pillar.receiveShadow = true;
+    g.add(pillar);
+
+    const plinth = new THREE.Mesh(new THREE.BoxGeometry(2.35, 1.1, 2.35), darkStoneMat);
+    plinth.position.set(side * (span * 0.5), 0.55, 0);
+    g.add(plinth);
+
+    const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.72, 0.62), glowMat);
+    lamp.position.set(side * (span * 0.5 - 1.15), 5.1, 0);
+    g.add(lamp);
+  }
+
+  // Overhead lintel crossbeam (keep high >= 7.2m so camera & jumps always stay super clear!)
+  const beam = new THREE.Mesh(new THREE.BoxGeometry(span + 4.4, 1.25, 2.15), beamMat);
+  beam.position.set(0, 7.9, 0);
+  beam.castShadow = true;
+  g.add(beam);
+
+  const upper = new THREE.Mesh(new THREE.BoxGeometry(span + 6.2, 0.68, 2.6), style === 'candi' ? goldMat : roofMat);
+  upper.position.set(0, 8.9, 0);
+  g.add(upper);
+
+  if (style === 'candi' || style === 'fortress') {
+    const crest = new THREE.Mesh(new THREE.BoxGeometry(3.2, 1.4, 1.6), goldMat);
+    crest.position.set(0, 9.8, 0);
+    g.add(crest);
+  }
+  return g;
+}
+
 /** Builds a charming Minecraft-style Nusantara village house. */
 function buildVillageHouse(
   wallMat: THREE.Material,
@@ -509,7 +1177,10 @@ function buildVillageHouse(
   glowMat: THREE.Material,
 ): THREE.Group {
   const g = new THREE.Group();
-  const base = new THREE.Mesh(new THREE.BoxGeometry(7.2, 1.0, 6.0), new THREE.MeshStandardMaterial({ color: 0x615a52, roughness: 0.92 }));
+  const base = new THREE.Mesh(
+    new THREE.BoxGeometry(7.2, 1.0, 6.0),
+    new THREE.MeshStandardMaterial({ color: 0x615a52, roughness: 0.92 }),
+  );
   base.position.y = 0.5;
   base.receiveShadow = true;
   g.add(base);
@@ -520,7 +1191,6 @@ function buildVillageHouse(
   body.receiveShadow = true;
   g.add(body);
 
-  // Corner wooden timber pillars
   for (const px of [-3.25, 3.25]) {
     for (const pz of [-2.65, 2.65]) {
       const post = new THREE.Mesh(new THREE.BoxGeometry(0.6, 4.1, 0.6), woodMat);
@@ -529,7 +1199,6 @@ function buildVillageHouse(
     }
   }
 
-  // Stepped Minecraft pitched terracotta roof
   const roofSteps = [
     { w: 7.8, h: 0.9, d: 6.8, y: 5.15 },
     { w: 6.2, h: 0.9, d: 5.2, y: 6.0 },
@@ -543,7 +1212,6 @@ function buildVillageHouse(
     g.add(m);
   }
 
-  // Door & glowing lantern windows
   const door = new THREE.Mesh(new THREE.BoxGeometry(1.4, 2.3, 0.25), woodMat);
   door.position.set(0, 2.15, 2.68);
   g.add(door);
@@ -579,20 +1247,17 @@ function buildCastleTower(
   shaft.receiveShadow = true;
   g.add(shaft);
 
-  // Glowing slits
   for (const fy of [height * 0.45, height * 0.78]) {
     const slit = new THREE.Mesh(new THREE.BoxGeometry(0.9, 1.8, 6.2), glowMat);
     slit.position.y = 2.0 + fy;
     g.add(slit);
   }
 
-  // Battlement parapet deck
   const deckY = 2.0 + height;
   const deck = new THREE.Mesh(new THREE.BoxGeometry(7.4, 1.4, 7.4), darkStoneMat);
   deck.position.y = deckY + 0.7;
   g.add(deck);
 
-  // Crenellations
   for (let i = -2.6; i <= 2.61; i += 1.73) {
     for (const edge of [-3.1, 3.1]) {
       const m1 = new THREE.Mesh(new THREE.BoxGeometry(1.0, 1.2, 1.0), stoneMat);
@@ -604,7 +1269,6 @@ function buildCastleTower(
     }
   }
 
-  // Stepped spire roof
   const r1 = new THREE.Mesh(new THREE.BoxGeometry(5.2, 1.5, 5.2), roofMat);
   r1.position.y = deckY + 2.1;
   const r2 = new THREE.Mesh(new THREE.BoxGeometry(3.4, 1.6, 3.4), roofMat);
@@ -613,13 +1277,12 @@ function buildCastleTower(
   r3.position.y = deckY + 4.9;
   g.add(r1, r2, r3);
 
-  // Flagpole + waving banner
   const pole = new THREE.Mesh(new THREE.BoxGeometry(0.24, 5.0, 0.24), goldMat);
   pole.position.y = deckY + 7.2;
   g.add(pole);
 
   const bannerGeo = new THREE.BoxGeometry(3.2, 1.45, 0.14);
-  bannerGeo.translate(1.6, 0, 0); // pivot at pole edge!
+  bannerGeo.translate(1.6, 0, 0);
   const banner = new THREE.Mesh(bannerGeo, bannerMat);
   banner.position.set(0.12, deckY + 8.6, 0);
   g.add(banner);
@@ -684,17 +1347,17 @@ function buildCandiCastleKeep(
   return gate;
 }
 
-/** Builds a curved Minecraft-style vertex-colored ribbon mesh spanning the entire winding world. */
+/** Builds a curved 3D undulating vertex-colored terrain/road ribbon evaluating height per vertex (x, z). */
 function buildCurvedRibbon(
   zStart: number,
   zEnd: number,
   segmentsZ: number,
+  cols: number,
   halfWidthFn: (z: number) => number,
-  yOffset: number,
-  colorFn: (z: number, u: number) => THREE.Color,
+  heightFn: (x: number, z: number) => number,
+  colorFn: (x: number, z: number, u: number, y: number) => THREE.Color,
   mat: THREE.MeshStandardMaterial,
 ): THREE.Mesh {
-  const cols = 8; // 8 cross-sectional segments for smooth curves & soft shading
   const rows = segmentsZ;
   const positions: number[] = [];
   const uvs: number[] = [];
@@ -706,14 +1369,14 @@ function buildCurvedRibbon(
     const z = THREE.MathUtils.lerp(zStart, zEnd, t);
     const cx = getPathCenterX(z);
     const hw = halfWidthFn(z);
-    const y = getGroundHeightAt(cx, z) + yOffset;
 
     for (let ix = 0; ix <= cols; ix++) {
       const u = ix / cols;
       const x = cx + (u - 0.5) * 2 * hw;
+      const y = heightFn(x, z);
       positions.push(x, y, z);
-      uvs.push(u * (hw * 0.25), (zStart - z) * 0.08);
-      const col = colorFn(z, u);
+      uvs.push(u * (hw * 0.26), (zStart - z) * 0.085);
+      const col = colorFn(x, z, u, y);
       colors.push(col.r, col.g, col.b);
     }
   }
@@ -755,6 +1418,8 @@ export function buildArenaEnvironment(
   const swayingTrees: SwayingTree[] = [];
   const wavingBanners: WavingBanner[] = [];
   const clouds: THREE.Group[] = [];
+  const flowingWaters: FlowingWater[] = [];
+  const foamStrips: WaterFoamStrip[] = [];
 
   scene.background = new THREE.Color(initialZone.fogColor);
   scene.fog = new THREE.FogExp2(initialZone.fogColor, initialZone.fogDensity);
@@ -795,6 +1460,8 @@ export function buildArenaEnvironment(
   grassTex.anisotropy = Math.min(8, maxAniso || 1);
   const cobbleTex = createVoxelBlockTexture('#6e6861', '#827b73', '#524d47', 'cobble');
   cobbleTex.anisotropy = Math.min(8, maxAniso || 1);
+  const bridgePlanks = createVoxelBlockTexture('#7d5634', '#946840', '#5e3f24', 'planks');
+  bridgePlanks.anisotropy = Math.min(8, maxAniso || 1);
 
   const tmpCol = new THREE.Color();
   const cValley = new THREE.Color(0x5f8f42);
@@ -802,24 +1469,28 @@ export function buildArenaEnvironment(
   const cMountain = new THREE.Color(0x74777a);
   const cDesert = new THREE.Color(0xd1ab6b);
   const cCastle = new THREE.Color(0x4b464a);
+  const cMud = new THREE.Color(0x4a3b2c);
+  const cRiverbed = new THREE.Color(0x3a4a4e);
+  const cHillCrest = new THREE.Color(0x8bb05c);
 
   // Expansive base safety floor under outer voxel mountains so there's never any void gap
   const outerPlane = new THREE.Mesh(
-    new THREE.PlaneGeometry(520, 660),
+    new THREE.PlaneGeometry(560, 700),
     new THREE.MeshStandardMaterial({ color: 0x3b4d2b, roughness: 0.96 }),
   );
   outerPlane.rotation.x = -Math.PI / 2;
-  outerPlane.position.set(0, -1.6, (FIELD_SOUTH_Z + FIELD_NORTH_Z) / 2);
+  outerPlane.position.set(0, -3.2, (FIELD_SOUTH_Z + FIELD_NORTH_Z) / 2);
   group.add(outerPlane);
 
-  // 1) Main winding battleground surface ribbon (smooth biome tint transitions!)
+  // 1) Main winding 3D undulating battleground ribbon (hills, slopes, riverbeds & trenches carved per vertex!)
   const terrainRibbon = buildCurvedRibbon(
     FIELD_SOUTH_Z + 12,
     FIELD_NORTH_Z - 26,
-    120,
+    185,
+    16,
     (z) => getPathHalfWidth(z) + 18,
-    0,
-    (z, u) => {
+    (x, z) => getTerrainSurfaceHeightAt(x, z),
+    (x, z, u, y) => {
       const p = getPostNumberAtZ(z);
       const edgeDark = 1.0 - Math.pow(Math.abs(u - 0.5) * 2, 3) * 0.16;
       if (p <= 2) tmpCol.copy(cValley);
@@ -827,6 +1498,21 @@ export function buildArenaEnvironment(
       else if (p <= 6) tmpCol.copy(cVillage).lerp(cMountain, smoothstep(getPostSouthZ(5) + 8, getPostSouthZ(5) - 10, z));
       else if (p <= 8) tmpCol.copy(cMountain).lerp(cDesert, smoothstep(getPostSouthZ(7) + 8, getPostSouthZ(7) - 10, z));
       else tmpCol.copy(cDesert).lerp(cCastle, smoothstep(getPostSouthZ(9) + 8, getPostSouthZ(9) - 10, z));
+
+      // Shade recessed riverbeds & muddy trenches darker, and hill crests brighter for dramatic depth!
+      const relH = y - getBaseMacroHeightAt(z);
+      if (relH < -0.45) {
+        const isRiver = activeRivers.some((r) => Math.abs(z - r.z) < r.halfDepth + 2.4);
+        tmpCol.lerp(isRiver ? cRiverbed : cMud, THREE.MathUtils.clamp((-relH - 0.35) * 0.85, 0, 0.78));
+      } else if (relH > 0.55 && p <= 4) {
+        tmpCol.lerp(cHillCrest, THREE.MathUtils.clamp((relH - 0.55) * 0.25, 0, 0.32));
+      }
+      // Subtle muddy strip inside trench footprints
+      for (const tr of activeTrenches) {
+        if (Math.abs(z - tr.z) < tr.halfDepth + 0.5 && Math.abs(x - tr.centerX) < tr.halfW + 0.6) {
+          tmpCol.lerp(cMud, 0.45);
+        }
+      }
       return tmpCol.multiplyScalar(edgeDark);
     },
     new THREE.MeshStandardMaterial({
@@ -838,17 +1524,18 @@ export function buildArenaEnvironment(
   );
   group.add(terrainRibbon);
 
-  // 2) Winding cobblestone central road guiding player through every bend!
+  // 2) Winding cobblestone central road guiding player over every hill & curving right to bridges!
   const roadRibbon = buildCurvedRibbon(
     FIELD_SOUTH_Z + 10,
     FIELD_NORTH_Z - 14,
-    120,
+    185,
+    8,
     (z) => {
       const p = getPostNumberAtZ(z);
       return p >= 9 ? 9.5 : 6.2;
     },
-    0.045,
-    (z) => {
+    (x, z) => getTerrainSurfaceHeightAt(x, z) + 0.05,
+    (_x, z) => {
       const p = getPostNumberAtZ(z);
       if (p >= 9) return tmpCol.setHex(0x6e6466);
       if (p >= 7) return tmpCol.setHex(0xc99c5b);
@@ -886,12 +1573,11 @@ export function buildArenaEnvironment(
       }),
     );
     ring.rotation.x = -Math.PI / 2;
-    ring.position.set(cx, cy + 0.09, cz);
+    ring.position.set(cx, cy + 0.1, cz);
     group.add(ring);
   }
 
-  // Shared PBR voxel materials (Minecraft crisp look with varied roughness!)
-  const dirtMat = new THREE.MeshStandardMaterial({ color: 0x6b4b32, roughness: 0.95 });
+  // Shared PBR voxel materials (crisp stylized finish with varied roughness!)
   const woodMat = new THREE.MeshStandardMaterial({ color: 0x5c3e26, roughness: 0.88 });
   const birchTrunkMat = new THREE.MeshStandardMaterial({ color: 0xdfd9cc, roughness: 0.85 });
   const oakLeafMat = new THREE.MeshStandardMaterial({ color: 0x3b7834, roughness: 0.86 });
@@ -903,12 +1589,14 @@ export function buildArenaEnvironment(
   const palmLeafMat = new THREE.MeshStandardMaterial({ color: 0x5c8a36, roughness: 0.82 });
   const stoneMat = new THREE.MeshStandardMaterial({ color: 0x696d73, roughness: 0.92, metalness: 0.05 });
   const darkStoneMat = new THREE.MeshStandardMaterial({ color: 0x3c3e45, roughness: 0.9, metalness: 0.08 });
+  const mossMat = new THREE.MeshStandardMaterial({ color: 0x4e7c34, roughness: 0.9 });
   const snowMat = new THREE.MeshStandardMaterial({ color: 0xebeef2, roughness: 0.82 });
   const sandMat = new THREE.MeshStandardMaterial({ color: 0xd6b06b, roughness: 0.94 });
   const sandstoneMat = new THREE.MeshStandardMaterial({ color: 0xb87c4b, roughness: 0.92 });
   const villageWallMat = new THREE.MeshStandardMaterial({ color: 0xe6dac3, roughness: 0.88 });
   const roofMat = new THREE.MeshStandardMaterial({ color: 0x993e28, roughness: 0.82 });
   const goldMat = new THREE.MeshStandardMaterial({ color: 0xd4a243, metalness: 0.82, roughness: 0.28 });
+  const bridgePlankMat = new THREE.MeshStandardMaterial({ map: bridgePlanks, roughness: 0.86 });
   const glowMat = new THREE.MeshStandardMaterial({
     color: 0xffd166,
     emissive: 0xff9e2c,
@@ -917,9 +1605,23 @@ export function buildArenaEnvironment(
   });
   const bannerRedMat = new THREE.MeshStandardMaterial({ color: 0xa82028, roughness: 0.78, side: THREE.DoubleSide });
   const bannerGoldMat = new THREE.MeshStandardMaterial({ color: 0xd9a638, roughness: 0.72, side: THREE.DoubleSide });
+  const puddleMat = new THREE.MeshStandardMaterial({
+    color: 0x2f6d82,
+    roughness: 0.14,
+    metalness: 0.4,
+    transparent: true,
+    opacity: 0.68,
+    depthWrite: false,
+  });
+  const foamMat = new THREE.MeshBasicMaterial({
+    color: 0xe6f9ff,
+    transparent: true,
+    opacity: 0.58,
+    depthWrite: false,
+  });
 
   // Deterministic PRNG
-  let seed = 4201 + _biome.name.length * 137;
+  let seed = 4201 + _biome.name.length * 137 + activeHeroOrder * 53;
   const rand = () => {
     seed = (seed * 16807) % 2147483647;
     return (seed - 1) / 2147483646;
@@ -940,9 +1642,9 @@ export function buildArenaEnvironment(
     const side = i % 2 === 0 ? -1 : 1;
     const cx = getPathCenterX(z);
     const hw = getPathHalfWidth(z);
-    const baseY = getGroundHeightAt(cx, z);
+    const baseY = getBaseMacroHeightAt(z);
     const post = getPostNumberAtZ(z);
-    const tier = i % 3; // 0 = near low ledge, 1 = mid step, 2 = tall background peak
+    const tier = i % 3;
 
     const outDist = hw + 6.5 + tier * 7.8 + rand() * 5.2;
     const x = cx + side * outDist;
@@ -950,24 +1652,19 @@ export function buildArenaEnvironment(
     let bh = 3.5;
     let bw = 6.5 + rand() * 3.8;
     if (post <= 2) {
-      // Lush valley terraces
       bh = 3.2 + tier * 4.4 + rand() * 2.5;
       vCol.setHex(tier === 2 ? 0x457335 : tier === 1 ? 0x56873e : 0x6b4d34);
     } else if (post <= 4) {
-      // Village rolling green paddy hills
       bh = 2.4 + tier * 3.6 + rand() * 2.0;
       vCol.setHex(tier === 0 ? 0x689c41 : tier === 1 ? 0x58853a : 0x4a7335);
     } else if (post <= 6) {
-      // Towering snow-capped Minecraft mountains!
       bh = 8.5 + tier * 9.8 + rand() * 6.0;
       bw = 8.0 + rand() * 4.5;
       vCol.setHex(bh > 24 ? 0xebf0f5 : tier === 1 ? 0x6b7078 : 0x54575c);
     } else if (post <= 8) {
-      // Stepped sandstone desert mesas & dunes!
       bh = 4.2 + tier * 5.8 + rand() * 3.5;
       vCol.setHex(tier === 0 ? 0xdcb972 : tier === 1 ? 0xc7894c : 0x9e5e38);
     } else {
-      // Dark castle stone foundation & fortress walls!
       bh = 7.0 + tier * 6.5 + rand() * 2.5;
       vCol.setHex(tier === 0 ? 0x4c4850 : tier === 1 ? 0x3b3840 : 0x2e2b33);
     }
@@ -988,7 +1685,7 @@ export function buildArenaEnvironment(
     const z = getPostNorthZ(p);
     const cx = getPathCenterX(z);
     const hw = getPathHalfWidth(z);
-    const gy = getGroundHeightAt(cx, z);
+    const gy = getBaseMacroHeightAt(z);
     const gateGroup = new THREE.Group();
     gateGroup.position.set(cx, gy, z);
     gateGroup.rotation.y = getPathTangentAngle(z) * 0.55;
@@ -1085,17 +1782,156 @@ export function buildArenaEnvironment(
     });
   }
 
-  // 6) Swaying Minecraft Trees lining Valley (Pos 1-2), Village (Pos 3-4), Mountain (Pos 5-6), Oasis (Pos 7-8) & Palace Gardens (Pos 9)
+  // 6) Flowing Rivers (Air Sungai Mengalir) + Arched Bridges (Jembatan)!
+  for (const river of activeRivers) {
+    const cx = getPathCenterX(river.z);
+    const hw = getPathHalfWidth(river.z);
+    const waterSpanX = hw * 2 + 48;
+    const waterTex = createFlowingWaterTexture(river.tintHex);
+    waterTex.anisotropy = Math.min(8, maxAniso || 1);
+    const waterMat = new THREE.MeshStandardMaterial({
+      map: waterTex,
+      roughness: 0.14,
+      metalness: 0.35,
+      transparent: true,
+      opacity: 0.82,
+      depthWrite: false,
+    });
+    const waterMesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(waterSpanX, river.halfDepth * 2 + 2.2),
+      waterMat,
+    );
+    waterMesh.rotation.x = -Math.PI / 2;
+    waterMesh.position.set(cx, river.waterY, river.z);
+    group.add(waterMesh);
+    flowingWaters.push({
+      tex: waterTex,
+      flowDir: river.flowDir,
+      flowSpeed: river.flowSpeed,
+    });
+
+    // Animated whitewater foam streaks drifting swiftly along the current
+    const foamCount = 7;
+    for (let f = 0; f < foamCount; f++) {
+      const strip = new THREE.Mesh(new THREE.PlaneGeometry(3.2 + (f % 3) * 1.4, 0.42), foamMat);
+      strip.rotation.x = -Math.PI / 2;
+      const fx = cx + ((f / foamCount) - 0.5) * (waterSpanX - 8);
+      const fz = river.z + ((f % 3) - 1) * (river.halfDepth * 0.55);
+      strip.position.set(fx, river.waterY + 0.04, fz);
+      group.add(strip);
+      foamStrips.push({
+        mesh: strip,
+        centerX: cx,
+        halfSpan: waterSpanX * 0.48,
+        flowDir: river.flowDir,
+        speed: (river.flowSpeed * 3.8) + (f % 3) * 1.2,
+      });
+    }
+
+    // Arched bridge spanning smoothly across the flowing river
+    const bridgeGroup = buildArchedBridge(
+      river,
+      bridgePlankMat,
+      woodMat,
+      stoneMat,
+      darkStoneMat,
+      roofMat,
+      goldMat,
+      glowMat,
+      flameMeshes,
+    );
+    group.add(bridgeGroup);
+
+    // Riverbank stepping boulders flanking both banks for extra natural framing
+    for (const side of [-1, 1]) {
+      for (let b = 0; b < 3; b++) {
+        const rx = cx + side * (hw - 4.5 + b * 4.5);
+        const rz = river.z + (b % 2 === 0 ? -1 : 1) * (river.halfDepth + 1.2);
+        if (Math.abs(rx - river.bridgeX) < river.bridgeHalfW + 1.8) continue;
+        const stone = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.85, 1.5), stoneMat);
+        stone.position.set(rx, getTerrainSurfaceHeightAt(rx, rz) + 0.25, rz);
+        stone.rotation.y = rand() * Math.PI;
+        stone.castShadow = true;
+        group.add(stone);
+      }
+    }
+  }
+
+  // 7) Decorative Mid-Road Pass-Through Archway Gates (Gerbang / Gapura / Benteng)!
+  const archPosts = [2, 4, 6, 8];
+  for (const p of archPosts) {
+    const az = getPostCenterZ(p) + 11.5;
+    if (activeRivers.some((r) => Math.abs(r.z - az) < r.halfDepth + 5.0)) continue;
+    const ax = getPathCenterX(az);
+    const ay = getTerrainSurfaceHeightAt(ax, az);
+    const hw = getPathHalfWidth(az);
+    const style: 'bamboo' | 'candi' | 'fortress' | 'sandstone' =
+      p === 8 ? 'sandstone' : p === 6 ? 'fortress' : p === 4 ? 'candi' : 'bamboo';
+    const arch = buildRoadArchGate(
+      hw,
+      style,
+      woodMat,
+      stoneMat,
+      darkStoneMat,
+      sandstoneMat,
+      roofMat,
+      goldMat,
+      glowMat,
+    );
+    arch.position.set(ax, ay - 0.1, az);
+    arch.rotation.y = getPathTangentAngle(az) * 0.6;
+    group.add(arch);
+  }
+
+  // 8) Trenches / Parit-Parit (muddy carved ditches with stakes & shimmering rainwater puddles)
+  for (const tr of activeTrenches) {
+    const lipY = getTerrainSurfaceHeightAt(tr.centerX, tr.z + tr.halfDepth + 0.8);
+    // Low timber palisade stakes lining trench north/south edges so players clearly read the ditch!
+    const stakeCount = Math.max(4, Math.floor(tr.halfW * 0.65));
+    for (let s = 0; s < stakeCount; s++) {
+      const sx = tr.centerX + ((s / Math.max(1, stakeCount - 1)) - 0.5) * tr.halfW * 1.75;
+      for (const edgeSide of [-1, 1]) {
+        const sz = tr.z + edgeSide * (tr.halfDepth + 0.55);
+        const sy = getTerrainSurfaceHeightAt(sx, sz);
+        const stake = new THREE.Mesh(new THREE.BoxGeometry(0.32, 1.15, 0.32), woodMat);
+        stake.position.set(sx, sy + 0.35, sz);
+        stake.rotation.z = (rand() - 0.5) * 0.28;
+        stake.rotation.x = edgeSide * -0.22;
+        stake.castShadow = true;
+        group.add(stake);
+      }
+    }
+    // Optional shimmering water puddle pooling at the bottom of the carved trench!
+    if (tr.hasPuddle) {
+      const puddle = new THREE.Mesh(
+        new THREE.PlaneGeometry(tr.halfW * 1.55, tr.halfDepth * 1.25),
+        puddleMat,
+      );
+      puddle.rotation.x = -Math.PI / 2;
+      puddle.position.set(tr.centerX, lipY - tr.depth * 0.62, tr.z);
+      group.add(puddle);
+    }
+  }
+
+  // 9) Tumpukan Bebatuan / Solid Composite Boulder Clusters
+  for (const b of activeBoulders) {
+    const cluster = buildBoulderCluster(b, stoneMat, darkStoneMat, sandstoneMat, mossMat, snowMat);
+    const by = getTerrainSurfaceHeightAt(b.x, b.z);
+    cluster.position.set(b.x, by - 0.12, b.z);
+    group.add(cluster);
+  }
+
+  // 10) Swaying Minecraft Trees lining Valley, Village, Mountain, Oasis & Palace Gardens
   for (let i = 0; i < 66; i++) {
     const t = i / 66;
     const z = FIELD_SOUTH_Z + 4 - t * (POST_COUNT * POST_SPACING - 12);
     const post = getPostNumberAtZ(z);
-    if (post === 10) continue; // Keep Grand Castle courtyard open for epic climax duel
+    if (post === 10) continue;
     const side = i % 2 === 0 ? -1 : 1;
     const cx = getPathCenterX(z);
     const hw = getPathHalfWidth(z);
     const x = cx + side * (hw + 2.8 + rand() * 7.5);
-    const gy = getGroundHeightAt(cx, z);
+    const gy = getTerrainSurfaceHeightAt(x, z);
 
     let style: 'oak' | 'autumn' | 'pine' | 'palm' = 'oak';
     let l1 = oakLeafMat;
@@ -1129,32 +1965,13 @@ export function buildArenaEnvironment(
     });
   }
 
-  // 7) Scenic Zone Landmarks:
-  // A. Valley Stream & Timber Bridge crossing between Pos 1 and Pos 2
-  const riverZ = getPostNorthZ(1) + 4;
-  const riverX = getPathCenterX(riverZ);
-  const riverY = getGroundHeightAt(riverX, riverZ);
-  const riverMesh = new THREE.Mesh(
-    new THREE.BoxGeometry(110, 0.35, 7.5),
-    new THREE.MeshStandardMaterial({ color: 0x2d8bb8, roughness: 0.18, metalness: 0.35, transparent: true, opacity: 0.82 }),
-  );
-  riverMesh.position.set(riverX, riverY - 0.25, riverZ);
-  group.add(riverMesh);
-  const bridgePlanks = createVoxelBlockTexture('#7d5634', '#946840', '#5e3f24', 'planks');
-  const bridge = new THREE.Mesh(
-    new THREE.BoxGeometry(16.5, 0.5, 8.6),
-    new THREE.MeshStandardMaterial({ map: bridgePlanks, roughness: 0.88 }),
-  );
-  bridge.position.set(riverX, riverY + 0.08, riverZ);
-  bridge.receiveShadow = true;
-  group.add(bridge);
-
-  // B. Nusantara Voxel Village Cottages & Watchtower (Pos 3 & 4)
+  // 11) Scenic Zone Landmarks:
+  // A. Nusantara Voxel Village Cottages & Watchtower (Pos 3 & 4)
   for (const p of [3, 4]) {
     const cz = getPostCenterZ(p);
     const cx = getPathCenterX(cz);
     const hw = getPathHalfWidth(cz);
-    const gy = getGroundHeightAt(cx, cz);
+    const gy = getBaseMacroHeightAt(cz);
     for (const side of [-1, 1]) {
       const h1 = buildVillageHouse(villageWallMat, woodMat, roofMat, glowMat);
       h1.position.set(cx + side * (hw + 6.5), gy, cz - 7);
@@ -1163,10 +1980,9 @@ export function buildArenaEnvironment(
 
       const h2 = buildVillageHouse(villageWallMat, woodMat, p === 4 ? darkStoneMat : roofMat, glowMat);
       h2.position.set(cx + side * (hw + 7.2), gy, cz + 8);
-      h2.rotation.y = (side === -1 ? Math.PI / 2 : -Math.PI / 2) + (side * 0.2);
+      h2.rotation.y = (side === -1 ? Math.PI / 2 : -Math.PI / 2) + side * 0.2;
       group.add(h2);
 
-      // Village banner poles fluttering in the wind!
       const pole = new THREE.Mesh(new THREE.BoxGeometry(0.26, 6.2, 0.26), woodMat);
       pole.position.set(cx + side * (hw + 2.2), gy + 3.1, cz);
       group.add(pole);
@@ -1179,12 +1995,12 @@ export function buildArenaEnvironment(
     }
   }
 
-  // C. Snow-Capped Minecraft Mountain Spires & Stone Towers (Pos 5 & 6)
+  // B. Snow-Capped Minecraft Mountain Spires (Pos 5 & 6)
   for (const p of [5, 6]) {
     const cz = getPostCenterZ(p);
     const cx = getPathCenterX(cz);
     const hw = getPathHalfWidth(cz);
-    const gy = getGroundHeightAt(cx, cz);
+    const gy = getBaseMacroHeightAt(cz);
     for (const side of [-1, 1]) {
       const peak = new THREE.Group();
       const b1 = new THREE.Mesh(new THREE.BoxGeometry(16, 16, 16), stoneMat);
@@ -1194,17 +2010,17 @@ export function buildArenaEnvironment(
       const cap = new THREE.Mesh(new THREE.BoxGeometry(7.2, 5.2, 7.2), snowMat);
       cap.position.y = 27.5;
       peak.add(b1, b2, cap);
-      peak.position.set(cx + side * (hw + 19), gy - 1, cz + (side * 6));
+      peak.position.set(cx + side * (hw + 19), gy - 1, cz + side * 6);
       group.add(peak);
     }
   }
 
-  // D. Desert Sandstone Arches & Blocky Cacti (Pos 7 & 8)
+  // C. Desert Sandstone Arches & Blocky Cacti (Pos 7 & 8)
   for (const p of [7, 8]) {
     const cz = getPostCenterZ(p);
     const cx = getPathCenterX(cz);
     const hw = getPathHalfWidth(cz);
-    const gy = getGroundHeightAt(cx, cz);
+    const gy = getBaseMacroHeightAt(cz);
     const cactusMat = new THREE.MeshStandardMaterial({ color: 0x3b7d39, roughness: 0.88 });
     for (const side of [-1, 1]) {
       const arch = new THREE.Group();
@@ -1232,12 +2048,12 @@ export function buildArenaEnvironment(
     }
   }
 
-  // E. Grand Royal Castle Fortress & Keep (Pos 9 & Pos 10)
+  // D. Grand Royal Castle Fortress & Keep (Pos 9 & Pos 10)
   for (const p of [9, 10]) {
     const cz = getPostCenterZ(p);
     const cx = getPathCenterX(cz);
     const hw = getPathHalfWidth(cz);
-    const gy = getGroundHeightAt(cx, cz);
+    const gy = getBaseMacroHeightAt(cz);
     for (const side of [-1, 1]) {
       const tower = buildCastleTower(
         stoneMat,
@@ -1259,19 +2075,17 @@ export function buildArenaEnvironment(
     }
   }
 
-  // Monumental North Candi-Castle Keep right behind Pos 10 Boss Plaza!
   const endX = getPathCenterX(FIELD_NORTH_Z);
-  const endY = getGroundHeightAt(endX, FIELD_NORTH_Z);
+  const endY = getBaseMacroHeightAt(FIELD_NORTH_Z);
   const keep = buildCandiCastleKeep(stoneMat, darkStoneMat, goldMat, glowMat);
   keep.position.set(endX, endY, FIELD_NORTH_Z - 6.5);
   group.add(keep);
 
-  // Back wall curtain of the Grand Castle behind the Keep
   const curtain = new THREE.Mesh(new THREE.BoxGeometry(82, 14, 5), darkStoneMat);
   curtain.position.set(endX, endY + 7, FIELD_NORTH_Z - 14);
   group.add(curtain);
 
-  // 8) Blocky Minecraft Clouds drifting high across the sky!
+  // 12) Blocky Minecraft Clouds drifting high across the sky!
   const cloudMat = new THREE.MeshBasicMaterial({
     color: 0xffffff,
     transparent: true,
@@ -1309,12 +2123,15 @@ export function buildArenaEnvironment(
     swayingTrees,
     wavingBanners,
     clouds,
+    flowingWaters,
+    foamStrips,
     dispose: () => {
       scene.remove(group);
       grassTex.dispose();
       cobbleTex.dispose();
       bridgePlanks.dispose();
       barrierTex.dispose();
+      flowingWaters.forEach((fw) => fw.tex.dispose());
       group.traverse((obj) => {
         if (obj instanceof THREE.Mesh || obj instanceof THREE.InstancedMesh) {
           obj.geometry.dispose();
