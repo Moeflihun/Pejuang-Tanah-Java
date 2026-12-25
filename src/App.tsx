@@ -14,8 +14,11 @@ import {
   deleteCoopPlayerState,
   leaveCoopRoom,
   pushCoopPlayerState,
+  pushCoopSyncPacket,
   subscribeCoopPartner,
   subscribeCoopRoom,
+  subscribeCoopSyncPackets,
+  updateCoopRoomPost,
   type ActiveCoopSession,
   type CoopRoom,
 } from './lib/coop';
@@ -336,8 +339,33 @@ export default function App() {
             actionSeq: st.actionSeq,
           });
         },
+        onCoopSyncEmit: (packet) => {
+          const session = activeCoopRef.current;
+          if (!session) return;
+          void pushCoopSyncPacket(
+            session.roomCode,
+            session.role,
+            session.playerId,
+            session.playerName,
+            packet,
+          );
+        },
+        onPostAdvance: (nextPost) => {
+          const session = activeCoopRef.current;
+          if (!session) return;
+          void updateCoopRoomPost(session.roomCode, nextPost);
+        },
       },
-      prefsRef.current,
+      {
+        ...prefsRef.current,
+        coop: activeCoopRef.current
+          ? {
+              roomCode: activeCoopRef.current.roomCode,
+              role: activeCoopRef.current.role,
+              missionHeroId: coopRoomRef.current?.characterId || selectedChar.id,
+            }
+          : undefined,
+      },
     );
     engineRef.current = engine;
 
@@ -357,6 +385,13 @@ export default function App() {
     const unsubPartner = subscribeCoopPartner(activeCoop.roomCode, partnerRole, (st) => {
       engineRef.current?.setPartnerState(st);
     });
+    const unsubSync = subscribeCoopSyncPackets(
+      activeCoop.roomCode,
+      activeCoop.playerId,
+      (packet) => {
+        engineRef.current?.applyCoopSyncPacket(packet);
+      },
+    );
     const unsubRoom = subscribeCoopRoom(activeCoop.roomCode, (live) => {
       if (!live || live.status === 'ended') {
         coopRoomRef.current = null;
@@ -386,6 +421,7 @@ export default function App() {
       window.removeEventListener('pagehide', handleUnload);
       window.removeEventListener('beforeunload', handleUnload);
       unsubPartner();
+      unsubSync();
       unsubRoom();
     };
   }, [screen, activeCoop]);

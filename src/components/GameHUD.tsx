@@ -97,7 +97,7 @@ export function GameHUD({
             <div className="bg-[#0F0D0C]/72 border border-[#38BDF8]/45 rounded-lg px-2 py-1 w-[138px] sm:w-[196px]">
               <div className="flex items-center justify-between text-[9px] sm:text-[10px] leading-none mb-1">
                 <span className="text-[#7DD3FC] font-semibold truncate mr-1">
-                  P2 · {hud.partnerName || 'Rekan'}
+                  {hud.partnerTag || 'P2'} · {hud.partnerName || 'Rekan'}
                 </span>
                 <span className="font-mono-tab text-[#E0F2FE] shrink-0">
                   {hud.partnerHp ?? 0}

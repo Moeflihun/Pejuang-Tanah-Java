@@ -11,7 +11,7 @@ import {
   type Unsubscribe,
 } from 'firebase/firestore';
 import { db } from '../firebase';
-import { normalizeRoomCode, type CoopRole } from './coop';
+import { COOP_SYNC_PREFIX, normalizeRoomCode, type CoopRole } from './coop';
 
 export interface CoopMessage {
   id: string;
@@ -179,7 +179,7 @@ export function useCoopComms(identity: CoopCommsIdentity | null, isChatOpen: boo
     const q = query(
       collection(db, 'coopRooms', roomCode, 'messages'),
       orderBy('createdAt', 'asc'),
-      limitToLast(40),
+      limitToLast(80),
     );
     const unsub: Unsubscribe = onSnapshot(
       q,
@@ -194,13 +194,15 @@ export function useCoopComms(identity: CoopCommsIdentity | null, isChatOpen: boo
             text?: string;
             createdAt?: { toMillis?: () => number };
           };
+          const rawText = String(data.text ?? '');
+          if (rawText.startsWith(COOP_SYNC_PREFIX)) return;
           const ms = typeof data.createdAt?.toMillis === 'function' ? data.createdAt.toMillis() : Date.now();
           next.push({
             id: d.id,
             senderId: String(data.senderId ?? ''),
             senderName: String(data.senderName ?? 'Pejuang'),
             senderRole: data.senderRole === 'guest' ? 'guest' : 'host',
-            text: String(data.text ?? ''),
+            text: rawText,
             createdAtMs: ms,
           });
           if (!seenMsgIdsRef.current.has(d.id)) {

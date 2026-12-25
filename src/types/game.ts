@@ -191,6 +191,7 @@ export interface HudSnapshot {
   bannerTimer: number;
   blips: MiniMapBlip[];
   partnerOnline?: boolean;
+  partnerTag?: string;
   partnerName?: string;
   partnerHp?: number;
   partnerMaxHp?: number;

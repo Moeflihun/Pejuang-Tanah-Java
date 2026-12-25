@@ -1,7 +1,12 @@
 import {
+  addDoc,
+  collection,
   doc,
   getDoc,
+  limitToLast,
   onSnapshot,
+  orderBy,
+  query,
   runTransaction,
   serverTimestamp,
   setDoc,
@@ -488,4 +493,187 @@ function normalizeRoom(code: string, d: Partial<CoopRoom>): CoopRoom {
     guestUnlocked: Boolean(d.guestUnlocked),
     currentPost: Math.max(1, Math.min(10, Number(d.currentPost ?? 1))),
   };
+}
+
+// ---------------------------------------------------------------------------
+// Deterministic 2P Co-op Spawning & Compact Shared-Combat Sync Channel
+// ---------------------------------------------------------------------------
+
+export const COOP_SYNC_PREFIX = '§PTJ§';
+
+export type CoopSyncPacket =
+  | { kind: 'dmg'; entries: Array<{ id: number; dmg: number; heavy?: boolean }> }
+  | { kind: 'kill'; ids: number[] }
+  | { kind: 'post'; postNumber: number }
+  | { kind: 'action'; action: 'dash' | 'jump' };
+
+export function hashCoopSeed(roomCode: string, a = 0, b = 0): number {
+  let h = 2166136261 >>> 0;
+  const s = `${normalizeRoomCode(roomCode)}:${a}:${b}`;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  return h >>> 0;
+}
+
+export function createSeededRng(seed: number): () => number {
+  let t = seed >>> 0;
+  return () => {
+    t = (t + 0x6d2b79f5) >>> 0;
+    let r = Math.imul(t ^ (t >>> 15), 1 | t);
+    r ^= r + Math.imul(r ^ (r >>> 7), 61 | r);
+    return ((r ^ (r >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+export function serializeCoopSyncPacket(packet: CoopSyncPacket): string[] {
+  const chunks: string[] = [];
+  if (packet.kind === 'kill') {
+    const clean = Array.from(new Set(packet.ids.filter((n) => Number.isFinite(n) && n > 0).map((n) => Math.round(n))));
+    let cur = `${COOP_SYNC_PREFIX}K:`;
+    let count = 0;
+    for (const id of clean) {
+      const part = count === 0 ? String(id) : `,${id}`;
+      if (cur.length + part.length > 195 && count > 0) {
+        chunks.push(cur);
+        cur = `${COOP_SYNC_PREFIX}K:${id}`;
+        count = 1;
+      } else {
+        cur += part;
+        count += 1;
+      }
+    }
+    if (count > 0) chunks.push(cur);
+  } else if (packet.kind === 'dmg') {
+    let cur = `${COOP_SYNC_PREFIX}D:`;
+    let count = 0;
+    for (const e of packet.entries) {
+      const id = Math.round(e.id);
+      const dmg = Math.max(1, Math.min(99999, Math.round(e.dmg)));
+      if (!Number.isFinite(id) || id <= 0) continue;
+      const token = `${id}:${dmg}${e.heavy ? 'h' : ''}`;
+      const part = count === 0 ? token : `,${token}`;
+      if (cur.length + part.length > 195 && count > 0) {
+        chunks.push(cur);
+        cur = `${COOP_SYNC_PREFIX}D:${token}`;
+        count = 1;
+      } else {
+        cur += part;
+        count += 1;
+      }
+    }
+    if (count > 0) chunks.push(cur);
+  } else if (packet.kind === 'post') {
+    const p = Math.max(1, Math.min(10, Math.round(packet.postNumber)));
+    chunks.push(`${COOP_SYNC_PREFIX}P:${p}`);
+  } else if (packet.kind === 'action') {
+    chunks.push(`${COOP_SYNC_PREFIX}A:${packet.action}`);
+  }
+  return chunks.filter((c) => c.length <= 200);
+}
+
+export function parseCoopSyncPacket(text: string): CoopSyncPacket | null {
+  if (!text.startsWith(COOP_SYNC_PREFIX)) return null;
+  const body = text.slice(COOP_SYNC_PREFIX.length);
+  if (body.startsWith('K:')) {
+    const ids = body
+      .slice(2)
+      .split(',')
+      .map((s) => Number(s))
+      .filter((n) => Number.isInteger(n) && n > 0 && n < 100000);
+    return ids.length > 0 ? { kind: 'kill', ids } : null;
+  }
+  if (body.startsWith('D:')) {
+    const entries: Array<{ id: number; dmg: number; heavy?: boolean }> = [];
+    for (const tok of body.slice(2).split(',')) {
+      const [idStr, dmgRaw] = tok.split(':');
+      if (!idStr || !dmgRaw) continue;
+      const heavy = dmgRaw.endsWith('h');
+      const dmg = Number(heavy ? dmgRaw.slice(0, -1) : dmgRaw);
+      const id = Number(idStr);
+      if (Number.isInteger(id) && id > 0 && Number.isFinite(dmg) && dmg > 0 && dmg < 100000) {
+        entries.push({ id, dmg: Math.round(dmg), heavy });
+      }
+    }
+    return entries.length > 0 ? { kind: 'dmg', entries } : null;
+  }
+  if (body.startsWith('P:')) {
+    const p = Number(body.slice(2));
+    if (Number.isInteger(p) && p >= 1 && p <= 10) return { kind: 'post', postNumber: p };
+    return null;
+  }
+  if (body.startsWith('A:')) {
+    const act = body.slice(2);
+    if (act === 'dash' || act === 'jump') return { kind: 'action', action: act };
+    return null;
+  }
+  return null;
+}
+
+/**
+ * Uses the room's existing `messages` subcollection (strictly <=200 chars, filtered
+ * out of chat UI in coopComms.ts) so 2P shared-enemy combat sync works immediately
+ * without requiring a Firestore rules redeploy.
+ */
+export async function pushCoopSyncPacket(
+  roomCode: string,
+  role: CoopRole,
+  playerId: string,
+  playerName: string,
+  packet: CoopSyncPacket,
+): Promise<void> {
+  const code = normalizeRoomCode(roomCode);
+  if (code.length !== 6) return;
+  const chunks = serializeCoopSyncPacket(packet);
+  if (chunks.length === 0) return;
+  const colRef = collection(db, 'coopRooms', code, 'messages');
+  for (const text of chunks) {
+    try {
+      await addDoc(colRef, {
+        senderId: playerId.slice(0, 64),
+        senderName: (playerName || 'Pejuang').slice(0, 32),
+        senderRole: role,
+        text,
+        createdAt: serverTimestamp(),
+      });
+    } catch {
+      // keep gameplay smooth during momentary network dips
+    }
+  }
+}
+
+export function subscribeCoopSyncPackets(
+  roomCode: string,
+  localPlayerId: string,
+  onPacket: (packet: CoopSyncPacket) => void,
+): Unsubscribe {
+  const code = normalizeRoomCode(roomCode);
+  const seen = new Set<string>();
+  let firstSnap = true;
+  const q = query(
+    collection(db, 'coopRooms', code, 'messages'),
+    orderBy('createdAt', 'asc'),
+    limitToLast(60),
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      snap.docChanges().forEach((change) => {
+        if (change.type !== 'added') return;
+        const id = change.doc.id;
+        if (seen.has(id)) return;
+        seen.add(id);
+        if (firstSnap) return; // ignore packets from previous matches in the same room
+        const d = change.doc.data() as { senderId?: string; text?: string };
+        if (!d || d.senderId === localPlayerId) return;
+        const parsed = parseCoopSyncPacket(String(d.text ?? ''));
+        if (parsed) onPacket(parsed);
+      });
+      firstSnap = false;
+    },
+    () => {
+      // ignore transient dips
+    },
+  );
 }

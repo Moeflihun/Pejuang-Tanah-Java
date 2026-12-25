@@ -15,7 +15,15 @@ import { sfx } from '../lib/audio';
 import { DEFAULT_GLOBAL_CONFIG } from '../lib/cloudSync';
 import { resolveCharacterSkill } from '../lib/skillConfig';
 import { getCharacterById } from '../data/characters';
-import { STALE_PARTNER_MS, type CoopActionKind, type CoopPlayerState } from '../lib/coop';
+import {
+  STALE_PARTNER_MS,
+  createSeededRng,
+  hashCoopSeed,
+  type CoopActionKind,
+  type CoopPlayerState,
+  type CoopRole,
+  type CoopSyncPacket,
+} from '../lib/coop';
 import {
   buildArenaEnvironment,
   FIELD_NORTH_Z,
@@ -58,6 +66,8 @@ export interface EngineCallbacks {
     action: CoopActionKind;
     actionSeq: number;
   }) => void;
+  onCoopSyncEmit?: (packet: CoopSyncPacket) => void;
+  onPostAdvance?: (nextPost: number) => void;
 }
 
 interface EnemyEntity {
@@ -248,8 +258,10 @@ interface PillarEffect {
 
 interface PostWaveState {
   remainingGuards: number;
-  bossSpawned: boolean;
-  bossAlive: boolean;
+  nextGuardIdx: number;
+  bossesToSpawn: number;
+  bossesSpawned: number;
+  bossesAlive: number;
   maxActiveGuards: number;
   spawnTimer: number;
   totalEntities: number;
@@ -391,9 +403,20 @@ export class PejuangEngine {
   private slashArc: THREE.Mesh;
   private slashTimer = 0;
 
-  // Online 2-player co-op partner state
+  // Online 2-player co-op partner & shared combat state
+  private isCoopOnline = false;
+  private coopRoomCode = '';
+  private localCoopRole: CoopRole = 'host';
+  private missionHero: CharacterDefinition;
+  private pendingEnemyDmg = new Map<number, { dmg: number; heavy: boolean }>();
+  private pendingEnemyKills = new Set<number>();
+  private remoteKilledIds = new Set<number>();
+  private remoteDamageDebt = new Map<number, { dmg: number; heavy: boolean }>();
+  private coopSyncFlushTimer = 0;
+
   private partnerModel: ArticulatedFighter | null = null;
   private partnerCharId = '';
+  private partnerCharAccentHex = '#7DD3FC';
   private partnerState: CoopPlayerState | null = null;
   private partnerPos = new THREE.Vector3();
   private partnerPrevPos = new THREE.Vector3();
@@ -401,8 +424,17 @@ export class PejuangEngine {
   private partnerLastActionSeq = -1;
   private partnerLastSeenMs = 0;
   private partnerActionTimer = 0;
+  private partnerSlashArc: THREE.Mesh | null = null;
+  private partnerSlashTimer = 0;
+  private partnerClones: ShadowClone[] = [];
+  private partnerGiantScale = 1;
+  private partnerStealthTimer = 0;
+  private partnerShieldTimer = 0;
+  private partnerBuffTimer = 0;
+  private partnerBuffColor = 0x38bdf8;
   private partnerLabelSprite: THREE.Sprite | null = null;
   private partnerLabelName = '';
+  private partnerLabelTag = '';
   private coopEmitTimer = 0;
   private coopActionSeq = 0;
   private lastEmitAction: CoopActionKind = 'idle';
@@ -445,12 +477,25 @@ export class PejuangEngine {
       graphicsQuality?: GraphicsQuality;
       cameraZoom?: number;
       globalConfig?: GlobalGameConfig;
+      coop?: {
+        roomCode: string;
+        role: CoopRole;
+        missionHeroId: string;
+      };
     },
   ) {
     this.container = container;
     this.character = character;
     this.mission = mission;
     this.callbacks = callbacks;
+    if (initialPrefs?.coop && initialPrefs.coop.roomCode.length === 6) {
+      this.isCoopOnline = true;
+      this.coopRoomCode = initialPrefs.coop.roomCode;
+      this.localCoopRole = initialPrefs.coop.role;
+      this.missionHero = getCharacterById(initialPrefs.coop.missionHeroId || character.id);
+    } else {
+      this.missionHero = character;
+    }
     this.graphicsQuality = initialPrefs?.graphicsQuality ?? 'seimbang';
     if (initialPrefs?.globalConfig) {
       this.globalConfig = { ...DEFAULT_GLOBAL_CONFIG, ...initialPrefs.globalConfig };
@@ -520,23 +565,31 @@ export class PejuangEngine {
     this.scene.add(this.slashArc);
 
     // Initialize wave quotas for all 10 posts
-    // Large escalating waves so each post is an intense sustained melee battle!
+    // Online 2P co-op doubles EVERY post's guards AND Raja/Bosses so both players fight a 2x shared army!
+    const coopMult = this.isCoopOnline ? 2 : 1;
     for (let p = 1; p <= POST_COUNT; p++) {
-      const totalGuards = 18 + (p - 1) * 3; // Pos 1: 18 guards -> Pos 10: 45 guards + Boss!
-      const maxActiveGuards = Math.min(11, 7 + Math.floor(p / 2)); // 7..11 concurrent melee fighters for smooth 60fps
+      const baseGuards = 18 + (p - 1) * 3; // Solo Pos 1: 18 -> Pos 10: 45 (+1 Boss)
+      const totalGuards = baseGuards * coopMult; // 2P Pos 1: 36 -> Pos 10: 90 (+2 Bosses!)
+      const bossCount = coopMult;
+      const baseMaxActive = Math.min(11, 7 + Math.floor(p / 2));
+      const maxActiveGuards = this.isCoopOnline
+        ? Math.min(this.isSoftwareGl ? 10 : 16, baseMaxActive * 2)
+        : baseMaxActive;
       this.postWaves.set(p, {
         remainingGuards: totalGuards,
-        bossSpawned: false,
-        bossAlive: false,
+        nextGuardIdx: 1,
+        bossesToSpawn: bossCount,
+        bossesSpawned: 0,
+        bossesAlive: 0,
         maxActiveGuards,
         spawnTimer: 0,
-        totalEntities: totalGuards + 1, // +1 Raja Pos / Boss on EVERY post!
+        totalEntities: totalGuards + bossCount,
         defeatedEntities: 0,
       });
-      this.totalEnemiesAllPosts += totalGuards + 1;
+      this.totalEnemiesAllPosts += totalGuards + bossCount;
     }
 
-    // Activate Pos 1 immediately (spawn initial wave + Pos 1 Raja)
+    // Activate Pos 1 immediately (spawn initial wave + Pos 1 Raja(s))
     this.populatePost(1, true);
     // Pre-stage visual vanguard inside locked Pos 2 behind the gate
     const p2z = getPostCenterZ(2);
@@ -545,7 +598,13 @@ export class PejuangEngine {
     this.spawnSingleGuard(2, 'ranged', p2cx + 6, p2z + 8);
     this.spawnPostRaja(2);
 
-    this.showBanner(`M${this.mission.stage}: ${this.mission.title}`, `${this.mission.directionLabel} · Pos 1/${POST_COUNT}`, 2.2);
+    this.showBanner(
+      this.isCoopOnline ? `M${this.mission.stage} · 2P Online` : `M${this.mission.stage}: ${this.mission.title}`,
+      this.isCoopOnline
+        ? `Musuh 2x Lipat! · Pos 1/${POST_COUNT}`
+        : `${this.mission.directionLabel} · Pos 1/${POST_COUNT}`,
+      2.4,
+    );
 
     window.addEventListener('resize', this.handleResize);
     window.addEventListener('orientationchange', this.handleResize);
@@ -587,22 +646,38 @@ export class PejuangEngine {
     return labels[post - 1] ?? `Pos ${post}`;
   }
 
-  private pickGuardVariant(post: number): 'melee' | 'ranged' | 'elite' {
-    const r = Math.random();
-    if (post <= 2) return r < 0.7 ? 'melee' : 'ranged'; // 'ranged' model is now Spear melee brawler!
+  private pickGuardVariant(post: number, rng: () => number = Math.random): 'melee' | 'ranged' | 'elite' {
+    const r = rng();
+    if (post <= 2) return r < 0.7 ? 'melee' : 'ranged';
     if (post <= 5) return r < 0.45 ? 'melee' : r < 0.8 ? 'ranged' : 'elite';
     return r < 0.3 ? 'melee' : r < 0.62 ? 'ranged' : 'elite';
   }
 
   private spawnSingleGuard(
     postNumber: number,
-    variant: 'melee' | 'ranged' | 'elite',
+    customVariant?: 'melee' | 'ranged' | 'elite',
     customX?: number,
     customZ?: number,
   ): void {
     const wave = this.postWaves.get(postNumber);
     if (!wave || wave.remainingGuards <= 0) return;
+    const guardIdx = wave.nextGuardIdx++;
     wave.remainingGuards -= 1;
+
+    const enemyId = this.isCoopOnline ? postNumber * 1000 + guardIdx : this.nextEnemyId++;
+    if (this.isCoopOnline && this.remoteKilledIds.has(enemyId)) {
+      wave.defeatedEntities += 1;
+      this.defeatedEnemiesAll += 1;
+      if (postNumber === this.currentPost && this.getRemainingForPost(this.currentPost) === 0) {
+        this.onPostCleared(this.currentPost);
+      }
+      return;
+    }
+
+    const rng = this.isCoopOnline
+      ? createSeededRng(hashCoopSeed(this.coopRoomCode, this.mission.stage * 100 + postNumber * 10, guardIdx))
+      : Math.random;
+    const variant = customVariant ?? this.pickGuardVariant(postNumber, rng);
 
     const centerZ = getPostCenterZ(postNumber);
     const stageMult = 1 + (this.mission.stage - 1) * 0.14;
@@ -614,18 +689,18 @@ export class PejuangEngine {
     const z =
       customZ !== undefined
         ? customZ
-        : centerZ + (Math.random() - 0.5) * 20;
+        : centerZ + (rng() - 0.5) * 20;
     const clampedZ = THREE.MathUtils.clamp(z, getPostNorthZ(postNumber) + 2.8, FIELD_SOUTH_Z - 3);
     const bounds = getWorldXBoundsAtZ(clampedZ);
-    const edgeSide = Math.random();
+    const edgeSide = rng();
     const x =
       customX !== undefined
         ? customX
         : edgeSide < 0.38
-          ? bounds.minX + 3.5 + Math.random() * 6
+          ? bounds.minX + 3.5 + rng() * 6
           : edgeSide < 0.76
-            ? bounds.maxX - 3.5 - Math.random() * 6
-            : bounds.centerX + (Math.random() - 0.5) * (bounds.halfW * 1.4);
+            ? bounds.maxX - 3.5 - rng() * 6
+            : bounds.centerX + (rng() - 0.5) * (bounds.halfW * 1.4);
     const clampedX = THREE.MathUtils.clamp(x, bounds.minX + 2.2, bounds.maxX - 2.2);
 
     const model = createGuardModel(variant);
@@ -641,8 +716,8 @@ export class PejuangEngine {
     const isShooter = variant === 'ranged';
 
     const guardHp = Math.max(20, Math.round(baseHp * postMult * (this.globalConfig.enemyHpMultiplier ?? 1)));
-    this.enemies.push({
-      id: this.nextEnemyId++,
+    const entity: EnemyEntity = {
+      id: enemyId,
       postNumber,
       kind: variant,
       model,
@@ -658,12 +733,12 @@ export class PejuangEngine {
       damage: Math.round(baseDmg * (0.85 + postNumber * 0.08) * stageMult),
       speed: baseSpd * speedBoost,
       radius: variant === 'elite' ? 1.08 : 0.9,
-      attackCooldown: 0.35 + Math.random() * 0.65,
+      attackCooldown: 0.35 + rng() * 0.65,
       attackInterval: baseInterval * cdScale,
-      shotCooldown: isShooter ? 1.4 + Math.random() * 1.4 : 99,
+      shotCooldown: isShooter ? 1.4 + rng() * 1.4 : 99,
       shotInterval: isShooter ? Math.max(2.1, 3.6 - postNumber * 0.12) : 99,
       shotCount: isShooter ? 1 : 0,
-      flankAngle: (Math.random() - 0.5) * Math.PI * 1.65,
+      flankAngle: (rng() - 0.5) * Math.PI * 1.65,
       state: 'chase',
       stateTimer: 0,
       hitFlash: 0,
@@ -677,7 +752,14 @@ export class PejuangEngine {
             : `Prajurit Pedang Pos ${postNumber}`,
       title: '',
       attackName: variant === 'elite' ? 'Hantaman Gada' : variant === 'ranged' ? 'Tembakan Energi' : 'Sabetan Pedang',
-    });
+    };
+    this.enemies.push(entity);
+
+    const debt = this.remoteDamageDebt.get(enemyId);
+    if (debt) {
+      this.remoteDamageDebt.delete(enemyId);
+      this.damageEnemy(entity, debt.dmg, debt.heavy ? 10 : 5, this.partnerPos, debt.heavy, { fromRemote: true });
+    }
 
     if (postNumber === this.currentPost) {
       this.spawnParticles(pos, 0xc9bfa9, 5, 4, 0.85, 2);
@@ -686,115 +768,134 @@ export class PejuangEngine {
 
   private spawnPostRaja(postNumber: number): void {
     const wave = this.postWaves.get(postNumber);
-    if (!wave || wave.bossSpawned) return;
-    wave.bossSpawned = true;
-    wave.bossAlive = true;
+    if (!wave) return;
 
-    const isFinal = postNumber === POST_COUNT;
-    const b = this.character.boss;
-    const el: BossElementKind =
-      BOSS_ELEMENT_ORDER[
-        (postNumber - 1 + (this.mission.stage - 1) + Math.max(0, this.character.order - 1)) %
-          BOSS_ELEMENT_ORDER.length
-      ];
-    const cfg = BOSS_ELEMENT_CONFIG[el];
-    const stageMult = 0.82 + (this.mission.stage - 1) * 0.14;
-    const postScale = isFinal ? 1.0 : 0.52 + postNumber * 0.045;
-    const modelDef: BossDefinition = {
-      ...b,
-      element: el,
-      colorPrimary: cfg.colorPrimary,
-      colorAccent: cfg.colorAccent,
-      colorGlow: cfg.colorGlow,
-      weaponType: cfg.weaponType,
-      scale: isFinal
-        ? this.mission.stage === 5
-          ? b.scale
-          : b.scale * 0.94
-        : Math.max(1.2, b.scale * (0.68 + postNumber * 0.025)),
-    };
-    const model = createBossModel(modelDef);
-    const bz = getPostCenterZ(postNumber) - 6.5;
-    const bx = getPathCenterX(bz);
-    const by = getGroundHeightAt(bx, bz);
-    const pos = new THREE.Vector3(bx, by, bz);
-    model.root.position.copy(pos);
-    this.scene.add(model.root);
+    while (wave.bossesSpawned < wave.bossesToSpawn) {
+      const bIdx = wave.bossesSpawned;
+      wave.bossesSpawned += 1;
 
-    const telegraphRing = new THREE.Mesh(
-      new THREE.RingGeometry(0.4, isFinal ? 5.6 : 4.0, 28),
-      new THREE.MeshBasicMaterial({
-        color: cfg.colorGlow,
-        transparent: true,
-        opacity: 0,
-        side: THREE.DoubleSide,
-        depthWrite: false,
-      }),
-    );
-    telegraphRing.rotation.x = -Math.PI / 2;
-    telegraphRing.position.y = by + 0.09;
-    this.scene.add(telegraphRing);
+      const enemyId = this.isCoopOnline ? postNumber * 1000 + 900 + bIdx : this.nextEnemyId++;
+      if (this.isCoopOnline && this.remoteKilledIds.has(enemyId)) {
+        wave.defeatedEntities += 1;
+        this.defeatedEnemiesAll += 1;
+        continue;
+      }
+      wave.bossesAlive += 1;
 
-    const hp = Math.max(
-      40,
-      Math.round(b.hpBase * 1.15 * postScale * stageMult * (this.globalConfig.enemyHpMultiplier ?? 1)),
-    );
-    // Protective Armor / Shield layer on EVERY Raja Pos & Final Boss!
-    const maxShield = Math.max(
-      0,
-      Math.round(
-        hp * (isFinal ? 0.68 : 0.42 + postNumber * 0.025) * (this.globalConfig.bossShieldMultiplier ?? 1),
-      ),
-    );
-    // Escalating ranged power shots exclusively stronger on Raja Pos / Boss!
-    const shotCount = isFinal ? 7 : postNumber >= 7 ? 5 : postNumber >= 4 ? 3 : 1;
-    const shotInterval = isFinal ? 2.5 : Math.max(2.8, 4.3 - postNumber * 0.14);
-    const baseSpeed = (isFinal ? 5.6 : 4.8 + postNumber * 0.08) * (0.95 + this.mission.stage * 0.03);
-    const ultInterval = isFinal ? 9.5 : Math.max(10.5, 13.5 - postNumber * 0.25);
+      const isFinal = postNumber === POST_COUNT;
+      const b = this.missionHero.boss;
+      const el: BossElementKind =
+        BOSS_ELEMENT_ORDER[
+          (postNumber - 1 + bIdx + (this.mission.stage - 1) + Math.max(0, this.missionHero.order - 1)) %
+            BOSS_ELEMENT_ORDER.length
+        ];
+      const cfg = BOSS_ELEMENT_CONFIG[el];
+      const stageMult = 0.82 + (this.mission.stage - 1) * 0.14;
+      const postScale = isFinal ? 1.0 : 0.52 + postNumber * 0.045;
+      const modelDef: BossDefinition = {
+        ...b,
+        element: el,
+        colorPrimary: cfg.colorPrimary,
+        colorAccent: cfg.colorAccent,
+        colorGlow: cfg.colorGlow,
+        weaponType: cfg.weaponType,
+        scale: isFinal
+          ? this.mission.stage === 5
+            ? b.scale
+            : b.scale * 0.94
+          : Math.max(1.2, b.scale * (0.68 + postNumber * 0.025)),
+      };
+      const model = createBossModel(modelDef);
+      const bz = getPostCenterZ(postNumber) - 6.5;
+      const twinOffset = wave.bossesToSpawn > 1 ? (bIdx === 0 ? -5.8 : 5.8) : 0;
+      const bounds = getWorldXBoundsAtZ(bz);
+      const bx = THREE.MathUtils.clamp(getPathCenterX(bz) + twinOffset, bounds.minX + 3.2, bounds.maxX - 3.2);
+      const by = getGroundHeightAt(bx, bz);
+      const pos = new THREE.Vector3(bx, by, bz);
+      model.root.position.copy(pos);
+      this.scene.add(model.root);
 
-    this.enemies.push({
-      id: this.nextEnemyId++,
-      postNumber,
-      kind: isFinal ? 'boss' : 'mini_boss',
-      model,
-      pos,
-      vel: new THREE.Vector3(),
-      yaw: 0,
-      hp,
-      maxHp: hp,
-      shield: maxShield,
-      maxShield,
-      shieldRegenTimer: 0,
-      shieldFlash: 0,
-      damage: Math.round(b.damage * (isFinal ? 0.95 : 0.58 + postNumber * 0.04) * stageMult),
-      speed: baseSpeed,
-      baseSpeed,
-      radius: isFinal ? 1.72 : 1.32,
-      attackCooldown: 1.0,
-      attackInterval: isFinal ? 1.25 : Math.max(1.45, 2.0 - postNumber * 0.05),
-      shotCooldown: 1.8,
-      shotInterval,
-      shotCount,
-      flankAngle: 0,
-      state: 'chase',
-      stateTimer: 0,
-      hitFlash: 0,
-      snareTimer: 0,
-      telegraphRing,
-      telegraphTarget: pos.clone(),
-      name: isFinal
-        ? `${b.name} (${cfg.label})`
-        : `${cfg.label} Pos ${postNumber}`,
-      title: isFinal ? `${b.title} • ${cfg.buffLabel}` : `${cfg.buffLabel} • ${this.getPostLabel(postNumber)}`,
-      attackName: cfg.ultimateName,
-      element: el,
-      ultCooldown: isFinal ? 4.8 : 6.2,
-      ultInterval,
-      buffTimer: 0,
-      buffLabel: cfg.buffLabel,
-      buffColor: cfg.colorGlow,
-      dmgBoost: 1,
-    });
+      const telegraphRing = new THREE.Mesh(
+        new THREE.RingGeometry(0.4, isFinal ? 5.6 : 4.0, 28),
+        new THREE.MeshBasicMaterial({
+          color: cfg.colorGlow,
+          transparent: true,
+          opacity: 0,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        }),
+      );
+      telegraphRing.rotation.x = -Math.PI / 2;
+      telegraphRing.position.y = by + 0.09;
+      this.scene.add(telegraphRing);
+
+      const hp = Math.max(
+        40,
+        Math.round(b.hpBase * 1.15 * postScale * stageMult * (this.globalConfig.enemyHpMultiplier ?? 1)),
+      );
+      const maxShield = Math.max(
+        0,
+        Math.round(
+          hp * (isFinal ? 0.68 : 0.42 + postNumber * 0.025) * (this.globalConfig.bossShieldMultiplier ?? 1),
+        ),
+      );
+      const shotCount = isFinal ? 7 : postNumber >= 7 ? 5 : postNumber >= 4 ? 3 : 1;
+      const shotInterval = isFinal ? 2.5 : Math.max(2.8, 4.3 - postNumber * 0.14);
+      const baseSpeed = (isFinal ? 5.6 : 4.8 + postNumber * 0.08) * (0.95 + this.mission.stage * 0.03);
+      const ultInterval = isFinal ? 9.5 : Math.max(10.5, 13.5 - postNumber * 0.25);
+
+      const suffix = wave.bossesToSpawn > 1 ? (bIdx === 0 ? ' I' : ' II') : '';
+      const bossEntity: EnemyEntity = {
+        id: enemyId,
+        postNumber,
+        kind: isFinal ? 'boss' : 'mini_boss',
+        model,
+        pos,
+        vel: new THREE.Vector3(),
+        yaw: 0,
+        hp,
+        maxHp: hp,
+        shield: maxShield,
+        maxShield,
+        shieldRegenTimer: 0,
+        shieldFlash: 0,
+        damage: Math.round(b.damage * (isFinal ? 0.95 : 0.58 + postNumber * 0.04) * stageMult),
+        speed: baseSpeed,
+        baseSpeed,
+        radius: isFinal ? 1.72 : 1.32,
+        attackCooldown: 1.0 + bIdx * 0.45,
+        attackInterval: isFinal ? 1.25 : Math.max(1.45, 2.0 - postNumber * 0.05),
+        shotCooldown: 1.8 + bIdx * 0.7,
+        shotInterval,
+        shotCount,
+        flankAngle: bIdx === 0 ? -0.45 : 0.45,
+        state: 'chase',
+        stateTimer: 0,
+        hitFlash: 0,
+        snareTimer: 0,
+        telegraphRing,
+        telegraphTarget: pos.clone(),
+        name: isFinal
+          ? `${b.name}${suffix} (${cfg.label})`
+          : `${cfg.label}${suffix} Pos ${postNumber}`,
+        title: isFinal ? `${b.title} • ${cfg.buffLabel}` : `${cfg.buffLabel} • ${this.getPostLabel(postNumber)}`,
+        attackName: cfg.ultimateName,
+        element: el,
+        ultCooldown: (isFinal ? 4.8 : 6.2) + bIdx * 2.2,
+        ultInterval,
+        buffTimer: 0,
+        buffLabel: cfg.buffLabel,
+        buffColor: cfg.colorGlow,
+        dmgBoost: 1,
+      };
+      this.enemies.push(bossEntity);
+
+      const debt = this.remoteDamageDebt.get(enemyId);
+      if (debt) {
+        this.remoteDamageDebt.delete(enemyId);
+        this.damageEnemy(bossEntity, debt.dmg, debt.heavy ? 12 : 6, this.partnerPos, debt.heavy, { fromRemote: true });
+      }
+    }
   }
 
   private populatePost(postNumber: number, withRaja: boolean): void {
@@ -806,9 +907,9 @@ export class PejuangEngine {
     const slots = Math.max(0, wave.maxActiveGuards - activeGuards);
     const toSpawn = Math.min(slots, wave.remainingGuards);
     for (let i = 0; i < toSpawn; i++) {
-      this.spawnSingleGuard(postNumber, this.pickGuardVariant(postNumber));
+      this.spawnSingleGuard(postNumber);
     }
-    if (withRaja && !wave.bossSpawned) {
+    if (withRaja && wave.bossesSpawned < wave.bossesToSpawn) {
       this.spawnPostRaja(postNumber);
     }
   }
@@ -838,6 +939,7 @@ export class PejuangEngine {
     // Keep gate sealed until player reads 1 Sahih Hadith in Bahasa Indonesia
     this.pendingHadithPost = postNumber;
     this.phase = 'paused';
+    this.flushCoopSyncPackets(999);
     this.keys.clear();
     this.touchMove.x = 0;
     this.touchMove.y = 0;
@@ -878,6 +980,10 @@ export class PejuangEngine {
       }
 
       this.showBanner(`Pos ${nextPost}/${POST_COUNT}`, '', 1.6);
+      if (this.isCoopOnline) {
+        this.callbacks.onPostAdvance?.(nextPost);
+        this.callbacks.onCoopSyncEmit?.({ kind: 'post', postNumber: nextPost });
+      }
     } else {
       this.spawnScroll();
     }
@@ -1002,7 +1108,7 @@ export class PejuangEngine {
     }
   }
 
-  private createPartnerLabelSprite(name: string, accentHex: string): THREE.Sprite {
+  private createPartnerLabelSprite(tag: string, name: string, accentHex: string): THREE.Sprite {
     const canvas = document.createElement('canvas');
     canvas.width = 320;
     canvas.height = 68;
@@ -1021,7 +1127,7 @@ export class PejuangEngine {
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillStyle = accentHex || '#7DD3FC';
-      const label = `P2 · ${name.slice(0, 14)}`;
+      const label = `${tag} · ${name.slice(0, 14)}`;
       ctx.fillText(label, canvas.width / 2, canvas.height / 2 + 1);
     }
     const tex = new THREE.CanvasTexture(canvas);
@@ -1040,6 +1146,22 @@ export class PejuangEngine {
       this.partnerModel = null;
       this.partnerCharId = '';
     }
+    if (this.partnerSlashArc) {
+      this.scene.remove(this.partnerSlashArc);
+      this.partnerSlashArc.geometry.dispose();
+      (this.partnerSlashArc.material as THREE.Material).dispose();
+      this.partnerSlashArc = null;
+      this.partnerSlashTimer = 0;
+    }
+    for (const c of this.partnerClones) {
+      this.scene.remove(c.model.root);
+      this.disposeEnemyVisuals(c.model.root);
+    }
+    this.partnerClones = [];
+    this.partnerGiantScale = 1;
+    this.partnerStealthTimer = 0;
+    this.partnerShieldTimer = 0;
+    this.partnerBuffTimer = 0;
     if (this.partnerLabelSprite) {
       this.scene.remove(this.partnerLabelSprite);
       const mat = this.partnerLabelSprite.material as THREE.SpriteMaterial;
@@ -1047,6 +1169,7 @@ export class PejuangEngine {
       mat.dispose();
       this.partnerLabelSprite = null;
       this.partnerLabelName = '';
+      this.partnerLabelTag = '';
     }
   }
 
@@ -1064,11 +1187,13 @@ export class PejuangEngine {
     this.partnerState = state;
     this.partnerLastSeenMs = state.updatedAtMs ?? Date.now();
     const charDef = getCharacterById(state.charId);
+    const partnerTag = this.localCoopRole === 'host' ? 'P2' : 'P1';
 
     if (isFirst) {
       this.removePartnerModel();
       this.partnerModel = createHeroModel(charDef);
       this.partnerCharId = state.charId;
+      this.partnerCharAccentHex = charDef.accentHex || '#7DD3FC';
       this.partnerPos.set(state.x, state.y, state.z);
       this.partnerPrevPos.copy(this.partnerPos);
       this.partnerYaw = state.yaw;
@@ -1076,9 +1201,21 @@ export class PejuangEngine {
       this.partnerModel.root.position.copy(this.partnerPos);
       this.partnerModel.root.rotation.y = this.partnerYaw;
       this.scene.add(this.partnerModel.root);
+
+      const pArcGeo = new THREE.RingGeometry(1.25, 2.75, 18, 1, -Math.PI * 0.45, Math.PI * 0.9);
+      const pArcMat = new THREE.MeshBasicMaterial({
+        color: charDef.colorAccent,
+        transparent: true,
+        opacity: 0,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      this.partnerSlashArc = new THREE.Mesh(pArcGeo, pArcMat);
+      this.partnerSlashArc.rotation.x = -Math.PI / 2;
+      this.scene.add(this.partnerSlashArc);
     }
 
-    if (!this.partnerLabelSprite || this.partnerLabelName !== state.name) {
+    if (!this.partnerLabelSprite || this.partnerLabelName !== state.name || this.partnerLabelTag !== partnerTag) {
       if (this.partnerLabelSprite) {
         this.scene.remove(this.partnerLabelSprite);
         const mat = this.partnerLabelSprite.material as THREE.SpriteMaterial;
@@ -1086,9 +1223,80 @@ export class PejuangEngine {
         mat.dispose();
       }
       this.partnerLabelName = state.name;
-      this.partnerLabelSprite = this.createPartnerLabelSprite(state.name, '#7DD3FC');
+      this.partnerLabelTag = partnerTag;
+      this.partnerLabelSprite = this.createPartnerLabelSprite(partnerTag, state.name, this.partnerCharAccentHex);
       this.partnerLabelSprite.position.set(this.partnerPos.x, this.partnerPos.y + 2.85, this.partnerPos.z);
       this.scene.add(this.partnerLabelSprite);
+    }
+  }
+
+  applyCoopSyncPacket(packet: CoopSyncPacket): void {
+    if (this.disposed) return;
+    if (packet.kind === 'kill') {
+      for (const id of packet.ids) {
+        this.remoteKilledIds.add(id);
+        const target = this.enemies.find((e) => e.id === id);
+        if (target) {
+          this.killEnemy(target, true);
+        }
+      }
+    } else if (packet.kind === 'dmg') {
+      for (const entry of packet.entries) {
+        if (this.remoteKilledIds.has(entry.id)) continue;
+        const target = this.enemies.find((e) => e.id === entry.id);
+        if (target) {
+          this.damageEnemy(
+            target,
+            entry.dmg,
+            entry.heavy ? 11 : 6,
+            this.partnerPos,
+            Boolean(entry.heavy),
+            { fromRemote: true },
+          );
+        } else {
+          const prev = this.remoteDamageDebt.get(entry.id);
+          this.remoteDamageDebt.set(entry.id, {
+            dmg: (prev?.dmg ?? 0) + entry.dmg,
+            heavy: Boolean(prev?.heavy || entry.heavy),
+          });
+        }
+      }
+    } else if (packet.kind === 'post') {
+      if (packet.postNumber > this.currentPost) {
+        this.showBanner(`Rekan di Pos ${packet.postNumber}`, '', 1.6);
+      }
+    } else if (packet.kind === 'action' && this.partnerModel) {
+      if (packet.action === 'dash') {
+        this.spawnParticles(this.partnerPos, 0xd8d0c0, 7, 4.5, 0.95, 1.5);
+        this.spawnRing(this.partnerPos, 0x7dd3fc, 0.4, 2.8, 0.25);
+      } else if (packet.action === 'jump') {
+        this.spawnParticles(this.partnerPos, 0xd4c7a9, 5, 4, 0.7, 4);
+      }
+    }
+  }
+
+  private flushCoopSyncPackets(dt: number): void {
+    if (!this.isCoopOnline || !this.callbacks.onCoopSyncEmit) return;
+    this.coopSyncFlushTimer += dt;
+    const hasKills = this.pendingEnemyKills.size > 0;
+    const hasDmg = this.pendingEnemyDmg.size > 0;
+    if (!hasKills && !hasDmg) return;
+    if (!hasKills && this.coopSyncFlushTimer < 0.28) return;
+
+    this.coopSyncFlushTimer = 0;
+    if (hasKills) {
+      const ids = Array.from(this.pendingEnemyKills);
+      this.pendingEnemyKills.clear();
+      this.callbacks.onCoopSyncEmit({ kind: 'kill', ids });
+    }
+    if (hasDmg) {
+      const entries = Array.from(this.pendingEnemyDmg.entries()).map(([id, v]) => ({
+        id,
+        dmg: v.dmg,
+        heavy: v.heavy,
+      }));
+      this.pendingEnemyDmg.clear();
+      this.callbacks.onCoopSyncEmit({ kind: 'dmg', entries });
     }
   }
 
@@ -1237,12 +1445,30 @@ export class PejuangEngine {
     return best;
   }
 
-  private damageEnemy(e: EnemyEntity, dmg: number, knockback: number, fromPos: THREE.Vector3, heavy = false): void {
-    if (e.postNumber > this.currentPost) return;
-    const scaledDmg = Math.max(
-      1,
-      Math.round(dmg * this.damageBoost * (this.globalConfig.playerDamageMultiplier ?? 1)),
-    );
+  private damageEnemy(
+    e: EnemyEntity,
+    dmg: number,
+    knockback: number,
+    fromPos: THREE.Vector3,
+    heavy = false,
+    opts?: { fromRemote?: boolean },
+  ): void {
+    if (e.hp <= 0 || e.postNumber > this.currentPost) return;
+    const fromRemote = Boolean(opts?.fromRemote);
+    const scaledDmg = fromRemote
+      ? Math.max(1, Math.round(dmg))
+      : Math.max(
+          1,
+          Math.round(dmg * this.damageBoost * (this.globalConfig.playerDamageMultiplier ?? 1)),
+        );
+
+    if (!fromRemote && this.isCoopOnline) {
+      const prev = this.pendingEnemyDmg.get(e.id);
+      this.pendingEnemyDmg.set(e.id, {
+        dmg: (prev?.dmg ?? 0) + scaledDmg,
+        heavy: Boolean(prev?.heavy || heavy),
+      });
+    }
 
     const isBoss = e.kind === 'boss' || e.kind === 'mini_boss';
     let hitArmor = false;
@@ -1258,8 +1484,8 @@ export class PejuangEngine {
         e.shieldRegenTimer = 15.0;
         e.state = 'stagger';
         e.stateTimer = 2.1;
-        this.hitstop = 0.09;
-        this.shakeAmp = Math.max(this.shakeAmp, 0.72);
+        this.hitstop = Math.max(this.hitstop, fromRemote ? 0.04 : 0.09);
+        this.shakeAmp = Math.max(this.shakeAmp, fromRemote ? 0.42 : 0.72);
         this.spawnRing(e.pos, 0x5ce1ff, 0.9, 6.2, 0.55);
         this.spawnParticles(e.pos, 0x5ce1ff, 20, 12, 1.3);
         this.showBanner('Perisai Hancur!', '', 1.2);
@@ -1285,23 +1511,31 @@ export class PejuangEngine {
     e.vel.x += _v1.x * knockback * kbResist;
     e.vel.z += _v1.z * knockback * kbResist;
 
-    this.combo += 1;
-    this.comboTimer = 3.6;
-    this.score += Math.round(dmg * (1 + Math.min(this.combo, 30) * 0.06));
-    this.pChakra = Math.min(this.pMaxChakra, this.pChakra + (heavy ? 7 : 4));
+    if (!fromRemote) {
+      this.combo += 1;
+      this.comboTimer = 3.6;
+      this.score += Math.round(dmg * (1 + Math.min(this.combo, 30) * 0.06));
+      this.pChakra = Math.min(this.pMaxChakra, this.pChakra + (heavy ? 7 : 4));
+      sfx.hit(heavy);
+    }
 
-    sfx.hit(heavy);
-    const sparkCol = hitArmor ? 0x5ce1ff : this.character.colorAccent;
+    const sparkCol = hitArmor
+      ? 0x5ce1ff
+      : fromRemote
+        ? getCharacterById(this.partnerCharId || this.character.id).colorAccent
+        : this.character.colorAccent;
     this.spawnParticles(e.pos, sparkCol, heavy ? 11 : 6, heavy ? 10 : 7, heavy ? 1.2 : 0.85);
-    if (heavy) {
-      this.hitstop = Math.max(this.hitstop, 0.055);
-      this.shakeAmp = Math.max(this.shakeAmp, 0.44);
-    } else {
-      this.shakeAmp = Math.max(this.shakeAmp, 0.18);
+    if (!fromRemote) {
+      if (heavy) {
+        this.hitstop = Math.max(this.hitstop, 0.055);
+        this.shakeAmp = Math.max(this.shakeAmp, 0.44);
+      } else {
+        this.shakeAmp = Math.max(this.shakeAmp, 0.18);
+      }
     }
 
     if (e.hp <= 0) {
-      this.killEnemy(e);
+      this.killEnemy(e, fromRemote);
     }
   }
 
@@ -1315,7 +1549,14 @@ export class PejuangEngine {
     });
   }
 
-  private killEnemy(e: EnemyEntity): void {
+  private killEnemy(e: EnemyEntity, fromRemote = false): void {
+    if (!this.enemies.some((x) => x.id === e.id)) return;
+    if (this.isCoopOnline) {
+      this.remoteKilledIds.add(e.id);
+      if (!fromRemote) {
+        this.pendingEnemyKills.add(e.id);
+      }
+    }
     this.spawnParticles(e.pos, 0xf0c96f, 16, 11, 1.3);
     this.spawnRing(e.pos, 0xf0c96f, 0.6, 3.6, 0.5);
     this.score += e.kind === 'boss' ? 1600 : e.kind === 'mini_boss' ? 750 : e.kind === 'elite' ? 240 : 120;
@@ -1323,7 +1564,9 @@ export class PejuangEngine {
     const wave = this.postWaves.get(e.postNumber);
     if (wave) {
       wave.defeatedEntities += 1;
-      if (e.kind === 'boss' || e.kind === 'mini_boss') wave.bossAlive = false;
+      if (e.kind === 'boss' || e.kind === 'mini_boss') {
+        wave.bossesAlive = Math.max(0, wave.bossesAlive - 1);
+      }
     }
 
     this.scene.remove(e.model.root);
@@ -1336,8 +1579,8 @@ export class PejuangEngine {
     this.enemies = this.enemies.filter((x) => x.id !== e.id);
 
     if (e.kind === 'boss' || e.kind === 'mini_boss') {
-      this.hitstop = 0.085;
-      this.shakeAmp = 0.72;
+      this.hitstop = Math.max(this.hitstop, fromRemote ? 0.04 : 0.085);
+      this.shakeAmp = Math.max(this.shakeAmp, fromRemote ? 0.4 : 0.72);
       this.showBanner('Raja Tumbang!', '', 1.3);
     }
 
@@ -1496,6 +1739,9 @@ export class PejuangEngine {
     this.invulnTimer = Math.max(this.invulnTimer, 0.28);
     this.dashDir.set(Math.sin(this.pYaw), 0, Math.cos(this.pYaw));
     this.spawnParticles(this.pPos, 0xd8d0c0, 7, 4.5, 0.95, 1.5);
+    if (this.isCoopOnline) {
+      this.callbacks.onCoopSyncEmit?.({ kind: 'action', action: 'dash' });
+    }
     sfx.dash();
   }
 
@@ -1842,7 +2088,16 @@ export class PejuangEngine {
   }
 
   private spawnShadowClone(): void {
-    const model = createHeroModel(this.character);
+    this.spawnShadowCloneFor(this.character, this.pPos, this.pYaw, false);
+  }
+
+  private spawnShadowCloneFor(
+    charDef: CharacterDefinition,
+    origin: THREE.Vector3,
+    yaw: number,
+    isPartner: boolean,
+  ): void {
+    const model = createHeroModel(charDef);
     model.root.traverse((obj) => {
       if (obj instanceof THREE.Mesh && obj.material instanceof THREE.MeshStandardMaterial) {
         obj.material = obj.material.clone();
@@ -1850,10 +2105,195 @@ export class PejuangEngine {
         obj.material.opacity = 0.58;
       }
     });
-    const pos = this.pPos.clone().add(new THREE.Vector3((Math.random() - 0.5) * 3, 0, (Math.random() - 0.5) * 3));
+    const pos = origin.clone().add(new THREE.Vector3((Math.random() - 0.5) * 3, 0, (Math.random() - 0.5) * 3));
     model.root.position.copy(pos);
     this.scene.add(model.root);
-    this.clones.push({ model, pos, yaw: this.pYaw, life: 9.0, attackTimer: 0.4 });
+    const clone: ShadowClone = { model, pos, yaw, life: 9.0, attackTimer: 0.4 };
+    if (isPartner) {
+      this.partnerClones.push(clone);
+    } else {
+      this.clones.push(clone);
+    }
+  }
+
+  private playPartnerJutsuVfx(charDef: CharacterDefinition, origin: THREE.Vector3, radMult: number): void {
+    const el = charDef.element;
+    const accent = charDef.colorAccent;
+    sfx.jutsu(el);
+    this.spawnRing(origin, accent, 0.8, 9.2 * radMult, 0.55);
+    this.spawnParticles(origin, accent, 20, 12, 1.25);
+    this.partnerBuffColor = accent;
+
+    if (el === 'api') {
+      this.spawnRing(origin, 0xff5722, 0.5, 10.5 * radMult, 0.5);
+      this.spawnParticles(origin, 0xff6b2b, 18, 13, 1.2);
+    } else if (el === 'tanah') {
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * Math.PI * 2;
+        this.spawnPillar(origin.x + Math.cos(a) * 4.2 * radMult, origin.z + Math.sin(a) * 4.2 * radMult, 0x8b6c46, 4.4, 1.0);
+      }
+    } else if (el === 'air') {
+      this.spawnRing(origin, 0x38bdf8, 0.5, 9.8 * radMult, 0.55);
+      this.spawnParticles(origin, 0x4ade80, 14, 7, 1.05, 4);
+    } else if (el === 'udara') {
+      this.spawnRing(origin, 0xc8f4ff, 0.6, 11.5 * radMult, 0.48);
+      this.spawnParticles(origin, 0xe0f2fe, 20, 15, 1.05, -2);
+    } else if (el === 'kilat') {
+      this.spawnRing(origin, 0xffe066, 0.4, 7.2 * radMult, 0.35);
+      this.spawnParticles(origin, 0xfef08a, 18, 16, 1.1);
+    } else if (el === 'besi') {
+      this.partnerShieldTimer = 6.5;
+      this.partnerBuffTimer = 6.5;
+      this.partnerBuffColor = 0xd4a243;
+      this.spawnRing(origin, 0x94a3b8, 0.6, 8.8 * radMult, 0.55);
+    } else if (el === 'daun') {
+      this.spawnRing(origin, 0x4ade80, 0.6, 11.0 * radMult, 0.52);
+      this.spawnParticles(origin, 0x86efac, 20, 11, 1.0, 2);
+    } else if (el === 'bayangan') {
+      this.partnerStealthTimer = 2.6;
+      this.partnerBuffTimer = 2.6;
+      this.partnerBuffColor = 0x7c3aed;
+      this.spawnShadowCloneFor(charDef, origin, this.partnerYaw, true);
+    } else if (el === 'raksasa') {
+      this.partnerGiantScale = 1.62;
+      this.partnerBuffTimer = 7.0;
+      this.spawnRing(origin, accent, 0.8, 9.5 * radMult, 0.6);
+    } else if (el === 'kayu') {
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * Math.PI * 2;
+        this.spawnPillar(origin.x + Math.cos(a) * 4.5 * radMult, origin.z + Math.sin(a) * 4.5 * radMult, 0x4f7836, 4.8, 1.6);
+      }
+    }
+  }
+
+  private playPartnerUltimateVfx(charDef: CharacterDefinition, origin: THREE.Vector3, radMult: number): void {
+    const el = charDef.element;
+    const accent = charDef.colorAccent;
+    const unlocked = this.enemies.filter((e) => e.postNumber <= this.currentPost);
+    sfx.ultimate(el);
+    this.shakeAmp = Math.max(this.shakeAmp, 0.45);
+    this.partnerBuffColor = accent;
+
+    switch (el) {
+      case 'api':
+        this.partnerBuffTimer = 8.5;
+        this.partnerBuffColor = 0xff5722;
+        this.spawnRing(origin, 0xff5722, 1.2, 22 * radMult, 0.9);
+        this.spawnRing(origin, 0xffc107, 0.8, 16 * radMult, 0.65);
+        this.spawnParticles(origin, 0xff6b2b, 36, 18, 1.5);
+        for (let i = 0; i < 12; i++) {
+          const a = (i / 12) * Math.PI * 2;
+          const r = (i % 2 === 0 ? 5.5 : 10.5) * radMult;
+          this.spawnPillar(origin.x + Math.cos(a) * r, origin.z + Math.sin(a) * r, 0xff5722, 8.2, 1.4);
+        }
+        break;
+      case 'tanah':
+        this.partnerShieldTimer = 9.0;
+        this.partnerBuffTimer = 9.0;
+        this.partnerBuffColor = 0x9c7b56;
+        this.spawnRing(origin, 0x9c7b56, 1.0, 21 * radMult, 0.95);
+        this.spawnRing(origin, 0xf0c96f, 0.6, 12 * radMult, 0.7);
+        this.spawnParticles(origin, 0xa38560, 32, 15, 1.7);
+        for (let i = 0; i < 10; i++) {
+          const a = (i / 10) * Math.PI * 2;
+          this.spawnPillar(origin.x + Math.cos(a) * 8.2 * radMult, origin.z + Math.sin(a) * 8.2 * radMult, 0x7c6244, 7.8, 1.9);
+        }
+        break;
+      case 'air':
+        this.partnerBuffTimer = 5.5;
+        this.partnerBuffColor = 0x38bdf8;
+        this.spawnRing(origin, 0x00bcd4, 1.4, 24 * radMult, 1.0);
+        this.spawnRing(origin, 0x80deea, 0.8, 18 * radMult, 0.75);
+        this.spawnParticles(origin, 0x38bdf8, 34, 14, 1.35);
+        for (let i = 0; i < 8; i++) {
+          const a = (i / 8) * Math.PI * 2;
+          this.spawnPillar(origin.x + Math.cos(a) * 7.5 * radMult, origin.z + Math.sin(a) * 7.5 * radMult, 0x0284c7, 6.2, 1.5);
+        }
+        break;
+      case 'udara':
+        this.partnerBuffTimer = 9.0;
+        this.partnerBuffColor = 0x67e8f9;
+        this.spawnRing(origin, 0xc8f4ff, 0.9, 23 * radMult, 0.8);
+        this.spawnRing(origin, 0x67e8f9, 2.2, 14 * radMult, 0.95);
+        this.spawnParticles(origin, 0xe0f2fe, 36, 22, 1.2);
+        for (let i = 0; i < 10; i++) {
+          const a = (i / 10) * Math.PI * 2;
+          this.spawnPillar(origin.x + Math.cos(a) * 6.8 * radMult, origin.z + Math.sin(a) * 6.8 * radMult, 0xbde8f5, 9.5, 0.9);
+        }
+        break;
+      case 'kilat':
+        this.partnerBuffTimer = 9.5;
+        this.partnerBuffColor = 0xffe066;
+        this.spawnRing(origin, 0xffe066, 0.8, 24 * radMult, 0.6);
+        this.spawnRing(origin, 0x38bdf8, 1.4, 18 * radMult, 0.7);
+        this.spawnParticles(origin, 0xfff3a0, 34, 20, 1.3);
+        for (const e of unlocked) {
+          if (Math.hypot(e.pos.x - origin.x, e.pos.z - origin.z) < 24 * radMult) {
+            this.spawnPillar(e.pos.x, e.pos.z, 0xfef08a, 11.5, 0.65);
+          }
+        }
+        break;
+      case 'besi':
+        this.partnerShieldTimer = 10.5;
+        this.partnerBuffTimer = 10.5;
+        this.partnerBuffColor = 0xd4a243;
+        this.spawnRing(origin, 0xd4a243, 1.0, 20 * radMult, 0.9);
+        this.spawnRing(origin, 0x94a3b8, 0.6, 15 * radMult, 0.75);
+        this.spawnParticles(origin, 0xf0c96f, 32, 14, 1.4);
+        for (let i = 0; i < 8; i++) {
+          const a = (i / 8) * Math.PI * 2;
+          this.spawnPillar(origin.x + Math.cos(a) * 6.5 * radMult, origin.z + Math.sin(a) * 6.5 * radMult, 0x64748b, 6.8, 1.65);
+        }
+        break;
+      case 'daun':
+        this.partnerBuffTimer = 7.5;
+        this.partnerBuffColor = 0x4ade80;
+        this.spawnRing(origin, 0x4ade80, 1.1, 22 * radMult, 0.9);
+        this.spawnRing(origin, 0xf0c96f, 0.7, 15 * radMult, 0.7);
+        this.spawnParticles(origin, 0x86efac, 38, 16, 1.25);
+        for (let i = 0; i < 10; i++) {
+          const a = (i / 10) * Math.PI * 2;
+          this.spawnPillar(origin.x + Math.cos(a) * 7.2 * radMult, origin.z + Math.sin(a) * 7.2 * radMult, 0x22c55e, 6.5, 1.15);
+        }
+        break;
+      case 'bayangan':
+        this.partnerStealthTimer = 3.8;
+        this.partnerBuffTimer = 8.0;
+        this.partnerBuffColor = 0x7c3aed;
+        this.spawnShadowCloneFor(charDef, origin, this.partnerYaw, true);
+        this.spawnShadowCloneFor(charDef, origin, this.partnerYaw + 0.8, true);
+        this.spawnShadowCloneFor(charDef, origin, this.partnerYaw - 0.8, true);
+        this.spawnRing(origin, 0x7c3aed, 1.0, 20 * radMult, 0.8);
+        this.spawnRing(origin, 0x1e1b4b, 0.8, 16 * radMult, 0.95);
+        this.spawnParticles(origin, 0xa78bfa, 32, 15, 1.3);
+        break;
+      case 'raksasa':
+        this.partnerGiantScale = 2.05;
+        this.partnerShieldTimer = 11.0;
+        this.partnerBuffTimer = 11.0;
+        this.spawnRing(origin, accent, 1.4, 24 * radMult, 1.0);
+        this.spawnRing(origin, 0xf0c96f, 1.0, 18 * radMult, 0.8);
+        this.spawnParticles(origin, accent, 36, 18, 1.85);
+        for (let i = 0; i < 8; i++) {
+          const a = (i / 8) * Math.PI * 2;
+          this.spawnPillar(origin.x + Math.cos(a) * 8.0 * radMult, origin.z + Math.sin(a) * 8.0 * radMult, accent, 8.8, 1.75);
+        }
+        break;
+      case 'kayu':
+      default:
+        this.partnerShieldTimer = 8.5;
+        this.partnerBuffTimer = 8.5;
+        this.partnerBuffColor = 0x4f7836;
+        this.spawnRing(origin, 0x4f7836, 1.1, 22 * radMult, 0.95);
+        this.spawnRing(origin, 0xa3e635, 0.7, 15 * radMult, 0.75);
+        this.spawnParticles(origin, 0x65a30d, 34, 14, 1.55);
+        for (let i = 0; i < 12; i++) {
+          const a = (i / 12) * Math.PI * 2;
+          const r = (i % 2 === 0 ? 6.2 : 9.8) * radMult;
+          this.spawnPillar(origin.x + Math.cos(a) * r, origin.z + Math.sin(a) * r, 0x5c3d28, 7.6, 1.5);
+        }
+        break;
+    }
   }
 
   private triggerBossUltimate(boss: EnemyEntity): void {
@@ -1957,11 +2397,24 @@ export class PejuangEngine {
     }
   }
 
-  private fireBossShotBarrage(boss: EnemyEntity): void {
+  private getTargetPlayerPos(origin: THREE.Vector3): THREE.Vector3 {
+    const localHidden = this.stealthTimer > 0;
+    const partnerAlive = Boolean(this.partnerState && this.partnerState.hp > 0 && this.partnerModel);
+    const partnerHidden = this.partnerStealthTimer > 0;
+    if (partnerAlive && !partnerHidden) {
+      if (localHidden) return this.partnerPos;
+      const dLocal = Math.hypot(this.pPos.x - origin.x, this.pPos.z - origin.z);
+      const dPartner = Math.hypot(this.partnerPos.x - origin.x, this.partnerPos.z - origin.z);
+      if (dPartner < dLocal) return this.partnerPos;
+    }
+    return this.pPos;
+  }
+
+  private fireBossShotBarrage(boss: EnemyEntity, targetPos: THREE.Vector3 = this.pPos): void {
     const el: BossElementKind = boss.element ?? 'api';
     const cfg = BOSS_ELEMENT_CONFIG[el];
-    const dx = this.pPos.x - boss.pos.x;
-    const dz = this.pPos.z - boss.pos.z;
+    const dx = targetPos.x - boss.pos.x;
+    const dz = targetPos.z - boss.pos.z;
     const baseYaw = Math.atan2(dx, dz);
     const count = boss.shotCount;
     const spread = count === 1 ? 0 : Math.min(0.24, 1.15 / Math.max(1, count));
@@ -1992,9 +2445,9 @@ export class PejuangEngine {
     }
   }
 
-  private fireGuardBolt(guard: EnemyEntity): void {
-    const dx = this.pPos.x - guard.pos.x;
-    const dz = this.pPos.z - guard.pos.z;
+  private fireGuardBolt(guard: EnemyEntity, targetPos: THREE.Vector3 = this.pPos): void {
+    const dx = targetPos.x - guard.pos.x;
+    const dz = targetPos.z - guard.pos.z;
     const yaw = Math.atan2(dx, dz);
     const speed = 11.5 + guard.postNumber * 0.4;
     const mesh = new THREE.Mesh(this.bossShotGeo, this.guardShotMat);
@@ -2166,8 +2619,8 @@ export class PejuangEngine {
         (e) => e.postNumber === this.currentPost && e.kind !== 'boss' && e.kind !== 'mini_boss',
       ).length;
       if (aliveGuards < activeWave.maxActiveGuards && activeWave.spawnTimer <= 0) {
-        this.spawnSingleGuard(this.currentPost, this.pickGuardVariant(this.currentPost));
-        activeWave.spawnTimer = 0.65;
+        this.spawnSingleGuard(this.currentPost);
+        activeWave.spawnTimer = this.isCoopOnline ? 0.55 : 0.65;
       }
     }
 
@@ -2283,6 +2736,9 @@ export class PejuangEngine {
         this.jumpsUsed += 1;
         sfx.jump();
         this.spawnParticles(this.pPos, 0xd4c7a9, 5, 4, 0.7, 4);
+        if (this.isCoopOnline) {
+          this.callbacks.onCoopSyncEmit?.({ kind: 'action', action: 'jump' });
+        }
       }
     }
 
@@ -2389,6 +2845,7 @@ export class PejuangEngine {
     this.updateProjectiles(dt);
     this.updateFx(dt);
     this.emitCoopStateIfNeeded(dt);
+    this.flushCoopSyncPackets(dt);
 
     if (this.scrollSpawned && !this.scrollCollected && this.scrollMesh) {
       this.scrollMesh.rotation.y += dt * 1.6;
@@ -2451,6 +2908,18 @@ export class PejuangEngine {
     model.legL.rotation.x = runSwing;
     model.legR.rotation.x = -runSwing;
     this.partnerActionTimer = Math.max(0, this.partnerActionTimer - dt);
+    this.partnerStealthTimer = Math.max(0, this.partnerStealthTimer - dt);
+    this.partnerShieldTimer = Math.max(0, this.partnerShieldTimer - dt);
+    if (this.partnerBuffTimer > 0) {
+      this.partnerBuffTimer = Math.max(0, this.partnerBuffTimer - dt);
+      if (this.partnerBuffTimer <= 0) {
+        this.partnerGiantScale = 1;
+      }
+    }
+
+    const pCurScale = model.root.scale.x;
+    model.root.scale.setScalar(THREE.MathUtils.damp(pCurScale, this.partnerGiantScale, 6, dt));
+
     if (this.partnerActionTimer > 0) {
       model.armR.rotation.x = -1.75;
       model.weaponPivot.rotation.x = 0.65;
@@ -2460,57 +2929,112 @@ export class PejuangEngine {
     }
     model.sash.rotation.x = 0.2 + Math.min(0.75, hSpeed * 0.05) + Math.sin(this.clockTime * 11) * 0.1;
 
-    if (this.partnerLabelSprite) {
-      this.partnerLabelSprite.position.set(this.partnerPos.x, this.partnerPos.y + 2.85, this.partnerPos.z);
+    // Visible buff aura ring, shield dome, & stealth fade on partner
+    const pAuraMat = model.auraRing.material as THREE.MeshBasicMaterial;
+    pAuraMat.color.setHex(this.partnerBuffColor);
+    pAuraMat.opacity = this.partnerBuffTimer > 0 ? 0.55 + Math.sin(this.clockTime * 10) * 0.2 : 0;
+    model.auraRing.rotation.z += dt * 2.5;
+    (model.shieldDome.material as THREE.MeshBasicMaterial).opacity = this.partnerShieldTimer > 0 ? 0.34 : 0;
+    model.shieldDome.rotation.y += dt * 1.5;
+
+    model.hitMeshes.forEach((m) => {
+      const mat = m.material as THREE.MeshStandardMaterial;
+      if (this.partnerStealthTimer > 0) {
+        mat.transparent = true;
+        mat.opacity = 0.32;
+      } else if (mat.transparent) {
+        mat.opacity = 1;
+        mat.transparent = false;
+      }
+    });
+
+    if (this.partnerSlashArc) {
+      if (this.partnerSlashTimer > 0) {
+        this.partnerSlashTimer -= dt;
+        (this.partnerSlashArc.material as THREE.MeshBasicMaterial).opacity =
+          Math.max(0, this.partnerSlashTimer / 0.22) * 0.85;
+      } else {
+        (this.partnerSlashArc.material as THREE.MeshBasicMaterial).opacity = 0;
+      }
     }
 
-    // Trigger remote partner visual FX & shared co-op splash damage on discrete actionSeq bumps
+    if (this.partnerLabelSprite) {
+      const yOffset = 2.85 * model.root.scale.x;
+      this.partnerLabelSprite.position.set(this.partnerPos.x, this.partnerPos.y + yOffset, this.partnerPos.z);
+    }
+
+    // Update partner's visual shadow clones (e.g. Karsa Bayangan!)
+    for (let i = this.partnerClones.length - 1; i >= 0; i--) {
+      const c = this.partnerClones[i];
+      c.life -= dt;
+      if (c.life <= 0) {
+        this.scene.remove(c.model.root);
+        this.disposeEnemyVisuals(c.model.root);
+        this.partnerClones.splice(i, 1);
+        continue;
+      }
+      const target = this.enemies.find(
+        (e) => e.postNumber <= this.currentPost && Math.hypot(e.pos.x - c.pos.x, e.pos.z - c.pos.z) < 26,
+      );
+      if (target) {
+        const dx = target.pos.x - c.pos.x;
+        const dz = target.pos.z - c.pos.z;
+        const d = Math.hypot(dx, dz);
+        c.yaw = Math.atan2(dx, dz);
+        if (d > 2.2) {
+          c.pos.x += (dx / d) * 8.6 * dt;
+          c.pos.z += (dz / d) * 8.6 * dt;
+        }
+      }
+      c.pos.y = getGroundHeightAt(c.pos.x, c.pos.z);
+      c.model.root.position.copy(c.pos);
+      c.model.root.rotation.y = c.yaw;
+      c.model.legL.rotation.x = Math.sin(this.clockTime * 14) * 0.6;
+      c.model.legR.rotation.x = -c.model.legL.rotation.x;
+    }
+
+    // Trigger FULL partner elemental VFX on discrete actionSeq bumps (damage is synced accurately via D:/K: packets!)
     if (st.actionSeq !== this.partnerLastActionSeq) {
       this.partnerLastActionSeq = st.actionSeq;
       const charDef = getCharacterById(st.charId);
-      const unlocked = this.enemies.filter((e) => e.postNumber <= this.currentPost);
+      const partnerSk = resolveCharacterSkill(charDef, this.globalConfig);
       if (st.action === 'attack') {
         this.partnerActionTimer = 0.25;
-        this.spawnRing(this.partnerPos, charDef.colorAccent, 0.5, 2.9, 0.28);
-        for (const e of [...unlocked]) {
-          if (Math.hypot(e.pos.x - this.partnerPos.x, e.pos.z - this.partnerPos.z) <= 4.6 + e.radius) {
-            this.damageEnemy(e, 18, 6, this.partnerPos, false);
-          }
+        this.partnerSlashTimer = 0.22;
+        if (this.partnerSlashArc) {
+          this.partnerSlashArc.position.set(
+            this.partnerPos.x + Math.sin(this.partnerYaw) * 1.35,
+            this.partnerPos.y + 1.15,
+            this.partnerPos.z + Math.cos(this.partnerYaw) * 1.35,
+          );
+          this.partnerSlashArc.rotation.z = -this.partnerYaw + Math.PI / 2;
+          this.partnerSlashArc.scale.setScalar(1.15 * this.partnerGiantScale);
         }
+        this.spawnRing(this.partnerPos, charDef.colorAccent, 0.5, 2.9, 0.28);
+        sfx.slash(0);
       } else if (st.action === 'rush') {
         this.partnerActionTimer = 0.3;
-        this.spawnRing(this.partnerPos, charDef.colorAccent, 0.6, 4.0, 0.35);
-        this.spawnParticles(this.partnerPos, 0x7dd3fc, 8, 9, 1.0);
-        for (const e of [...unlocked]) {
-          if (Math.hypot(e.pos.x - this.partnerPos.x, e.pos.z - this.partnerPos.z) <= 6.0 + e.radius) {
-            this.damageEnemy(e, 26, 10, this.partnerPos, true);
-          }
+        this.partnerSlashTimer = 0.24;
+        if (this.partnerSlashArc) {
+          this.partnerSlashArc.position.set(
+            this.partnerPos.x + Math.sin(this.partnerYaw) * 1.6,
+            this.partnerPos.y + 1.15,
+            this.partnerPos.z + Math.cos(this.partnerYaw) * 1.6,
+          );
+          this.partnerSlashArc.rotation.z = -this.partnerYaw + Math.PI / 2;
+          this.partnerSlashArc.scale.setScalar(1.55 * this.partnerGiantScale);
         }
+        this.spawnRing(this.partnerPos, charDef.colorAccent, 0.6, 4.4, 0.35);
+        this.spawnParticles(this.partnerPos, charDef.colorAccent, 10, 9, 1.0);
+        sfx.slash(2);
       } else if (st.action === 'jutsu') {
         this.partnerActionTimer = 0.45;
-        this.spawnRing(this.partnerPos, charDef.colorAccent, 0.8, 9.2, 0.55);
-        this.spawnParticles(this.partnerPos, charDef.colorAccent, 16, 11, 1.2);
-        for (const e of [...unlocked]) {
-          if (Math.hypot(e.pos.x - this.partnerPos.x, e.pos.z - this.partnerPos.z) < 10.2) {
-            this.damageEnemy(e, 48, 14, this.partnerPos, true);
-          }
-        }
+        this.playPartnerJutsuVfx(charDef, this.partnerPos, partnerSk.jutsuRadiusMult);
+        this.showBanner(`${st.name}: ${partnerSk.jutsuName}`, '', 1.2);
       } else if (st.action === 'ultimate') {
         this.partnerActionTimer = 0.7;
-        this.spawnRing(this.partnerPos, charDef.colorAccent, 1.2, 20, 0.85);
-        this.spawnRing(this.partnerPos, 0x38bdf8, 0.8, 14, 0.65);
-        this.spawnParticles(this.partnerPos, charDef.colorAccent, 24, 16, 1.45);
-        for (let i = 0; i < 6; i++) {
-          const a = (i / 6) * Math.PI * 2;
-          this.spawnPillar(this.partnerPos.x + Math.cos(a) * 6.4, this.partnerPos.z + Math.sin(a) * 6.4, charDef.colorAccent, 6.8, 1.1);
-        }
-        const partnerSk = resolveCharacterSkill(charDef, this.globalConfig);
-        this.showBanner(`${st.name}: ${partnerSk.ultimateName}`, '', 1.5);
-        for (const e of [...unlocked]) {
-          if (Math.hypot(e.pos.x - this.partnerPos.x, e.pos.z - this.partnerPos.z) < 20 * partnerSk.ultimateRadiusMult) {
-            this.damageEnemy(e, Math.round(95 * partnerSk.ultimateDamageMult), 22, this.partnerPos, true);
-          }
-        }
+        this.playPartnerUltimateVfx(charDef, this.partnerPos, partnerSk.ultimateRadiusMult);
+        this.showBanner(`${st.name}: ${partnerSk.ultimateName}`, '', 1.6);
       } else if (st.action === 'hurt') {
         this.spawnParticles(this.partnerPos, 0xd43b3b, 6, 6, 0.8);
       }
@@ -2625,11 +3149,15 @@ export class PejuangEngine {
         continue;
       }
 
-      const dx = this.pPos.x - e.pos.x;
-      const dz = this.pPos.z - e.pos.z;
+      const targetPos = this.getTargetPlayerPos(e.pos);
+      const bothHidden =
+        this.stealthTimer > 0 &&
+        (!this.partnerState || this.partnerState.hp <= 0 || this.partnerStealthTimer > 0);
+      const dx = targetPos.x - e.pos.x;
+      const dz = targetPos.z - e.pos.z;
       const dist = Math.hypot(dx, dz);
 
-      if (this.stealthTimer <= 0 && e.state !== 'windup') {
+      if (!bothHidden && e.state !== 'windup') {
         e.yaw = Math.atan2(dx, dz);
       }
 
@@ -2668,9 +3196,8 @@ export class PejuangEngine {
         e.stateTimer -= dt;
         e.model.armR.rotation.x = -0.3;
         if (e.stateTimer <= 0) e.state = 'chase';
-      } else if (e.snareTimer <= 0 && this.stealthTimer <= 0) {
+      } else if (e.snareTimer <= 0 && !bothHidden) {
         if (e.kind === 'ranged') {
-          // Ranged Guard: keeps mid-range spacing & fires dodgeable bolts!
           const desiredMin = 8.5;
           const desiredMax = 16.5;
           if (dist > desiredMax) {
@@ -2682,7 +3209,6 @@ export class PejuangEngine {
             e.vel.x = THREE.MathUtils.damp(e.vel.x, _v2.x * (e.speed * 0.72), 8, dt);
             e.vel.z = THREE.MathUtils.damp(e.vel.z, _v2.z * (e.speed * 0.72), 8, dt);
           } else {
-            // Subtle strafing sideways while lining up shot
             _v2.set(-dz / Math.max(0.1, dist), 0, dx / Math.max(0.1, dist));
             const dir = e.id % 2 === 0 ? 1 : -1;
             e.vel.x = THREE.MathUtils.damp(e.vel.x, _v2.x * dir * (e.speed * 0.45), 6, dt);
@@ -2690,13 +3216,12 @@ export class PejuangEngine {
           }
           if (e.shotCooldown <= 0 && dist > 5.0 && dist < 24) {
             e.shotCooldown = e.shotInterval;
-            this.fireGuardBolt(e);
+            this.fireGuardBolt(e, targetPos);
           }
         } else {
-          // Aggressive Melee Guard & Boss: actively flank & rush player!
           const flankDist = isBoss ? 0 : Math.min(2.6, Math.max(0, (dist - 3.0) * 0.35));
-          const tx = this.pPos.x + Math.cos(e.flankAngle + this.clockTime * 0.35) * flankDist;
-          const tz = this.pPos.z + Math.sin(e.flankAngle + this.clockTime * 0.35) * flankDist;
+          const tx = targetPos.x + Math.cos(e.flankAngle + this.clockTime * 0.35) * flankDist;
+          const tz = targetPos.z + Math.sin(e.flankAngle + this.clockTime * 0.35) * flankDist;
           const fdx = tx - e.pos.x;
           const fdz = tz - e.pos.z;
           const fd = Math.hypot(fdx, fdz);
@@ -2708,30 +3233,27 @@ export class PejuangEngine {
           }
         }
 
-        // Boss/Raja unique elemental Ultimate with VFX, SFX, and colored Boss Buff!
         if (isBoss && (e.ultCooldown ?? 99) <= 0 && dist < 24 && e.state === 'chase') {
           this.triggerBossUltimate(e);
         }
 
-        // Boss/Raja unique ranged energy barrage attack!
         if (isBoss && e.shotCooldown <= 0 && dist > 4.5 && dist < 34) {
           e.shotCooldown = (e.buffTimer ?? 0) > 0 && e.element === 'angin'
             ? e.shotInterval * 0.68
             : e.shotInterval;
-          this.fireBossShotBarrage(e);
+          this.fireBossShotBarrage(e, targetPos);
         }
 
-        // Aggressive close-range melee strike (all guards + bosses)
         if (e.attackCooldown <= 0) {
           if (isBoss && dist < 7.4) {
             e.state = 'windup';
             e.stateTimer = e.kind === 'boss' ? 0.72 : 0.68;
-            e.telegraphTarget.set(this.pPos.x, 0, this.pPos.z);
+            e.telegraphTarget.set(targetPos.x, 0, targetPos.z);
             sfx.bossTelegraph();
           } else if (!isBoss && dist < e.radius + 2.65) {
             e.state = 'windup';
             e.stateTimer = 0.27;
-            e.telegraphTarget.set(this.pPos.x, 0, this.pPos.z);
+            e.telegraphTarget.set(targetPos.x, 0, targetPos.z);
           }
         }
       }
@@ -2808,6 +3330,15 @@ export class PejuangEngine {
       ) {
         this.damagePlayer(p.damage, p.pos);
         hit = true;
+      } else if (this.partnerState && this.partnerState.hp > 0 && this.partnerModel && this.partnerStealthTimer <= 0) {
+        const ptGround = getGroundHeightAt(this.partnerPos.x, this.partnerPos.z);
+        if (
+          Math.hypot(this.partnerPos.x - p.pos.x, this.partnerPos.z - p.pos.z) <= 1.05 + p.radius &&
+          this.partnerPos.y - ptGround < 1.9
+        ) {
+          this.spawnParticles(p.pos, 0x38bdf8, 6, 6, 0.85);
+          hit = true;
+        }
       }
 
       const shotBounds = getWorldXBoundsAtZ(p.pos.z);
@@ -2958,7 +3489,7 @@ export class PejuangEngine {
         kind: e.kind === 'boss' || e.kind === 'mini_boss' ? 'boss' : 'enemy',
       });
     }
-    for (const c of this.clones) {
+    for (const c of [...this.clones, ...this.partnerClones]) {
       blips.push({
         x: THREE.MathUtils.clamp((c.pos.x - centerBounds.centerX) / centerBounds.halfW, -1, 1),
         z: THREE.MathUtils.clamp((c.pos.z - centerZ) / halfSpanZ, -1, 1),
@@ -3026,6 +3557,7 @@ export class PejuangEngine {
       bannerTimer: this.bannerTimer,
       blips,
       partnerOnline: Boolean(this.partnerState),
+      partnerTag: this.localCoopRole === 'host' ? 'P2' : 'P1',
       partnerName: this.partnerState?.name,
       partnerHp: this.partnerState ? Math.round(this.partnerState.hp) : undefined,
       partnerMaxHp: this.partnerState ? Math.max(1, Math.round(this.partnerState.maxHp)) : undefined,
