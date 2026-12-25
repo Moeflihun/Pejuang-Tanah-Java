@@ -1823,12 +1823,11 @@ export class PejuangEngine {
     }
     this.enemies = this.enemies.filter((x) => x.id !== e.id);
 
-    // Reward killer with HP recovery: +1% HP per enemy soldier, +3% HP per boss
-    if (!fromRemote && !this.isLocalDead && !this.isSpectating && this.pHp > 0) {
-      const healPct = isBoss ? 0.03 : 0.01;
-      const healAmt = Math.max(1, Math.round(this.pMaxHp * healPct));
+    // Reward killer with +3% HP recovery ONLY when defeating a Boss (soldiers no longer restore HP)
+    if (isBoss && !fromRemote && !this.isLocalDead && !this.isSpectating && this.pHp > 0) {
+      const healAmt = Math.max(1, Math.round(this.pMaxHp * 0.03));
       this.pHp = Math.min(this.pMaxHp, this.pHp + healAmt);
-      this.spawnParticles(this.pPos, 0x58d68d, isBoss ? 14 : 6, 5.5, 0.85, 3);
+      this.spawnParticles(this.pPos, 0x58d68d, 14, 5.5, 0.85, 3);
       if (this.isCoopOnline) {
         this.coopEmitDirty = true;
       }
@@ -2028,10 +2027,10 @@ export class PejuangEngine {
     this.pPos.x = THREE.MathUtils.clamp(this.pPos.x, bounds.minX + 1.3, bounds.maxX - 1.3);
     this.pPos.z = Math.min(FIELD_SOUTH_Z - 1.0, this.pPos.z);
 
-    // Locked north gate only blocks advancing PAST currentPost while currentPost still has guards/boss!
+    // Locked north post barrier blocks advancing PAST currentPost while currentPost still has enemies or awaits Hadith unlock!
     const remaining = this.getRemainingForPost(this.currentPost);
     if (this.currentPost < POST_COUNT && remaining > 0) {
-      const barrierZ = getPostNorthZ(this.currentPost) + 1.5;
+      const barrierZ = getPostNorthZ(this.currentPost) + 1.65;
       if (this.pPos.z < barrierZ) {
         this.pPos.z = barrierZ;
         if (this.pVel.z < 0) this.pVel.z = 0;
@@ -2045,7 +2044,7 @@ export class PejuangEngine {
             0.85,
             4,
           );
-          this.showBanner(`Terkunci · ${remaining}`, '', 1.0);
+          this.showBanner(`Penghalang Pos ${this.currentPost}`, `Kalahkan ${remaining} musuh untuk lanjut`, 1.2);
         }
       }
     } else {
@@ -2990,14 +2989,15 @@ export class PejuangEngine {
       else if (fs.mesh.position.x < minX) fs.mesh.position.x = maxX;
     }
 
-    // Animate flat ground boundary seals smoothly when unlocked
+    // Animate waist-high post-to-post barriers smoothly sinking into ground when unlocked
     for (const gate of this.env.gates) {
       if (gate.opened && gate.openProgress < 1) {
         gate.openProgress = Math.min(1, gate.openProgress + dt * 2.2);
         const mat = gate.barrierMesh.material as THREE.MeshBasicMaterial;
-        mat.opacity = 0.52 * (1 - gate.openProgress);
+        mat.opacity = 0.62 * (1 - gate.openProgress);
+        gate.barrierGroup.position.y = -gate.openProgress * 2.2;
         if (gate.openProgress >= 1) {
-          gate.barrierMesh.visible = false;
+          gate.barrierGroup.visible = false;
         }
       }
     }

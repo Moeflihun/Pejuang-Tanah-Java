@@ -700,6 +700,7 @@ export interface CheckpointGate {
   centerX: number;
   halfW: number;
   groundY: number;
+  barrierGroup: THREE.Group;
   barrierMesh: THREE.Mesh;
   sealRings: THREE.Mesh[];
   pillarGlows: THREE.Mesh[];
@@ -1609,49 +1610,54 @@ export function buildArenaEnvironment(
   voxelCliffs.computeBoundingSphere();
   group.add(voxelCliffs);
 
-  // 5) Flat Ground-Level Post Boundary Markers (NO tall gates, walls, or floating rings obstructing view!)
+  // 5) Waist-High Post-to-Post Physical & Luminous Barriers (jelas membatasi antar pos tanpa menghalangi pandangan kamera!)
   const barrierTex = createBarrierTexture();
   for (let p = 1; p < POST_COUNT; p++) {
     const z = getPostNorthZ(p);
     const cx = getPathCenterX(z);
     const hw = getPathHalfWidth(z);
-    const gy = getBaseMacroHeightAt(z);
+    const gy = getTerrainSurfaceHeightAt(cx, z);
     const gateGroup = new THREE.Group();
     gateGroup.position.set(cx, gy, z);
     gateGroup.rotation.y = getPathTangentAngle(z) * 0.55;
 
     const pillarGlows: THREE.Mesh[] = [];
     for (const side of [-1, 1]) {
-      const px = side * (hw + 0.6);
+      const px = side * (hw + 0.5);
       const plinth = new THREE.Mesh(
-        new THREE.BoxGeometry(1.4, 0.55, 1.4),
+        new THREE.BoxGeometry(1.55, 1.15, 1.55),
         p >= 8 ? darkStoneMat : p >= 6 ? sandstoneMat : stoneMat,
       );
-      plinth.position.set(px, 0.28, 0);
+      plinth.position.set(px, 0.58, 0);
+      plinth.castShadow = true;
       plinth.receiveShadow = true;
       gateGroup.add(plinth);
 
+      const cap = new THREE.Mesh(new THREE.BoxGeometry(1.85, 0.28, 1.85), goldMat);
+      cap.position.set(px, 1.25, 0);
+      gateGroup.add(cap);
+
       const crystal = new THREE.Mesh(
-        new THREE.BoxGeometry(0.65, 0.65, 0.65),
+        new THREE.BoxGeometry(0.75, 0.75, 0.75),
         new THREE.MeshStandardMaterial({
           color: 0xff453a,
           emissive: 0xd93025,
-          emissiveIntensity: 0.9,
+          emissiveIntensity: 0.95,
           roughness: 0.25,
         }),
       );
-      crystal.position.set(px, 0.95, 0);
+      crystal.position.set(px, 1.85, 0);
       crystal.rotation.set(Math.PI / 4, Math.PI / 4, 0);
       gateGroup.add(crystal);
       pillarGlows.push(crystal);
     }
 
     const threshold = new THREE.Mesh(
-      new THREE.PlaneGeometry(hw * 2, 0.9),
+      new THREE.PlaneGeometry(hw * 2, 1.15),
       new THREE.MeshBasicMaterial({
         color: p === 9 ? 0xff4d4d : 0xf0c96f,
         transparent: true,
-        opacity: 0.58,
+        opacity: 0.68,
         depthWrite: false,
       }),
     );
@@ -1659,19 +1665,53 @@ export function buildArenaEnvironment(
     threshold.position.y = 0.08;
     gateGroup.add(threshold);
 
-    // Flat ground-only luminous seal band (0 vertical height -> zero camera/sight obstruction)
+    // Waist-height barrier group (sinks smoothly into ground when post is cleared)
+    const barrierGroup = new THREE.Group();
+
+    // Upright translucent energy barrier (1.6m tall — clearly visible border without blocking camera sightline ahead)
     const barrierMat = new THREE.MeshBasicMaterial({
       map: barrierTex,
-      color: p === 9 ? 0xff6259 : 0xf0c96f,
+      color: p === 9 ? 0xff5a4f : 0xf5b942,
       transparent: true,
-      opacity: 0.52,
+      opacity: 0.62,
       side: THREE.DoubleSide,
       depthWrite: false,
     });
-    const barrierMesh = new THREE.Mesh(new THREE.PlaneGeometry(hw * 2 - 1.2, 1.65), barrierMat);
-    barrierMesh.rotation.x = -Math.PI / 2;
-    barrierMesh.position.y = 0.1;
-    gateGroup.add(barrierMesh);
+    const barrierMesh = new THREE.Mesh(new THREE.PlaneGeometry(hw * 2 - 0.8, 1.6), barrierMat);
+    barrierMesh.position.y = 0.82;
+    barrierGroup.add(barrierMesh);
+
+    // Top luminous energy crossbar + bottom threshold beam
+    const topRailMat = new THREE.MeshStandardMaterial({
+      color: p === 9 ? 0xff4d4d : 0xf0c96f,
+      emissive: p === 9 ? 0xd92b2b : 0xd48d24,
+      emissiveIntensity: 0.95,
+      roughness: 0.25,
+    });
+    const topRail = new THREE.Mesh(new THREE.BoxGeometry(hw * 2 - 0.6, 0.2, 0.22), topRailMat);
+    topRail.position.y = 1.62;
+    barrierGroup.add(topRail);
+
+    // Spaced low barricade bollards along the barrier line so players recognize the physical wall immediately
+    const stakeSpacing = 5.4;
+    const count = Math.max(4, Math.floor((hw * 2 - 2) / stakeSpacing));
+    for (let s = 1; s < count; s++) {
+      const sx = -hw + 1 + (s / count) * (hw * 2 - 2);
+      const post = new THREE.Mesh(
+        new THREE.BoxGeometry(0.55, 1.45, 0.55),
+        p >= 8 ? darkStoneMat : p >= 6 ? sandstoneMat : woodMat,
+      );
+      post.position.set(sx, 0.72, 0);
+      post.castShadow = true;
+      post.receiveShadow = true;
+      barrierGroup.add(post);
+
+      const tip = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.22, 0.66), goldMat);
+      tip.position.set(sx, 1.5, 0);
+      barrierGroup.add(tip);
+    }
+
+    gateGroup.add(barrierGroup);
 
     const sealRings: THREE.Mesh[] = [];
     group.add(gateGroup);
@@ -1681,6 +1721,7 @@ export function buildArenaEnvironment(
       centerX: cx,
       halfW: hw,
       groundY: gy,
+      barrierGroup,
       barrierMesh,
       sealRings,
       pillarGlows,
