@@ -1085,87 +1085,29 @@ function buildArchedBridge(
       g.add(pier);
     }
 
-    // Bridge entrance pillars & lanterns / braziers
+    // Low bridge entrance lantern bollards (never block camera sightlines)
     for (const endZ of [-rampHalf + 0.5, rampHalf - 0.5]) {
-      const post = new THREE.Mesh(new THREE.BoxGeometry(0.72, 2.75, 0.72), railMat);
-      post.position.set(side * (river.bridgeHalfW + 0.16), 1.35, endZ);
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.95, 0.62), railMat);
+      post.position.set(side * (river.bridgeHalfW + 0.16), 0.48, endZ);
       post.castShadow = true;
       g.add(post);
 
       const lantern = new THREE.Mesh(
-        new THREE.BoxGeometry(0.58, 0.58, 0.58),
+        new THREE.BoxGeometry(0.48, 0.44, 0.48),
         river.style === 'royal' ? goldMat : glowMat,
       );
-      lantern.position.set(side * (river.bridgeHalfW + 0.16), 2.95, endZ);
+      lantern.position.set(side * (river.bridgeHalfW + 0.16), 1.15, endZ);
       g.add(lantern);
 
       if (river.style === 'royal' && endZ > 0) {
         const br = buildBrazier(darkStoneMat, flameMeshes);
-        br.position.set(side * (river.bridgeHalfW - 0.5), 0.15, endZ + 1.35);
+        br.position.set(side * (river.bridgeHalfW + 0.9), 0.15, endZ + 1.35);
         g.add(br);
       }
     }
   }
 
   g.position.set(river.bridgeX, river.baseY, river.z);
-  return g;
-}
-
-/** Builds a decorative pass-through Nusantara archway gate (Gapura / Torii / Fortress Arch) straddling the road. */
-function buildRoadArchGate(
-  halfWidth: number,
-  style: 'bamboo' | 'candi' | 'fortress' | 'sandstone',
-  woodMat: THREE.Material,
-  stoneMat: THREE.Material,
-  darkStoneMat: THREE.Material,
-  sandstoneMat: THREE.Material,
-  roofMat: THREE.Material,
-  goldMat: THREE.Material,
-  glowMat: THREE.Material,
-): THREE.Group {
-  const g = new THREE.Group();
-  const span = Math.min(20, Math.max(12.5, halfWidth * 0.92));
-  const pillarMat =
-    style === 'bamboo'
-      ? woodMat
-      : style === 'sandstone'
-        ? sandstoneMat
-        : style === 'fortress'
-          ? darkStoneMat
-          : stoneMat;
-  const beamMat = style === 'bamboo' ? roofMat : style === 'fortress' ? darkStoneMat : pillarMat;
-
-  for (const side of [-1, 1]) {
-    const pillar = new THREE.Mesh(new THREE.BoxGeometry(1.75, 7.6, 1.75), pillarMat);
-    pillar.position.set(side * (span * 0.5), 3.8, 0);
-    pillar.castShadow = true;
-    pillar.receiveShadow = true;
-    g.add(pillar);
-
-    const plinth = new THREE.Mesh(new THREE.BoxGeometry(2.35, 1.1, 2.35), darkStoneMat);
-    plinth.position.set(side * (span * 0.5), 0.55, 0);
-    g.add(plinth);
-
-    const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.72, 0.62), glowMat);
-    lamp.position.set(side * (span * 0.5 - 1.15), 5.1, 0);
-    g.add(lamp);
-  }
-
-  // Overhead lintel crossbeam (keep high >= 7.2m so camera & jumps always stay super clear!)
-  const beam = new THREE.Mesh(new THREE.BoxGeometry(span + 4.4, 1.25, 2.15), beamMat);
-  beam.position.set(0, 7.9, 0);
-  beam.castShadow = true;
-  g.add(beam);
-
-  const upper = new THREE.Mesh(new THREE.BoxGeometry(span + 6.2, 0.68, 2.6), style === 'candi' ? goldMat : roofMat);
-  upper.position.set(0, 8.9, 0);
-  g.add(upper);
-
-  if (style === 'candi' || style === 'fortress') {
-    const crest = new THREE.Mesh(new THREE.BoxGeometry(3.2, 1.4, 1.6), goldMat);
-    crest.position.set(0, 9.8, 0);
-    g.add(crest);
-  }
   return g;
 }
 
@@ -1311,40 +1253,29 @@ function buildBrazier(stoneMat: THREE.Material, flameMeshes: THREE.Mesh[]): THRE
   return g;
 }
 
-function buildCandiCastleKeep(
+function buildRoyalTerraceAltar(
   stoneMat: THREE.Material,
   darkStoneMat: THREE.Material,
   goldMat: THREE.Material,
   glowMat: THREE.Material,
 ): THREE.Group {
-  const gate = new THREE.Group();
-  const buildHalf = (dir: -1 | 1) => {
-    const half = new THREE.Group();
-    const tiers = [
-      { w: 4.8, h: 2.6, d: 3.6, y: 1.3, x: 0 },
-      { w: 3.9, h: 2.4, d: 3.2, y: 3.8, x: 0.35 * dir },
-      { w: 3.0, h: 2.1, d: 2.6, y: 6.0, x: 0.68 * dir },
-      { w: 2.2, h: 1.9, d: 2.2, y: 8.0, x: 0.95 * dir },
-      { w: 1.4, h: 1.7, d: 1.7, y: 9.8, x: 1.18 * dir },
-    ];
-    tiers.forEach((t, idx) => {
-      const m = new THREE.Mesh(new THREE.BoxGeometry(t.w, t.h, t.d), idx % 2 === 0 ? stoneMat : darkStoneMat);
-      m.position.set(t.x, t.y, 0);
-      m.castShadow = true;
-      m.receiveShadow = true;
-      half.add(m);
-      const trim = new THREE.Mesh(new THREE.BoxGeometry(t.w + 0.25, 0.25, t.d + 0.25), goldMat);
-      trim.position.set(t.x, t.y + t.h / 2 - 0.12, 0);
-      half.add(trim);
-    });
-    const beacon = new THREE.Mesh(new THREE.BoxGeometry(0.9, 1.4, 0.9), glowMat);
-    beacon.position.set(1.18 * dir, 11.2, 0);
-    half.add(beacon);
-    half.position.x = dir * 6.8;
-    return half;
-  };
-  gate.add(buildHalf(-1), buildHalf(1));
-  return gate;
+  // Low open-sky stepped Nusantara stone terrace (never obstructs camera view)
+  const terrace = new THREE.Group();
+  const base = new THREE.Mesh(new THREE.BoxGeometry(28, 0.65, 8.5), darkStoneMat);
+  base.position.set(0, 0.32, 0);
+  base.receiveShadow = true;
+  const step = new THREE.Mesh(new THREE.BoxGeometry(18, 0.55, 5.5), stoneMat);
+  step.position.set(0, 0.92, 0);
+  step.receiveShadow = true;
+  const trim = new THREE.Mesh(new THREE.BoxGeometry(18.4, 0.16, 5.8), goldMat);
+  trim.position.set(0, 1.22, 0);
+  terrace.add(base, step, trim);
+  for (const side of [-1, 1]) {
+    const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.9, 1.1, 0.9), glowMat);
+    lamp.position.set(side * 8.2, 1.75, 0);
+    terrace.add(lamp);
+  }
+  return terrace;
 }
 
 /** Builds a curved 3D undulating vertex-colored terrain/road ribbon evaluating height per vertex (x, z). */
@@ -1591,7 +1522,6 @@ export function buildArenaEnvironment(
   const darkStoneMat = new THREE.MeshStandardMaterial({ color: 0x3c3e45, roughness: 0.9, metalness: 0.08 });
   const mossMat = new THREE.MeshStandardMaterial({ color: 0x4e7c34, roughness: 0.9 });
   const snowMat = new THREE.MeshStandardMaterial({ color: 0xebeef2, roughness: 0.82 });
-  const sandMat = new THREE.MeshStandardMaterial({ color: 0xd6b06b, roughness: 0.94 });
   const sandstoneMat = new THREE.MeshStandardMaterial({ color: 0xb87c4b, roughness: 0.92 });
   const villageWallMat = new THREE.MeshStandardMaterial({ color: 0xe6dac3, roughness: 0.88 });
   const roofMat = new THREE.MeshStandardMaterial({ color: 0x993e28, roughness: 0.82 });
@@ -1679,7 +1609,7 @@ export function buildArenaEnvironment(
   voxelCliffs.computeBoundingSphere();
   group.add(voxelCliffs);
 
-  // 5) Winding Checkpoint Barrier Gates aligned along the curve tangent!
+  // 5) Flat Ground-Level Post Boundary Markers (NO tall gates, walls, or floating rings obstructing view!)
   const barrierTex = createBarrierTexture();
   for (let p = 1; p < POST_COUNT; p++) {
     const z = getPostNorthZ(p);
@@ -1692,22 +1622,17 @@ export function buildArenaEnvironment(
 
     const pillarGlows: THREE.Mesh[] = [];
     for (const side of [-1, 1]) {
-      const px = side * (hw - 0.3);
-      const pillar = new THREE.Mesh(
-        new THREE.BoxGeometry(2.6, 8.2, 2.6),
+      const px = side * (hw + 0.6);
+      const plinth = new THREE.Mesh(
+        new THREE.BoxGeometry(1.4, 0.55, 1.4),
         p >= 8 ? darkStoneMat : p >= 6 ? sandstoneMat : stoneMat,
       );
-      pillar.position.set(px, 4.1, 0);
-      pillar.castShadow = true;
-      pillar.receiveShadow = true;
-      gateGroup.add(pillar);
-
-      const cap = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.7, 3.2), goldMat);
-      cap.position.set(px, 8.4, 0);
-      gateGroup.add(cap);
+      plinth.position.set(px, 0.28, 0);
+      plinth.receiveShadow = true;
+      gateGroup.add(plinth);
 
       const crystal = new THREE.Mesh(
-        new THREE.BoxGeometry(1.1, 1.1, 1.1),
+        new THREE.BoxGeometry(0.65, 0.65, 0.65),
         new THREE.MeshStandardMaterial({
           color: 0xff453a,
           emissive: 0xd93025,
@@ -1715,14 +1640,10 @@ export function buildArenaEnvironment(
           roughness: 0.25,
         }),
       );
-      crystal.position.set(px, 9.6, 0);
+      crystal.position.set(px, 0.95, 0);
       crystal.rotation.set(Math.PI / 4, Math.PI / 4, 0);
       gateGroup.add(crystal);
       pillarGlows.push(crystal);
-
-      const br = buildBrazier(stoneMat, flameMeshes);
-      br.position.set(side * 8.5, 0, 2.0);
-      gateGroup.add(br);
     }
 
     const threshold = new THREE.Mesh(
@@ -1730,7 +1651,7 @@ export function buildArenaEnvironment(
       new THREE.MeshBasicMaterial({
         color: p === 9 ? 0xff4d4d : 0xf0c96f,
         transparent: true,
-        opacity: 0.62,
+        opacity: 0.58,
         depthWrite: false,
       }),
     );
@@ -1738,35 +1659,21 @@ export function buildArenaEnvironment(
     threshold.position.y = 0.08;
     gateGroup.add(threshold);
 
+    // Flat ground-only luminous seal band (0 vertical height -> zero camera/sight obstruction)
     const barrierMat = new THREE.MeshBasicMaterial({
       map: barrierTex,
       color: p === 9 ? 0xff6259 : 0xf0c96f,
       transparent: true,
-      opacity: 0.64,
+      opacity: 0.52,
       side: THREE.DoubleSide,
       depthWrite: false,
     });
-    const barrierMesh = new THREE.Mesh(new THREE.PlaneGeometry(hw * 2 - 1.2, 5.8), barrierMat);
-    barrierMesh.position.y = 2.9;
+    const barrierMesh = new THREE.Mesh(new THREE.PlaneGeometry(hw * 2 - 1.2, 1.65), barrierMat);
+    barrierMesh.rotation.x = -Math.PI / 2;
+    barrierMesh.position.y = 0.1;
     gateGroup.add(barrierMesh);
 
     const sealRings: THREE.Mesh[] = [];
-    for (let r = -2; r <= 2; r++) {
-      const sr = new THREE.Mesh(
-        new THREE.RingGeometry(1.15, 1.5, 20),
-        new THREE.MeshBasicMaterial({
-          color: p === 9 ? 0xff5a4f : 0xf7d06b,
-          transparent: true,
-          opacity: 0.72,
-          side: THREE.DoubleSide,
-          depthWrite: false,
-        }),
-      );
-      sr.position.set(r * (hw * 0.36), 2.9, 0.08);
-      gateGroup.add(sr);
-      sealRings.push(sr);
-    }
-
     group.add(gateGroup);
     gates.push({
       postNumber: p,
@@ -1857,31 +1764,7 @@ export function buildArenaEnvironment(
     }
   }
 
-  // 7) Decorative Mid-Road Pass-Through Archway Gates (Gerbang / Gapura / Benteng)!
-  const archPosts = [2, 4, 6, 8];
-  for (const p of archPosts) {
-    const az = getPostCenterZ(p) + 11.5;
-    if (activeRivers.some((r) => Math.abs(r.z - az) < r.halfDepth + 5.0)) continue;
-    const ax = getPathCenterX(az);
-    const ay = getTerrainSurfaceHeightAt(ax, az);
-    const hw = getPathHalfWidth(az);
-    const style: 'bamboo' | 'candi' | 'fortress' | 'sandstone' =
-      p === 8 ? 'sandstone' : p === 6 ? 'fortress' : p === 4 ? 'candi' : 'bamboo';
-    const arch = buildRoadArchGate(
-      hw,
-      style,
-      woodMat,
-      stoneMat,
-      darkStoneMat,
-      sandstoneMat,
-      roofMat,
-      goldMat,
-      glowMat,
-    );
-    arch.position.set(ax, ay - 0.1, az);
-    arch.rotation.y = getPathTangentAngle(az) * 0.6;
-    group.add(arch);
-  }
+  // 7) No mid-road archway gates (keeps entire combat road & camera corridor unobstructed!)
 
   // 8) Trenches / Parit-Parit (muddy carved ditches with stakes & shimmering rainwater puddles)
   for (const tr of activeTrenches) {
@@ -2015,7 +1898,7 @@ export function buildArenaEnvironment(
     }
   }
 
-  // C. Desert Sandstone Arches & Blocky Cacti (Pos 7 & 8)
+  // C. Desert Oasis Blocky Cacti outside road edges (no overhead sandstone arches blocking view)
   for (const p of [7, 8]) {
     const cz = getPostCenterZ(p);
     const cx = getPathCenterX(cz);
@@ -2023,32 +1906,20 @@ export function buildArenaEnvironment(
     const gy = getBaseMacroHeightAt(cz);
     const cactusMat = new THREE.MeshStandardMaterial({ color: 0x3b7d39, roughness: 0.88 });
     for (const side of [-1, 1]) {
-      const arch = new THREE.Group();
-      const pL = new THREE.Mesh(new THREE.BoxGeometry(2.2, 8, 2.2), sandstoneMat);
-      pL.position.set(-3, 4, 0);
-      const pR = new THREE.Mesh(new THREE.BoxGeometry(2.2, 8, 2.2), sandstoneMat);
-      pR.position.set(3, 4, 0);
-      const beam = new THREE.Mesh(new THREE.BoxGeometry(9.2, 1.9, 2.6), sandMat);
-      beam.position.set(0, 8.6, 0);
-      arch.add(pL, pR, beam);
-      arch.position.set(cx + side * (hw + 5.8), gy, cz);
-      arch.rotation.y = Math.PI / 2;
-      group.add(arch);
-
       const cactus = new THREE.Group();
-      const stem = new THREE.Mesh(new THREE.BoxGeometry(0.95, 4.4, 0.95), cactusMat);
-      stem.position.y = 2.2;
+      const stem = new THREE.Mesh(new THREE.BoxGeometry(0.95, 4.2, 0.95), cactusMat);
+      stem.position.y = 2.1;
       const arm = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.8, 0.8), cactusMat);
-      arm.position.set(1.0, 2.6, 0);
-      const armUp = new THREE.Mesh(new THREE.BoxGeometry(0.8, 1.5, 0.8), cactusMat);
-      armUp.position.set(1.4, 3.3, 0);
+      arm.position.set(1.0, 2.5, 0);
+      const armUp = new THREE.Mesh(new THREE.BoxGeometry(0.8, 1.4, 0.8), cactusMat);
+      armUp.position.set(1.4, 3.2, 0);
       cactus.add(stem, arm, armUp);
-      cactus.position.set(cx + side * (hw + 2.8), gy, cz + 11);
+      cactus.position.set(cx + side * (hw + 4.8), gy, cz + 11);
       group.add(cactus);
     }
   }
 
-  // D. Grand Royal Castle Fortress & Keep (Pos 9 & Pos 10)
+  // D. Royal Castle Courtyard Watchtowers set well back from road edges + Open Sky Terrace Altar
   for (const p of [9, 10]) {
     const cz = getPostCenterZ(p);
     const cx = getPathCenterX(cz);
@@ -2063,27 +1934,23 @@ export function buildArenaEnvironment(
         glowMat,
         side === -1 ? bannerRedMat : bannerGoldMat,
         wavingBanners,
-        p === 10 ? 18 : 13,
+        p === 10 ? 11 : 9,
         p + side * 1.4,
       );
-      tower.position.set(cx + side * (hw + 4.8), gy, cz + 4);
+      tower.position.set(cx + side * (hw + 14.5), gy, cz + 4);
       group.add(tower);
 
       const br = buildBrazier(darkStoneMat, flameMeshes);
-      br.position.set(cx + side * (hw - 2.6), gy, cz);
+      br.position.set(cx + side * (hw + 1.5), gy, cz);
       group.add(br);
     }
   }
 
   const endX = getPathCenterX(FIELD_NORTH_Z);
   const endY = getBaseMacroHeightAt(FIELD_NORTH_Z);
-  const keep = buildCandiCastleKeep(stoneMat, darkStoneMat, goldMat, glowMat);
-  keep.position.set(endX, endY, FIELD_NORTH_Z - 6.5);
-  group.add(keep);
-
-  const curtain = new THREE.Mesh(new THREE.BoxGeometry(82, 14, 5), darkStoneMat);
-  curtain.position.set(endX, endY + 7, FIELD_NORTH_Z - 14);
-  group.add(curtain);
+  const terrace = buildRoyalTerraceAltar(stoneMat, darkStoneMat, goldMat, glowMat);
+  terrace.position.set(endX, endY, FIELD_NORTH_Z - 7.5);
+  group.add(terrace);
 
   // 12) Blocky Minecraft Clouds drifting high across the sky!
   const cloudMat = new THREE.MeshBasicMaterial({

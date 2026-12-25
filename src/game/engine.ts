@@ -1823,6 +1823,17 @@ export class PejuangEngine {
     }
     this.enemies = this.enemies.filter((x) => x.id !== e.id);
 
+    // Reward killer with HP recovery: +1% HP per enemy soldier, +3% HP per boss
+    if (!fromRemote && !this.isLocalDead && !this.isSpectating && this.pHp > 0) {
+      const healPct = isBoss ? 0.03 : 0.01;
+      const healAmt = Math.max(1, Math.round(this.pMaxHp * healPct));
+      this.pHp = Math.min(this.pMaxHp, this.pHp + healAmt);
+      this.spawnParticles(this.pPos, 0x58d68d, isBoss ? 14 : 6, 5.5, 0.85, 3);
+      if (this.isCoopOnline) {
+        this.coopEmitDirty = true;
+      }
+    }
+
     if (isBoss) {
       this.applyEnrageToPostGuards(e.postNumber);
       const remainingGuards =
@@ -2979,25 +2990,15 @@ export class PejuangEngine {
       else if (fs.mesh.position.x < minX) fs.mesh.position.x = maxX;
     }
 
-    // Animate checkpoint energy gates
+    // Animate flat ground boundary seals smoothly when unlocked
     for (const gate of this.env.gates) {
       if (gate.opened && gate.openProgress < 1) {
         gate.openProgress = Math.min(1, gate.openProgress + dt * 2.2);
         const mat = gate.barrierMesh.material as THREE.MeshBasicMaterial;
-        mat.opacity = 0.64 * (1 - gate.openProgress);
-        gate.barrierMesh.position.y = 2.9 - gate.openProgress * 4.2;
-        gate.sealRings.forEach((sr) => {
-          (sr.material as THREE.MeshBasicMaterial).opacity = 0.72 * (1 - gate.openProgress);
-          sr.scale.setScalar(1 + gate.openProgress * 0.8);
-        });
+        mat.opacity = 0.52 * (1 - gate.openProgress);
         if (gate.openProgress >= 1) {
           gate.barrierMesh.visible = false;
-          gate.sealRings.forEach((sr) => (sr.visible = false));
         }
-      } else if (!gate.opened) {
-        gate.sealRings.forEach((sr, idx) => {
-          sr.rotation.z += dt * (idx % 2 === 0 ? 0.9 : -0.9);
-        });
       }
     }
 
