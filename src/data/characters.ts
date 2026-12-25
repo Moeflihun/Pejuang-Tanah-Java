@@ -6,6 +6,8 @@ import type {
   MissionDefinition,
 } from '../types/game';
 
+import { getMissionPathForStage } from './missionPaths';
+
 export const BIOMES: Record<BiomeId, BiomeDefinition> = {
   hutan_jati: {
     id: 'hutan_jati',
@@ -115,67 +117,76 @@ function makeMissions(
   const configs = [
     {
       stage: 1,
-      title: 'Penjaga Gerbang',
-      objective: 'Kalahkan patroli penjaga dan rebut Gulungan Pertama',
+      title: 'Penjelajah Alam Liar',
+      objective: `Telusuri hutan, sungai, tebing & cabang peti rahasia di ${region} untuk Gulungan Pertama`,
       enemyCount: 4,
       rangedCount: 1,
       eliteCount: 0,
       hasMiniBoss: false,
       hasBoss: false,
-      difficultyLabel: 'Mudah',
+      difficultyLabel: 'Alam Liar',
     },
     {
       stage: 2,
-      title: 'Jalur Pemasok',
-      objective: 'Putus pengawalan kolonial dan amankan Gulungan Kedua',
+      title: 'Arena Pemburu Legenda',
+      objective: `Naiki arena bundar bertahap, taklukkan pemburu elite & rebut Gulungan Kedua`,
       enemyCount: 6,
       rangedCount: 2,
       eliteCount: 1,
       hasMiniBoss: false,
       hasBoss: false,
-      difficultyLabel: 'Sedang',
+      difficultyLabel: 'Pemburu',
     },
     {
       stage: 3,
-      title: 'Hadangan Panglima',
-      objective: 'Tumbangkan Pengawal Elit dan ambil Gulungan Ketiga',
+      title: 'Labirin Teka-Teki Kuno',
+      objective: `Selesaikan lorong spiral, tuas/saklar & ruang relik suci untuk Gulungan Ketiga`,
       enemyCount: 6,
       rangedCount: 2,
       eliteCount: 2,
       hasMiniBoss: true,
       hasBoss: false,
-      difficultyLabel: 'Menantang',
+      difficultyLabel: 'Teka-Teki',
     },
     {
       stage: 4,
-      title: 'Kepungan Benteng',
-      objective: 'Tembus pertahanan berat demi Gulungan Keempat',
+      title: 'Penyusupan Bayangan',
+      objective: `Pilih rute paralel malam lewat pos jaga, lorong gelap & atap menuju benteng musuh`,
       enemyCount: 9,
       rangedCount: 3,
       eliteCount: 3,
       hasMiniBoss: false,
       hasBoss: false,
-      difficultyLabel: 'Sulit',
+      difficultyLabel: 'Bayangan',
     },
     {
       stage: 5,
-      title: `Duel ${bossName}`,
-      objective: `Kalahkan ${bossName} dan rebut Gulungan Terakhir untuk ${region}`,
+      title: `Aliansi & Duel ${bossName}`,
+      objective: `Satukan perkemahan aliansi, dewan faksi & istana lalu kalahkan ${bossName} demi ${region}`,
       enemyCount: 4,
       rangedCount: 1,
       eliteCount: 1,
       hasMiniBoss: false,
       hasBoss: true,
-      difficultyLabel: 'Klimaks',
+      difficultyLabel: 'Diplomasi',
     },
   ];
 
-  return configs.map((c, idx) => ({
-    ...c,
-    biome: biomeOrder[idx] ?? BIOME_ROTATION[idx],
-    storyText: stories[idx].replace('{hero}', heroName).replace('{boss}', bossName),
-    scrollName: `${scrollPrefix} #${c.stage}`,
-  }));
+  return configs.map((c, idx) => {
+    const path = getMissionPathForStage(c.stage);
+    return {
+      ...c,
+      pathId: path.id,
+      pathName: path.name,
+      directionLabel: path.directionLabel,
+      routeStyleLabel: path.routeStyleLabel,
+      routeFlowDesc: path.routeFlowDesc,
+      pathAccentHex: path.accentHex,
+      biome: biomeOrder[idx] ?? BIOME_ROTATION[idx],
+      storyText: stories[idx].replace('{hero}', heroName).replace('{boss}', bossName),
+      scrollName: `${scrollPrefix} #${c.stage}`,
+    };
+  });
 }
 
 export const CHARACTERS: CharacterDefinition[] = [

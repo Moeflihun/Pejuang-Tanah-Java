@@ -73,8 +73,21 @@ export interface BossDefinition {
   description: string;
 }
 
+export type MissionPathId =
+  | 'alam_liar'
+  | 'pemburu'
+  | 'teka_teki'
+  | 'bayangan'
+  | 'diplomasi';
+
 export interface MissionDefinition {
   stage: number; // 1..5
+  pathId: MissionPathId;
+  pathName: string;
+  directionLabel: string;
+  routeStyleLabel: string;
+  routeFlowDesc: string;
+  pathAccentHex: string;
   title: string;
   objective: string;
   biome: BiomeId;
@@ -257,8 +270,6 @@ export interface GameProgress {
 export type AppScreen =
   | 'title'
   | 'roster'
-  | 'branch_map'
-  | 'branch_play'
   | 'story_intro'
   | 'playing';
 

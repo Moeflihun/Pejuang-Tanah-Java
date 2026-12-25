@@ -541,7 +541,7 @@ export class PejuangEngine {
     this.spawnSingleGuard(2, 'ranged', p2cx + 6, p2z + 8);
     this.spawnPostRaja(2);
 
-    this.showBanner(`Pos 1/${POST_COUNT}`, '', 1.6);
+    this.showBanner(`M${this.mission.stage}: ${this.mission.title}`, `${this.mission.directionLabel} · Pos 1/${POST_COUNT}`, 2.2);
 
     window.addEventListener('resize', this.handleResize);
     window.addEventListener('keydown', this.handleKeyDown, { passive: false });

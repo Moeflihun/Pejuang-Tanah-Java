@@ -3,12 +3,12 @@ import {
   ArrowLeft,
   CheckCircle2,
   Clock,
+  Compass,
   Info,
   Lock,
   Maximize2,
   Minimize2,
   Play,
-  ScrollText,
   Shield,
   ShoppingBag,
   Skull,
@@ -23,7 +23,13 @@ import {
   hasAllUnlocked,
   isCharacterUnlocked,
 } from '../data/characters';
+import { getMissionPathForStage } from '../data/missionPaths';
 import type { CharacterDefinition, GameProgress, MissionDefinition } from '../types/game';
+import {
+  CharacterMissionMapModal,
+  CharacterMissionMapSvg,
+  MissionPathIcon,
+} from './CharacterMissionMap';
 import { CharacterPreview3D } from './CharacterPreview3D';
 import { ElementCrest } from './Icons';
 
@@ -77,6 +83,7 @@ export function CharacterSelect({
   onOpenAccess,
 }: CharacterSelectProps) {
   const [infoOpen, setInfoOpen] = useState(false);
+  const [mapOpen, setMapOpen] = useState(false);
   const [mode, setMode] = useState<LayoutMode>(() => detectLayoutMode());
 
   useEffect(() => {
@@ -111,12 +118,15 @@ export function CharacterSelect({
     { label: 'Chakra', value: selectedChar.stats.chakra, color: '#F0C96F' },
   ];
 
+  const activePath = getMissionPathForStage(activeMission.stage);
+
   const renderMissionGrid = (compact: boolean) => (
     <div className={`grid grid-cols-5 ${compact ? 'gap-1' : 'gap-1.5'}`}>
       {selectedChar.missions.map((m) => {
         const done = completed.includes(m.stage);
         const unlocked = isStageUnlocked(m.stage);
         const active = selectedStage === m.stage;
+        const path = getMissionPathForStage(m.stage);
         return (
           <button
             key={m.stage}
@@ -125,17 +135,25 @@ export function CharacterSelect({
               compact ? 'py-1 px-0.5 text-[10px]' : 'py-1.5 px-1 text-xs'
             } ${
               active
-                ? 'bg-[#781720] border-[#F0C96F] text-[#F5EFE2]'
+                ? 'bg-[#2A201B] text-[#F5EFE2]'
                 : unlocked
                   ? 'bg-[#1A1614] border-white/15 text-[#E7DDC7] hover:border-[#D4A243]/60'
                   : 'bg-[#141110] border-white/10 text-[#7A7060]'
             }`}
+            style={
+              active
+                ? { borderColor: path.accentHex, backgroundColor: path.accentSoftHex }
+                : undefined
+            }
+            title={`M${m.stage}: ${path.name} (${path.directionLabel})`}
           >
             <div className="flex items-center gap-0.5 font-mono-tab font-semibold leading-none">
               {done ? (
                 <CheckCircle2 className="w-2.5 h-2.5 sm:w-3 sm:h-3 text-[#7DD196] shrink-0" />
               ) : unlocked ? (
-                <ScrollText className="w-2.5 h-2.5 sm:w-3 sm:h-3 text-[#F0C96F] shrink-0" />
+                <span style={{ color: path.accentHex }} className="shrink-0">
+                  <MissionPathIcon id={path.id} className="w-2.5 h-2.5 sm:w-3 sm:h-3" />
+                </span>
               ) : (
                 <Lock className="w-2.5 h-2.5 shrink-0" />
               )}
@@ -143,7 +161,7 @@ export function CharacterSelect({
             </div>
             {!compact && (
               <span className="text-[9px] text-[#C9BFA9] mt-0.5 truncate max-w-full leading-none">
-                {m.hasBoss ? 'Boss' : m.hasMiniBoss ? 'Mini' : m.difficultyLabel}
+                {path.shortName}
               </span>
             )}
           </button>
@@ -413,17 +431,24 @@ export function CharacterSelect({
             </div>
           </div>
 
-          {/* Middle: Mission Picker + Launch CTA (30% height) */}
+          {/* Middle: Mission Picker + Route Map Trigger + Launch CTA (30% height) */}
           <div className="flex-[3.0] min-h-0 flex flex-col justify-between gap-1 bg-[#15110F]/85 border border-white/10 rounded-xl p-2 overflow-hidden">
-            <div className="flex items-center justify-between gap-2 text-[10px] sm:text-xs shrink-0">
-              <span className="font-semibold text-[#F0C96F] truncate">
-                M{activeMission.stage}: {activeMission.title}
+            <div className="flex items-center justify-between gap-1.5 text-[10px] sm:text-xs shrink-0">
+              <span className="font-semibold truncate" style={{ color: activePath.accentHex }}>
+                M{activeMission.stage}: {activePath.shortName} · {activePath.directionLabel}
               </span>
-              <span className="text-[#B8AC96] shrink-0">{activeMission.difficultyLabel}</span>
+              <button
+                type="button"
+                onClick={() => setMapOpen(true)}
+                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#231D19] hover:bg-[#302721] border border-[#D4A243]/40 text-[9px] text-[#F0C96F] shrink-0"
+              >
+                <Compass className="w-2.5 h-2.5" />
+                <span>Peta</span>
+              </button>
             </div>
             {renderMissionGrid(true)}
             <p className="text-[9px] sm:text-[10px] text-[#C9BFA9] line-clamp-1 leading-tight">
-              {activeMission.objective}
+              {activePath.routeStyleLabel} — {activeMission.objective}
             </p>
             {renderLaunchButtons(true)}
           </div>
@@ -475,14 +500,21 @@ export function CharacterSelect({
 
             <div className="flex flex-col gap-1 min-h-0">
               <div className="flex items-center justify-between gap-2 text-[10px] shrink-0">
-                <span className="font-semibold text-[#F0C96F] truncate">
-                  M{activeMission.stage}: {activeMission.title}
+                <span className="font-semibold truncate" style={{ color: activePath.accentHex }}>
+                  M{activeMission.stage}: {activePath.shortName} · {activePath.directionLabel}
                 </span>
-                <span className="text-[#B8AC96] shrink-0">{activeMission.difficultyLabel}</span>
+                <button
+                  type="button"
+                  onClick={() => setMapOpen(true)}
+                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#231D19] hover:bg-[#302721] border border-[#D4A243]/40 text-[9px] text-[#F0C96F] shrink-0"
+                >
+                  <Compass className="w-2.5 h-2.5" />
+                  <span>Peta</span>
+                </button>
               </div>
               {renderMissionGrid(true)}
               <p className="text-[9px] text-[#C9BFA9] truncate">
-                {activeMission.objective}
+                {activePath.routeStyleLabel} — {activeMission.objective}
               </p>
             </div>
 
@@ -582,16 +614,44 @@ export function CharacterSelect({
             </div>
 
             <div className="pt-2 border-t border-white/10 shrink-0 space-y-1.5">
-              <div className="flex items-center justify-between gap-2 text-[11px]">
-                <span className="font-semibold text-[#F0C96F] truncate">
-                  Misi {activeMission.stage}: {activeMission.title}
-                </span>
-                <span className="text-[#B8AC96] shrink-0">{activeMission.difficultyLabel}</span>
+              <div className="flex items-center gap-2.5">
+                <div className="flex-1 min-w-0 space-y-1.5">
+                  <div className="flex items-center justify-between gap-2 text-[11px]">
+                    <span className="font-semibold truncate" style={{ color: activePath.accentHex }}>
+                      M{activeMission.stage}: {activePath.name}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setMapOpen(true)}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#231D19] hover:bg-[#302721] border border-[#D4A243]/45 text-[10px] text-[#F0C96F] shrink-0"
+                    >
+                      <Compass className="w-3 h-3" />
+                      <span>Peta Rute</span>
+                    </button>
+                  </div>
+                  {renderMissionGrid(false)}
+                  <p className="text-[11px] text-[#C9BFA9] line-clamp-1">
+                    {activePath.directionLabel} · {activePath.routeStyleLabel} — {activeMission.objective}
+                  </p>
+                </div>
+
+                {/* Live compact 5-route map embedded per character */}
+                <button
+                  type="button"
+                  onClick={() => setMapOpen(true)}
+                  title={`Perbesar Peta 5 Misi ${selectedChar.name}`}
+                  className="hidden xl:block w-[132px] h-[84px] rounded-lg overflow-hidden border border-[#D4A243]/45 hover:border-[#F0C96F] bg-[#120F0C] shrink-0 transition-colors"
+                >
+                  <CharacterMissionMapSvg
+                    character={selectedChar}
+                    selectedStage={selectedStage}
+                    completedStages={completed}
+                    isStageUnlocked={isStageUnlocked}
+                    onSelectStage={(s) => onSelectStage(s)}
+                    compact
+                  />
+                </button>
               </div>
-              {renderMissionGrid(false)}
-              <p className="text-[11px] text-[#C9BFA9] line-clamp-1">
-                {activeMission.objective}
-              </p>
             </div>
 
             <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -646,6 +706,19 @@ export function CharacterSelect({
             </div>
           </div>
         </div>
+      )}
+      {mapOpen && (
+        <CharacterMissionMapModal
+          character={selectedChar}
+          selectedStage={selectedStage}
+          completedStages={completed}
+          isStageUnlocked={isStageUnlocked}
+          canPlay={canPlay}
+          charUnlocked={charUnlocked}
+          onSelectStage={onSelectStage}
+          onLaunchMission={(mission) => onLaunchMission(selectedChar, mission)}
+          onClose={() => setMapOpen(false)}
+        />
       )}
     </div>
   );

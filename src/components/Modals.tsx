@@ -1,4 +1,4 @@
-import { ArrowRight, BookOpen, Clock, Compass, Home, KeyRound, Play, RotateCcw, ScrollText, ShoppingBag, Trophy, Users } from 'lucide-react';
+import { ArrowRight, BookOpen, Clock, Home, KeyRound, Play, RotateCcw, ScrollText, ShoppingBag, Trophy, Users } from 'lucide-react';
 import type { CharacterDefinition, GraphicsQuality, MissionDefinition } from '../types/game';
 
 function formatTime(sec: number): string {
@@ -15,7 +15,6 @@ export function PauseModal({
   onRestart,
   onRoster,
   onHome,
-  onOpenMap,
 }: {
   graphicsQuality: GraphicsQuality;
   onChangeQuality: (q: GraphicsQuality) => void;
@@ -24,7 +23,6 @@ export function PauseModal({
   onRestart: () => void;
   onRoster: () => void;
   onHome: () => void;
-  onOpenMap?: () => void;
 }) {
   const qualityOptions: { id: GraphicsQuality; label: string }[] = [
     { id: 'hemat', label: 'Hemat' },
@@ -103,15 +101,6 @@ export function PauseModal({
               <Home className="w-3.5 h-3.5" />
               <span>Halaman Utama</span>
             </button>
-            {onOpenMap && (
-              <button
-                onClick={onOpenMap}
-                className="col-span-2 inline-flex items-center justify-center gap-1.5 py-2 bg-[#1C2A21] hover:bg-[#25382C] text-[#9AE6B4] text-xs font-medium rounded-lg border border-[#63C282]/45"
-              >
-                <Compass className="w-3.5 h-3.5" />
-                <span>Kembali ke Peta / Hub Utama</span>
-              </button>
-            )}
           </div>
         </div>
       </div>
@@ -126,7 +115,6 @@ export function StageClearModal({
   elapsed,
   onNextStage,
   onRoster,
-  onOpenMap,
 }: {
   character: CharacterDefinition;
   mission: MissionDefinition;
@@ -134,7 +122,6 @@ export function StageClearModal({
   elapsed: number;
   onNextStage: () => void;
   onRoster: () => void;
-  onOpenMap?: () => void;
 }) {
   return (
     <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/78 p-2.5 sm:p-4 safe-pad-y safe-pad-x">
@@ -176,15 +163,6 @@ export function StageClearModal({
             >
               Daftar {character.name}
             </button>
-            {onOpenMap && (
-              <button
-                onClick={onOpenMap}
-                className="inline-flex items-center justify-center gap-1.5 py-2 text-xs text-[#9AE6B4] hover:text-[#F5EFE2] bg-[#1C2A21]/80 rounded-lg border border-[#63C282]/35"
-              >
-                <Compass className="w-3.5 h-3.5" />
-                <span>Kembali ke Peta / Hub Utama</span>
-              </button>
-            )}
           </div>
         </div>
       </div>
@@ -199,7 +177,6 @@ export function VictoryModal({
   unlockedNextHeroName,
   onNextHero,
   onRoster,
-  onOpenMap,
 }: {
   character: CharacterDefinition;
   score: number;
@@ -207,7 +184,6 @@ export function VictoryModal({
   unlockedNextHeroName?: string;
   onNextHero: () => void;
   onRoster: () => void;
-  onOpenMap?: () => void;
 }) {
   return (
     <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/82 p-2.5 sm:p-4 safe-pad-y safe-pad-x">
@@ -260,15 +236,6 @@ export function VictoryModal({
               Daftar Pejuang
             </button>
           </div>
-          {onOpenMap && (
-            <button
-              onClick={onOpenMap}
-              className="w-full mt-2 inline-flex items-center justify-center gap-1.5 py-2 text-xs text-[#9AE6B4] hover:text-[#F5EFE2] bg-[#1C2A21]/80 rounded-lg border border-[#63C282]/35"
-            >
-              <Compass className="w-3.5 h-3.5" />
-              <span>Kembali ke Peta / Hub Utama</span>
-            </button>
-          )}
         </div>
       </div>
     </div>
@@ -280,13 +247,11 @@ export function GameOverModal({
   elapsed,
   onRetry,
   onRoster,
-  onOpenMap,
 }: {
   score: number;
   elapsed: number;
   onRetry: () => void;
   onRoster: () => void;
-  onOpenMap?: () => void;
 }) {
   return (
     <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/80 p-2.5 sm:p-4 safe-pad-y safe-pad-x">
@@ -323,15 +288,6 @@ export function GameOverModal({
             >
               Pilih Pejuang Lain
             </button>
-            {onOpenMap && (
-              <button
-                onClick={onOpenMap}
-                className="inline-flex items-center justify-center gap-1.5 py-2 text-xs text-[#9AE6B4] hover:text-[#F5EFE2] bg-[#1C2A21]/80 rounded-lg border border-[#63C282]/35"
-              >
-                <Compass className="w-3.5 h-3.5" />
-                <span>Kembali ke Peta / Hub Utama</span>
-              </button>
-            )}
           </div>
         </div>
       </div>
