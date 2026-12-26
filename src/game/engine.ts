@@ -336,6 +336,8 @@ export class PejuangEngine {
   private _sunColTarget = new THREE.Color();
   private _hemiSkyTarget = new THREE.Color();
   private _hemiGndTarget = new THREE.Color();
+  private _rimColTarget = new THREE.Color();
+  private _ambientColTarget = new THREE.Color();
   private maxAniso = 1;
 
   private frameId = 0;
@@ -1984,7 +1986,10 @@ export class PejuangEngine {
       : fromRemote
         ? getCharacterById(this.partnerCharId || this.character.id).colorAccent
         : this.character.colorAccent;
-    this.spawnParticles(e.pos, sparkCol, heavy ? 11 : 6, heavy ? 10 : 7, heavy ? 1.2 : 0.85);
+    this.spawnParticles(e.pos, sparkCol, heavy ? 10 : 5, heavy ? 10.5 : 7.5, heavy ? 1.15 : 0.85);
+    if (!hitArmor) {
+      this.spawnParticles(e.pos, 0xffd27a, heavy ? 4 : 2, heavy ? 12 : 8.5, heavy ? 0.8 : 0.58);
+    }
     if (!fromRemote) {
       if (heavy) {
         this.hitstop = Math.max(this.hitstop, 0.055);
@@ -2342,6 +2347,14 @@ export class PejuangEngine {
 
     sfx.slash(step % 3);
     this.markCoopAction('attack');
+    this.spawnParticles(
+      this.slashArc.position,
+      step === 3 ? 0xffcf6e : this.character.colorAccent,
+      step === 3 ? 6 : 4,
+      step === 3 ? 7.5 : 5.5,
+      step === 3 ? 0.82 : 0.6,
+      4,
+    );
 
     const baseDmg = 24 + Math.round(this.character.stats.attack * 0.28);
     const dmg = Math.round(baseDmg * (step === 3 ? 1.72 : 1.0 + step * 0.12) * (this.giantScale > 1.2 ? 1.65 : 1));
@@ -3329,12 +3342,25 @@ export class PejuangEngine {
     this.env.hemiLight.color.lerp(this._hemiSkyTarget, Math.min(1, dt * 2.2));
     this.env.hemiLight.groundColor.lerp(this._hemiGndTarget, Math.min(1, dt * 2.2));
 
-    // Flicker brazier flames with wind tilt
+    this._rimColTarget.setHex(zone.rimColor);
+    this.env.rimLight.color.lerp(this._rimColTarget, Math.min(1, dt * 2.2));
+    this.env.rimLight.intensity = THREE.MathUtils.damp(
+      this.env.rimLight.intensity,
+      zone.rimIntensity + flash * 0.9,
+      flash > 0.1 ? 14 : 2.2,
+      dt,
+    );
+
+    // Flicker brazier & stone lantern flames with gentle wind tilt and emissive pulse
     const windTilt = zone.windDirX * zone.windStrength * 0.16;
     for (let i = 0; i < this.env.flameMeshes.length; i++) {
       const f = this.env.flameMeshes[i];
-      f.scale.set(1, 0.88 + Math.sin(t * 9 + i * 1.7) * 0.18, 1);
+      const pulse = Math.sin(t * 8.5 + i * 1.7);
+      f.scale.set(1, 0.88 + pulse * 0.18, 1);
       f.rotation.z = -windTilt + Math.sin(t * 14 + i) * 0.08;
+      if (f.material instanceof THREE.MeshStandardMaterial) {
+        f.material.emissiveIntensity = 1.2 + pulse * 0.35 + Math.sin(t * 19 + i * 2.3) * 0.15;
+      }
     }
 
     // Sway all Minecraft voxel trees realistically in the wind & gusts!
@@ -3407,6 +3433,34 @@ export class PejuangEngine {
     this.env.keyLight.target.position.set(envFocus.x, envGy, envFocus.z - 8);
     this.env.rimLight.position.set(envFocus.x - 26, envGy + 22, envFocus.z - 28);
     this.env.rimLight.target.position.set(envFocus.x, envGy, envFocus.z);
+
+    // Drift 80 lightweight ambient particles (embers, golden dusk dust, storm sparks) around active focus
+    const ap = this.env.ambientParticles;
+    const apMat = ap.points.material as THREE.PointsMaterial;
+    this._ambientColTarget.setHex(zone.ambientParticleColor);
+    apMat.color.lerp(this._ambientColTarget, Math.min(1, dt * 2.2));
+    const apPos = ap.positions;
+    const apVel = ap.velocities;
+    const apPhase = ap.phases;
+    const halfSpan = 22;
+    const minY = envGy + 0.5;
+    const maxY = envGy + 10.5;
+    const windPushX = zone.windDirX * zone.windStrength * 0.65;
+    const windPushZ = zone.windDirZ * zone.windStrength * 0.45;
+    for (let i = 0; i < ap.count; i++) {
+      const i3 = i * 3;
+      const sway = Math.sin(t * 1.2 + apPhase[i]) * 0.35;
+      apPos[i3] += (apVel[i3] + windPushX + sway) * dt;
+      apPos[i3 + 1] += apVel[i3 + 1] * dt;
+      apPos[i3 + 2] += (apVel[i3 + 2] + windPushZ) * dt;
+
+      if (apPos[i3] > envFocus.x + halfSpan) apPos[i3] = envFocus.x - halfSpan;
+      else if (apPos[i3] < envFocus.x - halfSpan) apPos[i3] = envFocus.x + halfSpan;
+      if (apPos[i3 + 2] > envFocus.z + halfSpan) apPos[i3 + 2] = envFocus.z - halfSpan;
+      else if (apPos[i3 + 2] < envFocus.z - halfSpan) apPos[i3 + 2] = envFocus.z + halfSpan;
+      if (apPos[i3 + 1] > maxY || apPos[i3 + 1] < minY) apPos[i3 + 1] = minY + ((apPhase[i] * 1.37) % 1.5);
+    }
+    ap.points.geometry.attributes.position.needsUpdate = true;
   }
 
   private updateSimulation(dt: number): void {

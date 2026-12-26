@@ -134,6 +134,21 @@ export function disposeObject3D(
           disposeMaterialAndTextures(m, skipSharedTextures, disposedTextures);
         }
       }
+    } else if (obj instanceof THREE.Points) {
+      if (obj.geometry && !disposedGeometries.has(obj.geometry)) {
+        if (!(skipSharedTextures && obj.geometry.userData?.sharedCache === true)) {
+          disposedGeometries.add(obj.geometry);
+          obj.geometry.dispose();
+        }
+      }
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      for (const m of mats) {
+        if (m && !disposedMaterials.has(m)) {
+          if (skipSharedTextures && m.userData?.sharedCache === true) continue;
+          disposedMaterials.add(m);
+          disposeMaterialAndTextures(m, skipSharedTextures, disposedTextures);
+        }
+      }
     } else if (obj instanceof THREE.Sprite) {
       const m = obj.material;
       if (m && !disposedMaterials.has(m)) {

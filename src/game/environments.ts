@@ -29,6 +29,9 @@ export interface ZoneInfo {
   sunIntensity: number;
   hemiSky: number;
   hemiGround: number;
+  rimColor: number;
+  rimIntensity: number;
+  ambientParticleColor: number;
   windStrength: number; // 0.3 calm .. 2.4 howling gale
   windDirX: number;
   windDirZ: number;
@@ -43,12 +46,15 @@ export const ZONE_SCHEDULE: ZoneInfo[] = [
     weatherLabel: 'Cerah Panas',
     skyTop: 0x3b78b8,
     skyHorizon: 0xdfe8c2,
-    fogColor: 0xb7ccb8,
-    fogDensity: 0.0085,
-    sunColor: 0xfff0be,
-    sunIntensity: 2.5,
+    fogColor: 0x99b597,
+    fogDensity: 0.0098,
+    sunColor: 0xffebb0,
+    sunIntensity: 2.45,
     hemiSky: 0xd4ebff,
     hemiGround: 0x4b5c34,
+    rimColor: 0xa6e0ff,
+    rimIntensity: 0.9,
+    ambientParticleColor: 0xe8dfa0,
     windStrength: 0.55,
     windDirX: 0.85,
     windDirZ: 0.25,
@@ -59,14 +65,17 @@ export const ZONE_SCHEDULE: ZoneInfo[] = [
     zoneKey: 'valley',
     weatherKind: 'daun_gugur',
     weatherLabel: 'Daun Berguguran',
-    skyTop: 0x4c6f59,
-    skyHorizon: 0xe6c98e,
-    fogColor: 0xa6a882,
-    fogDensity: 0.0105,
-    sunColor: 0xffd78a,
-    sunIntensity: 2.2,
-    hemiSky: 0xd4e2bd,
-    hemiGround: 0x4a3d27,
+    skyTop: 0x3c5e48,
+    skyHorizon: 0xd9b879,
+    fogColor: 0x7c8a66,
+    fogDensity: 0.012,
+    sunColor: 0xffcf7e,
+    sunIntensity: 2.25,
+    hemiSky: 0xc8dbb0,
+    hemiGround: 0x463a25,
+    rimColor: 0xbde6b8,
+    rimIntensity: 0.95,
+    ambientParticleColor: 0xd9c275,
     windStrength: 0.95,
     windDirX: 0.92,
     windDirZ: 0.35,
@@ -77,14 +86,17 @@ export const ZONE_SCHEDULE: ZoneInfo[] = [
     zoneKey: 'village',
     weatherKind: 'angin_kencang',
     weatherLabel: 'Angin Kencang',
-    skyTop: 0x3f6e8f,
-    skyHorizon: 0xcfe2df,
-    fogColor: 0x9ab0ad,
-    fogDensity: 0.0105,
-    sunColor: 0xffeec4,
-    sunIntensity: 2.1,
+    skyTop: 0x3b6787,
+    skyHorizon: 0xc8dfd7,
+    fogColor: 0x89a39d,
+    fogDensity: 0.0112,
+    sunColor: 0xffe8b5,
+    sunIntensity: 2.15,
     hemiSky: 0xbcd8e6,
-    hemiGround: 0x4f5a38,
+    hemiGround: 0x4d5635,
+    rimColor: 0x99d6ff,
+    rimIntensity: 0.95,
+    ambientParticleColor: 0xe6e0c3,
     windStrength: 1.95,
     windDirX: 1.0,
     windDirZ: 0.22,
@@ -95,14 +107,17 @@ export const ZONE_SCHEDULE: ZoneInfo[] = [
     zoneKey: 'village',
     weatherKind: 'hujan_deras',
     weatherLabel: 'Hujan Deras',
-    skyTop: 0x263240,
-    skyHorizon: 0x5d7080,
-    fogColor: 0x4f606e,
-    fogDensity: 0.0145,
+    skyTop: 0x1e2c3d,
+    skyHorizon: 0x4a6073,
+    fogColor: 0x2d4052,
+    fogDensity: 0.0155,
     sunColor: 0xb8cde0,
-    sunIntensity: 1.25,
-    hemiSky: 0x7e96ab,
-    hemiGround: 0x2e332e,
+    sunIntensity: 1.35,
+    hemiSky: 0x7694b0,
+    hemiGround: 0x282e2a,
+    rimColor: 0x7ec5ff,
+    rimIntensity: 1.15,
+    ambientParticleColor: 0x9dd8ff,
     windStrength: 1.55,
     windDirX: 0.72,
     windDirZ: 0.65,
@@ -113,14 +128,17 @@ export const ZONE_SCHEDULE: ZoneInfo[] = [
     zoneKey: 'mountain',
     weatherKind: 'angin_kencang',
     weatherLabel: 'Angin Gunung',
-    skyTop: 0x394b5e,
-    skyHorizon: 0xaab8c4,
-    fogColor: 0x8694a0,
-    fogDensity: 0.0125,
-    sunColor: 0xe6f0fa,
-    sunIntensity: 1.9,
-    hemiSky: 0xb8ccd9,
-    hemiGround: 0x424447,
+    skyTop: 0x334659,
+    skyHorizon: 0xa1b1c0,
+    fogColor: 0x6f8191,
+    fogDensity: 0.0132,
+    sunColor: 0xe8eff8,
+    sunIntensity: 1.95,
+    hemiSky: 0xb2c9dc,
+    hemiGround: 0x3d4045,
+    rimColor: 0x8ccaff,
+    rimIntensity: 1.05,
+    ambientParticleColor: 0xd4e6f5,
     windStrength: 2.25,
     windDirX: -0.95,
     windDirZ: 0.3,
@@ -131,14 +149,17 @@ export const ZONE_SCHEDULE: ZoneInfo[] = [
     zoneKey: 'mountain',
     weatherKind: 'hujan_deras',
     weatherLabel: 'Badai Hujan',
-    skyTop: 0x1c2530,
-    skyHorizon: 0x495663,
-    fogColor: 0x3e4954,
-    fogDensity: 0.0155,
+    skyTop: 0x162130,
+    skyHorizon: 0x394b5e,
+    fogColor: 0x243447,
+    fogDensity: 0.0162,
     sunColor: 0x9fb8d1,
-    sunIntensity: 1.15,
-    hemiSky: 0x6b8299,
-    hemiGround: 0x272a2e,
+    sunIntensity: 1.25,
+    hemiSky: 0x62809e,
+    hemiGround: 0x23272c,
+    rimColor: 0x78c4ff,
+    rimIntensity: 1.2,
+    ambientParticleColor: 0x96d5ff,
     windStrength: 1.85,
     windDirX: -0.78,
     windDirZ: 0.62,
@@ -149,14 +170,17 @@ export const ZONE_SCHEDULE: ZoneInfo[] = [
     zoneKey: 'desert',
     weatherKind: 'badai_pasir',
     weatherLabel: 'Badai Pasir',
-    skyTop: 0x8c5a2b,
-    skyHorizon: 0xe8b976,
-    fogColor: 0xc29258,
-    fogDensity: 0.0165,
-    sunColor: 0xffd185,
-    sunIntensity: 2.35,
-    hemiSky: 0xf0c98d,
-    hemiGround: 0x7a512a,
+    skyTop: 0x7d4c24,
+    skyHorizon: 0xe0a55e,
+    fogColor: 0xa67442,
+    fogDensity: 0.0158,
+    sunColor: 0xffc975,
+    sunIntensity: 2.4,
+    hemiSky: 0xebbd7a,
+    hemiGround: 0x6e4724,
+    rimColor: 0xffba70,
+    rimIntensity: 1.0,
+    ambientParticleColor: 0xffcf78,
     windStrength: 2.15,
     windDirX: 0.96,
     windDirZ: 0.28,
@@ -167,14 +191,17 @@ export const ZONE_SCHEDULE: ZoneInfo[] = [
     zoneKey: 'desert',
     weatherKind: 'cerah_panas',
     weatherLabel: 'Panas Terik',
-    skyTop: 0x3e6fa8,
-    skyHorizon: 0xf2c980,
-    fogColor: 0xcfae78,
-    fogDensity: 0.0095,
-    sunColor: 0xffe49c,
-    sunIntensity: 2.7,
-    hemiSky: 0xffe0a8,
-    hemiGround: 0x825930,
+    skyTop: 0x3d5c82,
+    skyHorizon: 0xe8b068,
+    fogColor: 0xa87c4b,
+    fogDensity: 0.0112,
+    sunColor: 0xffd585,
+    sunIntensity: 2.55,
+    hemiSky: 0xf5d095,
+    hemiGround: 0x704926,
+    rimColor: 0xffc178,
+    rimIntensity: 1.0,
+    ambientParticleColor: 0xffd27a,
     windStrength: 0.85,
     windDirX: 0.8,
     windDirZ: 0.15,
@@ -185,14 +212,17 @@ export const ZONE_SCHEDULE: ZoneInfo[] = [
     zoneKey: 'castle',
     weatherKind: 'daun_gugur',
     weatherLabel: 'Angin & Daun',
-    skyTop: 0x382026,
-    skyHorizon: 0xd47d4c,
-    fogColor: 0x75453c,
-    fogDensity: 0.0115,
-    sunColor: 0xffbd75,
-    sunIntensity: 2.15,
-    hemiSky: 0xd99e7e,
-    hemiGround: 0x362620,
+    skyTop: 0x361e24,
+    skyHorizon: 0xd47644,
+    fogColor: 0x5c362c,
+    fogDensity: 0.0128,
+    sunColor: 0xffb366,
+    sunIntensity: 2.25,
+    hemiSky: 0xd99672,
+    hemiGround: 0x33221c,
+    rimColor: 0xffa86b,
+    rimIntensity: 1.08,
+    ambientParticleColor: 0xff9242,
     windStrength: 1.4,
     windDirX: 0.88,
     windDirZ: 0.32,
@@ -203,14 +233,17 @@ export const ZONE_SCHEDULE: ZoneInfo[] = [
     zoneKey: 'castle',
     weatherKind: 'hujan_deras',
     weatherLabel: 'Badai Klimaks',
-    skyTop: 0x16111c,
-    skyHorizon: 0x5c2b2c,
-    fogColor: 0x382226,
-    fogDensity: 0.0138,
-    sunColor: 0xff9e6b,
-    sunIntensity: 1.55,
-    hemiSky: 0x7a5c63,
-    hemiGround: 0x211819,
+    skyTop: 0x131120,
+    skyHorizon: 0x4f242c,
+    fogColor: 0x231b2c,
+    fogDensity: 0.0148,
+    sunColor: 0xff9861,
+    sunIntensity: 1.65,
+    hemiSky: 0x6f5973,
+    hemiGround: 0x1f171b,
+    rimColor: 0x8bb0ff,
+    rimIntensity: 1.25,
+    ambientParticleColor: 0xff7e3b,
     windStrength: 2.1,
     windDirX: -0.82,
     windDirZ: 0.55,
@@ -742,6 +775,15 @@ export interface WaterFoamStrip {
   speed: number;
 }
 
+export interface AmbientParticleSystem {
+  points: THREE.Points;
+  positions: Float32Array;
+  velocities: Float32Array;
+  phases: Float32Array;
+  count: number;
+  texture: THREE.CanvasTexture;
+}
+
 export interface BuiltEnvironment {
   group: THREE.Group;
   skyDome: THREE.Mesh;
@@ -756,6 +798,7 @@ export interface BuiltEnvironment {
   clouds: THREE.Group[];
   flowingWaters: FlowingWater[];
   foamStrips: WaterFoamStrip[];
+  ambientParticles: AmbientParticleSystem;
   externalHandles: LoadedModelHandle[];
   dispose: () => void;
 }
@@ -1240,24 +1283,148 @@ function buildCastleTower(
   return g;
 }
 
+function createSoftParticleTexture(): THREE.CanvasTexture {
+  const size = 32;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const grad = ctx.createRadialGradient(size / 2, size / 2, 1, size / 2, size / 2, size / 2);
+  grad.addColorStop(0, 'rgba(255, 255, 255, 1)');
+  grad.addColorStop(0.35, 'rgba(255, 244, 214, 0.78)');
+  grad.addColorStop(0.7, 'rgba(255, 214, 150, 0.25)');
+  grad.addColorStop(1, 'rgba(255, 190, 110, 0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, size, size);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
 function buildBrazier(stoneMat: THREE.Material, flameMeshes: THREE.Mesh[]): THREE.Group {
   const g = new THREE.Group();
-  const base = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.4, 1.1), stoneMat);
-  base.position.y = 0.7;
-  base.castShadow = true;
+  // Faceted octagonal pedestal & stepped collar (warm Nusantara carved stone)
+  const plinth = new THREE.Mesh(new THREE.CylinderGeometry(0.72, 0.88, 0.34, 6), stoneMat);
+  plinth.position.y = 0.17;
+  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.58, 1.08, 6), stoneMat);
+  shaft.position.y = 0.88;
   const bowl = new THREE.Mesh(
-    new THREE.BoxGeometry(1.35, 0.42, 1.35),
-    new THREE.MeshStandardMaterial({ color: 0x3b2c20, metalness: 0.7, roughness: 0.42 }),
+    new THREE.CylinderGeometry(0.78, 0.44, 0.46, 6),
+    new THREE.MeshStandardMaterial({ color: 0x3b2c20, metalness: 0.72, roughness: 0.38 }),
   );
-  bowl.position.y = 1.55;
+  bowl.position.y = 1.62;
+  const emberBed = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.62, 0.56, 0.12, 6),
+    new THREE.MeshStandardMaterial({
+      color: 0xff7b1f,
+      emissive: 0xff5a00,
+      emissiveIntensity: 1.05,
+      roughness: 0.4,
+    }),
+  );
+  emberBed.position.y = 1.84;
   const flame = new THREE.Mesh(
-    new THREE.BoxGeometry(0.68, 0.92, 0.68),
-    new THREE.MeshBasicMaterial({ color: 0xff8c2b }),
+    new THREE.ConeGeometry(0.42, 1.05, 5),
+    new THREE.MeshStandardMaterial({
+      color: 0xffa63d,
+      emissive: 0xff6e14,
+      emissiveIntensity: 1.35,
+      roughness: 0.25,
+      transparent: true,
+      opacity: 0.92,
+    }),
   );
-  flame.position.y = 2.15;
-  flame.rotation.y = Math.PI / 4;
+  flame.position.y = 2.34;
+  flame.rotation.y = Math.PI / 5;
   flameMeshes.push(flame);
-  g.add(base, bowl, flame);
+  g.add(plinth, shaft, bowl, emberBed, flame);
+  return g;
+}
+
+function buildStoneLantern(
+  stoneMat: THREE.Material,
+  darkStoneMat: THREE.Material,
+  flameMeshes: THREE.Mesh[],
+): THREE.Group {
+  const g = new THREE.Group();
+  const base = new THREE.Mesh(new THREE.CylinderGeometry(0.58, 0.72, 0.32, 6), darkStoneMat);
+  base.position.y = 0.16;
+  const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.36, 1.1, 6), stoneMat);
+  pillar.position.y = 0.87;
+  const tray = new THREE.Mesh(new THREE.BoxGeometry(1.06, 0.18, 1.06), darkStoneMat);
+  tray.position.y = 1.5;
+  // Warm flickering lantern flame core (no PointLight overhead, emissive only)
+  const core = new THREE.Mesh(
+    new THREE.OctahedronGeometry(0.32, 0),
+    new THREE.MeshStandardMaterial({
+      color: 0xffc663,
+      emissive: 0xff7b1c,
+      emissiveIntensity: 1.4,
+      roughness: 0.22,
+    }),
+  );
+  core.position.y = 1.9;
+  flameMeshes.push(core);
+  const roof = new THREE.Mesh(new THREE.ConeGeometry(0.92, 0.56, 4), darkStoneMat);
+  roof.position.y = 2.48;
+  roof.rotation.y = Math.PI / 4;
+  const finial = new THREE.Mesh(new THREE.OctahedronGeometry(0.16, 0), darkStoneMat);
+  finial.position.y = 2.82;
+  // 4 thin corner mullions framing the flame
+  for (const sx of [-0.36, 0.36]) {
+    for (const sz of [-0.36, 0.36]) {
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.62, 0.09), stoneMat);
+      post.position.set(sx, 1.89, sz);
+      g.add(post);
+    }
+  }
+  g.add(base, pillar, tray, core, roof, finial);
+  return g;
+}
+
+function buildBrokenPillar(
+  stoneMat: THREE.Material,
+  accentMat: THREE.Material,
+  height: number,
+  tiltX: number,
+  tiltZ: number,
+): THREE.Group {
+  const g = new THREE.Group();
+  const base = new THREE.Mesh(new THREE.BoxGeometry(1.65, 0.42, 1.65), accentMat);
+  base.position.y = 0.21;
+  const collar = new THREE.Mesh(new THREE.BoxGeometry(1.38, 0.24, 1.38), stoneMat);
+  collar.position.y = 0.54;
+  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.54, 0.62, height, 6), stoneMat);
+  shaft.position.y = 0.64 + height * 0.5;
+  shaft.rotation.set(tiltX * 0.3, 0.35, tiltZ * 0.3);
+  const fracture = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.54, 0.48, 5), accentMat);
+  fracture.position.set(tiltZ * 0.08, 0.64 + height + 0.14, tiltX * 0.08);
+  fracture.rotation.set(tiltX * 1.4, 0.8, tiltZ * 1.4);
+  g.add(base, collar, shaft, fracture);
+  return g;
+}
+
+function buildTrowulanRuin(
+  brickMat: THREE.Material,
+  darkBrickMat: THREE.Material,
+  trimMat: THREE.Material,
+  variant: number,
+): THREE.Group {
+  const g = new THREE.Group();
+  const baseW = 3.2 + (variant % 2) * 1.1;
+  const base = new THREE.Mesh(new THREE.BoxGeometry(baseW, 0.58, 1.28), darkBrickMat);
+  base.position.y = 0.29;
+  const mid = new THREE.Mesh(new THREE.BoxGeometry(baseW * 0.84, 0.88, 1.02), brickMat);
+  mid.position.set(variant % 2 === 0 ? -0.18 : 0.18, 1.02, 0);
+  const topLeft = new THREE.Mesh(new THREE.BoxGeometry(baseW * 0.42, 0.68, 0.86), brickMat);
+  topLeft.position.set(variant % 2 === 0 ? -baseW * 0.22 : baseW * 0.22, 1.76, 0);
+  const cap = new THREE.Mesh(new THREE.BoxGeometry(baseW * 0.48, 0.2, 0.96), trimMat);
+  cap.position.set(variant % 2 === 0 ? -baseW * 0.22 : baseW * 0.22, 2.18, 0);
+  // Subtle fallen rubble block beside wall
+  const rubble = new THREE.Mesh(new THREE.DodecahedronGeometry(0.36, 0), darkBrickMat);
+  rubble.position.set(variant % 2 === 0 ? baseW * 0.42 : -baseW * 0.42, 0.24, 0.55);
+  rubble.rotation.set(0.3, variant * 0.9, 0.2);
+  g.add(base, mid, topLeft, cap, rubble);
   return g;
 }
 
@@ -1339,7 +1506,7 @@ function buildCurvedRibbon(
   geo.computeVertexNormals();
 
   const mesh = new THREE.Mesh(geo, mat);
-  mesh.receiveShadow = true;
+  mesh.receiveShadow = false;
   return mesh;
 }
 
@@ -1383,7 +1550,7 @@ export function buildArenaEnvironment(
   group.add(keyLight);
   group.add(keyLight.target);
 
-  const rimLight = new THREE.DirectionalLight(0x88c9ff, 0.95);
+  const rimLight = new THREE.DirectionalLight(initialZone.rimColor, initialZone.rimIntensity);
   rimLight.position.set(-28, 22, -32);
   rimLight.castShadow = false;
   group.add(rimLight);
@@ -1398,14 +1565,14 @@ export function buildArenaEnvironment(
   bridgePlanks.anisotropy = Math.min(8, maxAniso || 1);
 
   const tmpCol = new THREE.Color();
-  const cValley = new THREE.Color(0x5f8f42);
-  const cVillage = new THREE.Color(0x6d9946);
-  const cMountain = new THREE.Color(0x74777a);
-  const cDesert = new THREE.Color(0xd1ab6b);
-  const cCastle = new THREE.Color(0x4b464a);
-  const cMud = new THREE.Color(0x4a3b2c);
+  const cValley = new THREE.Color(0x638540);
+  const cVillage = new THREE.Color(0x748f48);
+  const cMountain = new THREE.Color(0x736f6b);
+  const cDesert = new THREE.Color(0xc4955e);
+  const cCastle = new THREE.Color(0x524542);
+  const cMud = new THREE.Color(0x4a3827);
   const cRiverbed = new THREE.Color(0x3a4a4e);
-  const cHillCrest = new THREE.Color(0x8bb05c);
+  const cHillCrest = new THREE.Color(0x8fa85e);
 
   // Expansive base safety floor under outer voxel mountains so there's never any void gap
   const outerPlane = new THREE.Mesh(
@@ -1452,8 +1619,8 @@ export function buildArenaEnvironment(
     new THREE.MeshStandardMaterial({
       map: grassTex,
       vertexColors: true,
-      roughness: 0.94,
-      metalness: 0.02,
+      roughness: 0.93,
+      metalness: 0.05,
     }),
   );
   group.add(terrainRibbon);
@@ -1471,16 +1638,16 @@ export function buildArenaEnvironment(
     (x, z) => getTerrainSurfaceHeightAt(x, z) + 0.05,
     (_x, z) => {
       const p = getPostNumberAtZ(z);
-      if (p >= 9) return tmpCol.setHex(0x6e6466);
-      if (p >= 7) return tmpCol.setHex(0xc99c5b);
-      if (p >= 5) return tmpCol.setHex(0x888b8f);
-      return tmpCol.setHex(0x9a896c);
+      if (p >= 9) return tmpCol.setHex(0x6e5f5a);
+      if (p >= 7) return tmpCol.setHex(0xb88951);
+      if (p >= 5) return tmpCol.setHex(0x84807c);
+      return tmpCol.setHex(0x968265);
     },
     new THREE.MeshStandardMaterial({
       map: cobbleTex,
       vertexColors: true,
-      roughness: 0.9,
-      metalness: 0.04,
+      roughness: 0.88,
+      metalness: 0.05,
       polygonOffset: true,
       polygonOffsetFactor: -1,
       polygonOffsetUnits: -1,
@@ -1996,6 +2163,108 @@ export function buildArenaEnvironment(
   terrace.position.set(endX, endY, FIELD_NORTH_Z - 7.5);
   group.add(terrace);
 
+  // E. Faceted Nusantara Perimeter Ruins, Broken Stone Pillars & Corner Stone Lanterns (Pos 1..10)
+  const brickMat = new THREE.MeshStandardMaterial({ color: 0x8f3b2e, roughness: 0.88, metalness: 0.05 });
+  const darkBrickMat = new THREE.MeshStandardMaterial({ color: 0x6e2c22, roughness: 0.9, metalness: 0.05 });
+  const andesiteTrimMat = new THREE.MeshStandardMaterial({ color: 0x52524f, roughness: 0.9, metalness: 0.06 });
+  for (let p = 1; p <= POST_COUNT; p++) {
+    const cz = getPostCenterZ(p);
+    const hw = getPathHalfWidth(cz);
+    const useTrowulan = p >= 7 && p <= 9;
+    const primaryStone = p >= 9 ? darkStoneMat : useTrowulan ? brickMat : stoneMat;
+    const secondaryStone = p >= 9 ? goldMat : useTrowulan ? darkBrickMat : mossMat;
+
+    // Corner stone lanterns/braziers framing each post arena cleanly outside playable bounds
+    for (const side of [-1, 1]) {
+      for (const zOff of [-11.5, 11.5]) {
+        const lz = cz + zOff;
+        const lcx = getPathCenterX(lz);
+        const lx = lcx + side * (hw + 2.0);
+        const ly = getTerrainSurfaceHeightAt(lx, lz);
+        const lantern =
+          (p + (zOff > 0 ? 1 : 0)) % 2 === 0
+            ? buildStoneLantern(
+                useTrowulan ? sandstoneMat : stoneMat,
+                useTrowulan ? darkBrickMat : darkStoneMat,
+                flameMeshes,
+              )
+            : buildBrazier(useTrowulan ? darkBrickMat : darkStoneMat, flameMeshes);
+        lantern.position.set(lx, ly, lz);
+        group.add(lantern);
+      }
+
+      // Broken carved stone pillars & Trowulan red-brick temple parapets outside edge
+      const rz = cz + (side === -1 ? -4.5 : 4.5);
+      const rcx = getPathCenterX(rz);
+      const rx = rcx + side * (hw + 3.4);
+      const ry = getTerrainSurfaceHeightAt(rx, rz);
+      if (useTrowulan || p === 10) {
+        const ruin = buildTrowulanRuin(
+          p === 10 ? darkStoneMat : brickMat,
+          p === 10 ? andesiteTrimMat : darkBrickMat,
+          p === 10 ? goldMat : sandstoneMat,
+          p + (side === 1 ? 1 : 0),
+        );
+        ruin.position.set(rx, ry, rz);
+        ruin.rotation.y = side === -1 ? Math.PI * 0.5 : -Math.PI * 0.5;
+        group.add(ruin);
+      } else {
+        const pillar = buildBrokenPillar(
+          primaryStone,
+          secondaryStone,
+          1.7 + rand() * 1.4,
+          (rand() - 0.5) * 0.25,
+          side * (0.06 + rand() * 0.14),
+        );
+        pillar.position.set(rx, ry, rz);
+        group.add(pillar);
+      }
+    }
+  }
+
+  // 11b) Lightweight Ambient Floating Particles (THREE.Points, exactly 80 particles per arena!)
+  const particleCount = 80;
+  const pPositions = new Float32Array(particleCount * 3);
+  const pVelocities = new Float32Array(particleCount * 3);
+  const pPhases = new Float32Array(particleCount);
+  const initX = getPathCenterX(getPostCenterZ(1));
+  const initZ = getPostCenterZ(1);
+  const initY = getGroundHeightAt(initX, initZ);
+  for (let i = 0; i < particleCount; i++) {
+    const i3 = i * 3;
+    pPositions[i3] = initX + (rand() - 0.5) * 44;
+    pPositions[i3 + 1] = initY + 0.8 + rand() * 9.5;
+    pPositions[i3 + 2] = initZ + (rand() - 0.5) * 44;
+    pVelocities[i3] = (rand() - 0.5) * 0.85;
+    pVelocities[i3 + 1] = 0.28 + rand() * 0.55;
+    pVelocities[i3 + 2] = (rand() - 0.5) * 0.7;
+    pPhases[i] = rand() * Math.PI * 2;
+  }
+  const ambientGeo = new THREE.BufferGeometry();
+  ambientGeo.setAttribute('position', new THREE.BufferAttribute(pPositions, 3));
+  const ambientTex = createSoftParticleTexture();
+  const ambientMat = new THREE.PointsMaterial({
+    color: initialZone.ambientParticleColor,
+    map: ambientTex,
+    size: 0.48,
+    sizeAttenuation: true,
+    transparent: true,
+    opacity: 0.72,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  });
+  const ambientPoints = new THREE.Points(ambientGeo, ambientMat);
+  ambientPoints.frustumCulled = false;
+  group.add(ambientPoints);
+  const ambientParticles: AmbientParticleSystem = {
+    points: ambientPoints,
+    positions: pPositions,
+    velocities: pVelocities,
+    phases: pPhases,
+    count: particleCount,
+    texture: ambientTex,
+  };
+
   // 12) Blocky Minecraft Clouds drifting high across the sky!
   const cloudMat = new THREE.MeshBasicMaterial({
     color: 0xffffff,
@@ -2197,6 +2466,7 @@ export function buildArenaEnvironment(
     clouds,
     flowingWaters,
     foamStrips,
+    ambientParticles,
     externalHandles,
     dispose: () => {
       envDisposed = true;
@@ -2209,6 +2479,7 @@ export function buildArenaEnvironment(
       cobbleTex.dispose();
       bridgePlanks.dispose();
       barrierTex.dispose();
+      ambientParticles.texture.dispose();
       flowingWaters.forEach((fw) => fw.tex.dispose());
       disposeObject3D(group, { skipSharedTextures: true });
     },
