@@ -265,6 +265,7 @@ interface ShadowClone {
   yaw: number;
   life: number;
   attackTimer: number;
+  targetId: number | null;
 }
 
 interface PillarEffect {
@@ -2378,7 +2379,7 @@ export class PejuangEngine {
       this.stealthTimer = 2.6;
       this.buffLabel = 'Menghilang';
       this.buffTimer = 2.6;
-      this.spawnShadowClone();
+      this.spawnShadowClone(this.clones.length, Math.max(1, this.clones.length + 1));
     } else if (el === 'raksasa') {
       this.giantScale = 1.62;
       this.buffLabel = 'Amukan Raksasa';
@@ -2572,12 +2573,12 @@ export class PejuangEngine {
       }
 
       case 'bayangan': {
-        // Karsa Bayangan — Gerhana Nusantara: vanish stealth + 3 shadow clones + dark ambush slash
+        // Karsa Bayangan — Gerhana Nusantara: vanish stealth + 3 shadow clones scattering to different enemies
         this.stealthTimer = 3.8;
         this.damageBoost = 1.3;
-        this.spawnShadowClone();
-        this.spawnShadowClone();
-        this.spawnShadowClone();
+        this.spawnShadowClone(0, 3);
+        this.spawnShadowClone(1, 3);
+        this.spawnShadowClone(2, 3);
         this.buffLabel = 'Gerhana Kembar';
         this.buffTimer = 8.0;
         this.spawnRing(this.pPos, 0x7c3aed, 1.0, 20 * radMult, 0.8);
@@ -2637,8 +2638,8 @@ export class PejuangEngine {
     }
   }
 
-  private spawnShadowClone(): void {
-    this.spawnShadowCloneFor(this.character, this.pPos, this.pYaw, false);
+  private spawnShadowClone(spreadIndex = 0, spreadTotal = 1): void {
+    this.spawnShadowCloneFor(this.character, this.pPos, this.pYaw, false, spreadIndex, spreadTotal);
   }
 
   private spawnShadowCloneFor(
@@ -2646,6 +2647,8 @@ export class PejuangEngine {
     origin: THREE.Vector3,
     yaw: number,
     isPartner: boolean,
+    spreadIndex = 0,
+    spreadTotal = 1,
   ): void {
     const model = createHeroModel(charDef);
     model.root.traverse((obj) => {
@@ -2655,14 +2658,141 @@ export class PejuangEngine {
         obj.material.opacity = 0.58;
       }
     });
-    const pos = origin.clone().add(new THREE.Vector3((Math.random() - 0.5) * 3, 0, (Math.random() - 0.5) * 3));
+    const angle =
+      spreadTotal > 1
+        ? yaw + (spreadIndex / spreadTotal) * Math.PI * 2
+        : yaw + (Math.random() > 0.5 ? 1 : -1) * (0.9 + Math.random() * 0.6);
+    const radius = spreadTotal > 1 ? 2.6 : 1.9;
+    const pos = origin.clone().add(new THREE.Vector3(Math.sin(angle) * radius, 0, Math.cos(angle) * radius));
+    const list = isPartner ? this.partnerClones : this.clones;
+    const takenIds = new Set<number>();
+    for (const existing of list) {
+      if (existing.targetId !== null) takenIds.add(existing.targetId);
+    }
+    const initialTarget = this.findDistinctUnlockedEnemyForClone(pos, takenIds, 32);
+    const initialYaw = initialTarget
+      ? Math.atan2(initialTarget.pos.x - pos.x, initialTarget.pos.z - pos.z)
+      : angle;
+    pos.y = getGroundHeightAt(pos.x, pos.z);
     model.root.position.copy(pos);
+    model.root.rotation.y = initialYaw;
     this.scene.add(model.root);
-    const clone: ShadowClone = { model, pos, yaw, life: 9.0, attackTimer: 0.4 };
-    if (isPartner) {
-      this.partnerClones.push(clone);
-    } else {
-      this.clones.push(clone);
+    const clone: ShadowClone = {
+      model,
+      pos,
+      yaw: initialYaw,
+      life: 9.0,
+      attackTimer: 0.4,
+      targetId: initialTarget?.id ?? null,
+    };
+    list.push(clone);
+  }
+
+  private findDistinctUnlockedEnemyForClone(
+    fromPos: THREE.Vector3,
+    takenIds: Set<number>,
+    maxRange = 32,
+  ): EnemyEntity | null {
+    let bestUnique: EnemyEntity | null = null;
+    let bestUniqueDist = maxRange;
+    let bestAny: EnemyEntity | null = null;
+    let bestAnyDist = maxRange;
+
+    for (const e of this.enemies) {
+      if (e.hp <= 0 || e.postNumber > this.currentPost) continue;
+      const d = Math.hypot(e.pos.x - fromPos.x, e.pos.z - fromPos.z);
+      if (d < bestAnyDist) {
+        bestAnyDist = d;
+        bestAny = e;
+      }
+      if (!takenIds.has(e.id) && d < bestUniqueDist) {
+        bestUniqueDist = d;
+        bestUnique = e;
+      }
+    }
+    return bestUnique ?? bestAny;
+  }
+
+  private updateShadowClones(clones: ShadowClone[], dealDamage: boolean, dt: number): void {
+    for (let i = clones.length - 1; i >= 0; i--) {
+      const c = clones[i];
+      c.life -= dt;
+      if (c.life <= 0) {
+        this.scene.remove(c.model.root);
+        this.disposeEnemyVisuals(c.model.root);
+        clones.splice(i, 1);
+        continue;
+      }
+    }
+
+    // Pass 1: keep valid, living, unlocked unique target reservations so clones don't flicker
+    const takenIds = new Set<number>();
+    const activeTargets = new Map<ShadowClone, EnemyEntity>();
+    for (const c of clones) {
+      if (c.targetId === null || takenIds.has(c.targetId)) {
+        c.targetId = null;
+        continue;
+      }
+      const existing = this.enemies.find(
+        (e) => e.id === c.targetId && e.hp > 0 && e.postNumber <= this.currentPost,
+      );
+      if (existing) {
+        takenIds.add(existing.id);
+        activeTargets.set(c, existing);
+      } else {
+        c.targetId = null;
+      }
+    }
+
+    // Pass 2: assign remaining clones to DIFFERENT nearest unlocked enemies (fallback to nearest only if fewer enemies exist)
+    for (const c of clones) {
+      if (activeTargets.has(c)) continue;
+      const next = this.findDistinctUnlockedEnemyForClone(c.pos, takenIds, 32);
+      if (next) {
+        c.targetId = next.id;
+        activeTargets.set(c, next);
+        if (!takenIds.has(next.id)) {
+          takenIds.add(next.id);
+        }
+      }
+    }
+
+    // Pass 3: move, gently separate clones, and attack
+    for (const c of clones) {
+      c.attackTimer -= dt;
+      const target = activeTargets.get(c) ?? null;
+      if (target) {
+        const dx = target.pos.x - c.pos.x;
+        const dz = target.pos.z - c.pos.z;
+        const d = Math.hypot(dx, dz);
+        c.yaw = Math.atan2(dx, dz);
+        if (d > 2.2) {
+          c.pos.x += (dx / d) * 9.2 * dt;
+          c.pos.z += (dz / d) * 9.2 * dt;
+        } else if (dealDamage && c.attackTimer <= 0) {
+          c.attackTimer = 0.65;
+          this.damageEnemy(target, 24, 5, c.pos, false);
+        }
+      }
+
+      // Light clone-to-clone separation so clones stay visibly fanned out
+      for (const other of clones) {
+        if (other === c) continue;
+        const sx = c.pos.x - other.pos.x;
+        const sz = c.pos.z - other.pos.z;
+        const sd = Math.hypot(sx, sz);
+        if (sd > 0.001 && sd < 2.2) {
+          const push = (2.2 - sd) * 3.5 * dt;
+          c.pos.x += (sx / sd) * push;
+          c.pos.z += (sz / sd) * push;
+        }
+      }
+
+      c.pos.y = getGroundHeightAt(c.pos.x, c.pos.z);
+      c.model.root.position.copy(c.pos);
+      c.model.root.rotation.y = c.yaw;
+      c.model.legL.rotation.x = Math.sin(this.clockTime * 14 + c.life) * 0.6;
+      c.model.legR.rotation.x = -c.model.legL.rotation.x;
     }
   }
 
@@ -2703,7 +2833,7 @@ export class PejuangEngine {
       this.partnerStealthTimer = 2.6;
       this.partnerBuffTimer = 2.6;
       this.partnerBuffColor = 0x7c3aed;
-      this.spawnShadowCloneFor(charDef, origin, this.partnerYaw, true);
+      this.spawnShadowCloneFor(charDef, origin, this.partnerYaw, true, this.partnerClones.length, Math.max(1, this.partnerClones.length + 1));
     } else if (el === 'raksasa') {
       this.partnerGiantScale = 1.62;
       this.partnerBuffTimer = 7.0;
@@ -2810,9 +2940,9 @@ export class PejuangEngine {
         this.partnerStealthTimer = 3.8;
         this.partnerBuffTimer = 8.0;
         this.partnerBuffColor = 0x7c3aed;
-        this.spawnShadowCloneFor(charDef, origin, this.partnerYaw, true);
-        this.spawnShadowCloneFor(charDef, origin, this.partnerYaw + 0.8, true);
-        this.spawnShadowCloneFor(charDef, origin, this.partnerYaw - 0.8, true);
+        this.spawnShadowCloneFor(charDef, origin, this.partnerYaw, true, 0, 3);
+        this.spawnShadowCloneFor(charDef, origin, this.partnerYaw, true, 1, 3);
+        this.spawnShadowCloneFor(charDef, origin, this.partnerYaw, true, 2, 3);
         this.spawnRing(origin, 0x7c3aed, 1.0, 20 * radMult, 0.8);
         this.spawnRing(origin, 0x1e1b4b, 0.8, 16 * radMult, 0.95);
         this.spawnParticles(origin, 0xa78bfa, 32, 15, 1.3);
@@ -3420,36 +3550,8 @@ export class PejuangEngine {
       (this.slashArc.material as THREE.MeshBasicMaterial).opacity = 0;
     }
 
-    // Update shadow clones
-    for (let i = this.clones.length - 1; i >= 0; i--) {
-      const c = this.clones[i];
-      c.life -= dt;
-      if (c.life <= 0) {
-        this.scene.remove(c.model.root);
-        this.clones.splice(i, 1);
-        continue;
-      }
-      c.attackTimer -= dt;
-      const target = this.findNearestUnlockedEnemy(24);
-      if (target) {
-        const dx = target.pos.x - c.pos.x;
-        const dz = target.pos.z - c.pos.z;
-        const d = Math.hypot(dx, dz);
-        c.yaw = Math.atan2(dx, dz);
-        if (d > 2.2) {
-          c.pos.x += (dx / d) * 8.6 * dt;
-          c.pos.z += (dz / d) * 8.6 * dt;
-        } else if (c.attackTimer <= 0) {
-          c.attackTimer = 0.65;
-          this.damageEnemy(target, 24, 5, c.pos, false);
-        }
-      }
-      c.pos.y = getGroundHeightAt(c.pos.x, c.pos.z);
-      c.model.root.position.copy(c.pos);
-      c.model.root.rotation.y = c.yaw;
-      c.model.legL.rotation.x = Math.sin(this.clockTime * 14) * 0.6;
-      c.model.legR.rotation.x = -c.model.legL.rotation.x;
-    }
+    // Update shadow clones (scattered across distinct enemies!)
+    this.updateShadowClones(this.clones, true, dt);
 
     this.updatePartner(dt);
     this.updateEnemies(dt);
@@ -3588,35 +3690,8 @@ export class PejuangEngine {
       this.partnerLabelSprite.position.set(this.partnerPos.x, this.partnerPos.y + yOffset, this.partnerPos.z);
     }
 
-    // Update partner's visual shadow clones (e.g. Karsa Bayangan!)
-    for (let i = this.partnerClones.length - 1; i >= 0; i--) {
-      const c = this.partnerClones[i];
-      c.life -= dt;
-      if (c.life <= 0) {
-        this.scene.remove(c.model.root);
-        this.disposeEnemyVisuals(c.model.root);
-        this.partnerClones.splice(i, 1);
-        continue;
-      }
-      const target = this.enemies.find(
-        (e) => e.postNumber <= this.currentPost && Math.hypot(e.pos.x - c.pos.x, e.pos.z - c.pos.z) < 26,
-      );
-      if (target) {
-        const dx = target.pos.x - c.pos.x;
-        const dz = target.pos.z - c.pos.z;
-        const d = Math.hypot(dx, dz);
-        c.yaw = Math.atan2(dx, dz);
-        if (d > 2.2) {
-          c.pos.x += (dx / d) * 8.6 * dt;
-          c.pos.z += (dz / d) * 8.6 * dt;
-        }
-      }
-      c.pos.y = getGroundHeightAt(c.pos.x, c.pos.z);
-      c.model.root.position.copy(c.pos);
-      c.model.root.rotation.y = c.yaw;
-      c.model.legL.rotation.x = Math.sin(this.clockTime * 14) * 0.6;
-      c.model.legR.rotation.x = -c.model.legL.rotation.x;
-    }
+    // Update partner's visual shadow clones (scattered across distinct enemies!)
+    this.updateShadowClones(this.partnerClones, false, dt);
 
     // Trigger FULL partner elemental VFX on discrete actionSeq bumps (damage is synced accurately via D:/K: packets!)
     if (st.actionSeq !== this.partnerLastActionSeq) {
