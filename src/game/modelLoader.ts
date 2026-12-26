@@ -121,12 +121,15 @@ export function disposeObject3D(
   root.traverse((obj) => {
     if (obj instanceof THREE.Mesh || obj instanceof THREE.InstancedMesh) {
       if (obj.geometry && !disposedGeometries.has(obj.geometry)) {
-        disposedGeometries.add(obj.geometry);
-        obj.geometry.dispose();
+        if (!(skipSharedTextures && obj.geometry.userData?.sharedCache === true)) {
+          disposedGeometries.add(obj.geometry);
+          obj.geometry.dispose();
+        }
       }
       const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
       for (const m of mats) {
         if (m && !disposedMaterials.has(m)) {
+          if (skipSharedTextures && m.userData?.sharedCache === true) continue;
           disposedMaterials.add(m);
           disposeMaterialAndTextures(m, skipSharedTextures, disposedTextures);
         }
@@ -134,8 +137,10 @@ export function disposeObject3D(
     } else if (obj instanceof THREE.Sprite) {
       const m = obj.material;
       if (m && !disposedMaterials.has(m)) {
-        disposedMaterials.add(m);
-        disposeMaterialAndTextures(m, skipSharedTextures, disposedTextures);
+        if (!(skipSharedTextures && m.userData?.sharedCache === true)) {
+          disposedMaterials.add(m);
+          disposeMaterialAndTextures(m, skipSharedTextures, disposedTextures);
+        }
       }
     }
   });
