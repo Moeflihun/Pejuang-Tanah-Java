@@ -62,6 +62,14 @@ import {
   setHeroWeaponTier,
   type ArticulatedFighter,
 } from './models';
+import type { ModelAssetKey } from './modelConfig';
+import {
+  clearLoadedModelCache,
+  disableShadowsOnObject,
+  disposeObject3D,
+  tryLoadExternalModel,
+  type LoadedModelHandle,
+} from './modelLoader';
 
 export interface EngineCallbacks {
   onHudUpdate: (snap: HudSnapshot) => void;
@@ -128,6 +136,7 @@ interface EnemyEntity {
   baseMaxHp?: number;
   baseDamage?: number;
   enragedLevel?: number;
+  externalModel?: LoadedModelHandle;
 }
 
 interface BossElementConfig {
@@ -373,6 +382,8 @@ export class PejuangEngine {
 
   // Player state
   private playerModel: ArticulatedFighter;
+  private playerExternalModel: LoadedModelHandle | null = null;
+  private partnerExternalModel: LoadedModelHandle | null = null;
   private weaponTier = 0;
   private pPos = new THREE.Vector3(0, 0, FIELD_SOUTH_Z - 6);
   private pVel = new THREE.Vector3();
@@ -543,7 +554,8 @@ export class PejuangEngine {
 
     this.isSoftwareGl = detectSoftwareGl();
     const isHemat = this.graphicsQuality === 'hemat';
-    const dprCap = isHemat ? 1 : this.graphicsQuality === 'seimbang' ? 1.5 : 2;
+    // Batasi pixel ratio maksimal 1.5 agar ringan di HP & laptop RAM 6 GB
+    const dprCap = isHemat ? 1 : 1.5;
     this.renderer = new THREE.WebGLRenderer({
       antialias: !this.isSoftwareGl && !isHemat,
       powerPreference: isHemat ? 'low-power' : 'high-performance',
@@ -554,9 +566,9 @@ export class PejuangEngine {
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.1;
     this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, dprCap));
-    this.renderer.shadowMap.enabled = !this.isSoftwareGl && !isHemat;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    this.maxAniso = isHemat ? 1 : Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
+    // Nonaktifkan shadow map real-time yang berat untuk menjaga FPS stabil
+    this.renderer.shadowMap.enabled = false;
+    this.maxAniso = isHemat ? 1 : Math.min(4, this.renderer.capabilities.getMaxAnisotropy());
 
     const w = container.clientWidth || window.innerWidth;
     const h = container.clientHeight || window.innerHeight;
@@ -587,9 +599,18 @@ export class PejuangEngine {
     this.pChakra = 90;
 
     this.playerModel = createHeroModel(character, this.weaponTier);
+    disableShadowsOnObject(this.playerModel.root);
     this.playerModel.root.position.copy(this.pPos);
     this.playerModel.root.rotation.y = this.pYaw;
     this.scene.add(this.playerModel.root);
+    this.attachExternalModelToFighter(
+      'pejuang',
+      this.playerModel,
+      (handle) => {
+        this.playerExternalModel = handle;
+      },
+      () => !this.disposed,
+    );
 
     const arcGeo = new THREE.RingGeometry(1.25, 2.75, 18, 1, -Math.PI * 0.45, Math.PI * 0.9);
     const arcMat = new THREE.MeshBasicMaterial({
@@ -818,6 +839,16 @@ export class PejuangEngine {
     if (postNumber === this.currentPost) {
       this.spawnParticles(pos, 0xc9bfa9, 5, 4, 0.85, 2);
     }
+
+    disableShadowsOnObject(entity.model.root);
+    this.attachExternalModelToFighter(
+      'prajurit_penjaga',
+      entity.model,
+      (handle) => {
+        entity.externalModel = handle;
+      },
+      () => !this.disposed && this.enemies.some((x) => x.id === entity.id),
+    );
   }
 
   private spawnPostRaja(postNumber: number): void {
@@ -951,6 +982,16 @@ export class PejuangEngine {
         this.remoteDamageDebt.delete(enemyId);
         this.damageEnemy(bossEntity, debt.dmg, debt.heavy ? 12 : 6, this.partnerPos, debt.heavy, { fromRemote: true });
       }
+
+      disableShadowsOnObject(bossEntity.model.root);
+      this.attachExternalModelToFighter(
+        'monster_legenda',
+        bossEntity.model,
+        (handle) => {
+          bossEntity.externalModel = handle;
+        },
+        () => !this.disposed && this.enemies.some((x) => x.id === bossEntity.id),
+      );
     }
   }
 
@@ -1060,6 +1101,16 @@ export class PejuangEngine {
         this.remoteDamageDebt.delete(enemyId);
         this.damageEnemy(beast, debt.dmg, debt.heavy ? 10 : 5, this.partnerPos, debt.heavy, { fromRemote: true });
       }
+
+      disableShadowsOnObject(beast.model.root);
+      this.attachExternalModelToFighter(
+        'monster_legenda',
+        beast.model,
+        (handle) => {
+          beast.externalModel = handle;
+        },
+        () => !this.disposed && this.enemies.some((x) => x.id === beast.id),
+      );
     }
   }
 
@@ -1390,11 +1441,12 @@ export class PejuangEngine {
   setGraphicsQuality(quality: GraphicsQuality): void {
     this.graphicsQuality = quality;
     const isHemat = quality === 'hemat';
-    const dprCap = isHemat ? 1 : quality === 'seimbang' ? 1.5 : 2;
+    // Batasi pixel ratio maksimal 1.5 demi performa stabil di HP & laptop RAM 6 GB
+    const dprCap = isHemat ? 1 : 1.5;
     this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, dprCap));
-    this.renderer.shadowMap.enabled = !this.isSoftwareGl && !isHemat;
+    this.renderer.shadowMap.enabled = false;
     if (this.env) {
-      this.env.keyLight.castShadow = !this.isSoftwareGl && !isHemat;
+      this.env.keyLight.castShadow = false;
     }
     this.handleResize();
     this.callbacks.onPrefsChange?.({ graphicsQuality: quality });
@@ -1445,6 +1497,10 @@ export class PejuangEngine {
   }
 
   private removePartnerModel(): void {
+    if (this.partnerExternalModel) {
+      this.partnerExternalModel.dispose();
+      this.partnerExternalModel = null;
+    }
     if (this.partnerModel) {
       this.scene.remove(this.partnerModel.root);
       this.disposeEnemyVisuals(this.partnerModel.root);
@@ -1497,6 +1553,7 @@ export class PejuangEngine {
     if (isFirst) {
       this.removePartnerModel();
       this.partnerModel = createHeroModel(charDef, this.partnerWeaponTier);
+      disableShadowsOnObject(this.partnerModel.root);
       this.partnerCharId = state.charId;
       this.partnerCharAccentHex = charDef.accentHex || '#7DD3FC';
       this.partnerPos.set(state.x, state.y, state.z);
@@ -1506,6 +1563,15 @@ export class PejuangEngine {
       this.partnerModel.root.position.copy(this.partnerPos);
       this.partnerModel.root.rotation.y = this.partnerYaw;
       this.scene.add(this.partnerModel.root);
+      const targetPartner = this.partnerModel;
+      this.attachExternalModelToFighter(
+        'pejuang',
+        targetPartner,
+        (handle) => {
+          this.partnerExternalModel = handle;
+        },
+        () => !this.disposed && this.partnerModel === targetPartner,
+      );
 
       const pArcGeo = new THREE.RingGeometry(1.25, 2.75, 18, 1, -Math.PI * 0.45, Math.PI * 0.9);
       const pArcMat = new THREE.MeshBasicMaterial({
@@ -1933,14 +1999,47 @@ export class PejuangEngine {
     }
   }
 
-  private disposeEnemyVisuals(root: THREE.Object3D): void {
-    root.traverse((obj) => {
-      if (obj instanceof THREE.Mesh) {
-        obj.geometry.dispose();
-        if (Array.isArray(obj.material)) obj.material.forEach((m) => m.dispose());
-        else obj.material.dispose();
+  private attachExternalModelToFighter(
+    assetKey: ModelAssetKey,
+    fighter: ArticulatedFighter,
+    onAttach: (handle: LoadedModelHandle) => void,
+    isStillActive: () => boolean,
+  ): void {
+    void tryLoadExternalModel(assetKey).then((handle) => {
+      if (!handle) return;
+      if (!isStillActive()) {
+        handle.dispose();
+        return;
       }
+      // Sembunyikan tubuh prosedural sambil mempertahankan aura, perisai, bayangan kontak, dan hitbox
+      const keepVisible = new Set<THREE.Object3D>([
+        fighter.auraRing,
+        fighter.shieldDome,
+        fighter.shadowPlane,
+      ]);
+      for (const child of fighter.root.children) {
+        if (!keepVisible.has(child)) {
+          child.visible = false;
+        }
+      }
+      fighter.root.add(handle.group);
+
+      // Kumpulkan mesh .GLB untuk efek hit-flash & transparansi stealth
+      const glbMeshes: THREE.Mesh[] = [];
+      handle.group.traverse((obj) => {
+        if (obj instanceof THREE.Mesh && obj.material instanceof THREE.MeshStandardMaterial) {
+          glbMeshes.push(obj);
+        }
+      });
+      if (glbMeshes.length > 0) {
+        fighter.hitMeshes = glbMeshes;
+      }
+      onAttach(handle);
     });
+  }
+
+  private disposeEnemyVisuals(root: THREE.Object3D): void {
+    disposeObject3D(root, { skipSharedTextures: true });
   }
 
   private killEnemy(e: EnemyEntity, fromRemote = false): void {
@@ -1974,6 +2073,8 @@ export class PejuangEngine {
       }
     }
 
+    e.externalModel?.dispose();
+    e.externalModel = undefined;
     this.scene.remove(e.model.root);
     this.disposeEnemyVisuals(e.model.root);
     if (e.telegraphRing) {
@@ -3294,6 +3395,11 @@ export class PejuangEngine {
       }
     }
 
+    // Update AnimationMixer untuk model 3D eksternal (.GLB) di lingkungan arena
+    for (let i = 0; i < this.env.externalHandles.length; i++) {
+      this.env.externalHandles[i].update(dt);
+    }
+
     const envFocus = this.getActiveFocusPos();
     const envGy = getGroundHeightAt(envFocus.x, envFocus.z);
     this.env.skyDome.position.set(envFocus.x, envGy, envFocus.z);
@@ -3514,6 +3620,10 @@ export class PejuangEngine {
         child.rotation.z += dt * 3.2;
       }
     }
+    if (this.playerExternalModel) {
+      this.playerExternalModel.setAnimationState(hSpeed > 0.6 ? 'walk' : 'idle');
+      this.playerExternalModel.update(dt);
+    }
     this.playerModel.sash.rotation.x = 0.2 + Math.min(0.8, hSpeed * 0.06) + Math.sin(this.clockTime * 11) * 0.12;
     this.playerModel.body.position.y =
       0.95 + (this.grounded ? Math.abs(Math.sin(this.clockTime * 13)) * Math.min(1, hSpeed / 6) * 0.08 : 0);
@@ -3653,6 +3763,10 @@ export class PejuangEngine {
       if (child.userData.weaponOrbit) {
         child.rotation.z += dt * 3.2;
       }
+    }
+    if (this.partnerExternalModel) {
+      this.partnerExternalModel.setAnimationState(hSpeed > 0.6 || st.action === 'run' ? 'walk' : 'idle');
+      this.partnerExternalModel.update(dt);
     }
     model.sash.rotation.x = 0.2 + Math.min(0.75, hSpeed * 0.05) + Math.sin(this.clockTime * 11) * 0.1;
 
@@ -4023,6 +4137,11 @@ export class PejuangEngine {
         if (e.state !== 'windup') e.model.armR.rotation.x = -walk * 0.45;
       }
 
+      if (e.externalModel) {
+        e.externalModel.setAnimationState(spd > 0.4 ? 'walk' : 'idle');
+        e.externalModel.update(dt);
+      }
+
       const buffActive = isBoss && (e.buffTimer ?? 0) > 0;
       const buffPulse = buffActive ? 0.22 + Math.sin(this.clockTime * 10 + e.id) * 0.14 : 0;
       const enragedLevel = !isBoss ? (e.enragedLevel ?? 0) : 0;
@@ -4341,10 +4460,19 @@ export class PejuangEngine {
     this.renderer.domElement.removeEventListener('webglcontextrestored', this.handleContextRestored);
     this.weather?.dispose(this.scene);
     this.env?.dispose();
-    this.enemies.forEach((e) => this.disposeEnemyVisuals(e.model.root));
+    this.enemies.forEach((e) => {
+      e.externalModel?.dispose();
+      e.externalModel = undefined;
+      this.disposeEnemyVisuals(e.model.root);
+    });
+    this.enemies = [];
     this.partnerState = null;
     this.partnerLastSeenMs = 0;
     this.removePartnerModel();
+    if (this.playerExternalModel) {
+      this.playerExternalModel.dispose();
+      this.playerExternalModel = null;
+    }
     this.disposeEnemyVisuals(this.playerModel.root);
     this.bossShotMat.dispose();
     this.miniBossShotMat.dispose();
@@ -4354,6 +4482,7 @@ export class PejuangEngine {
     this.bossShotGeo.dispose();
     this.pillarGeo.dispose();
     this.scene.environment?.dispose();
+    clearLoadedModelCache();
     this.renderer.dispose();
     this.container.innerHTML = '';
   }

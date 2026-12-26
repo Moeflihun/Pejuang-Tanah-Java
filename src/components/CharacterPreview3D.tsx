@@ -3,6 +3,12 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import type { CharacterDefinition } from '../types/game';
 import { createHeroModel, type ArticulatedFighter } from '../game/models';
+import {
+  disableShadowsOnObject,
+  disposeObject3D,
+  tryLoadExternalModel,
+  type LoadedModelHandle,
+} from '../game/modelLoader';
 
 function isSoftwareWebGL(): boolean {
   try {
@@ -28,6 +34,7 @@ export function CharacterPreview3D({ character, weaponTier = 0, className = '' }
   const mountRef = useRef<HTMLDivElement>(null);
   const heroGroupRef = useRef<THREE.Group | null>(null);
   const heroModelRef = useRef<ArticulatedFighter | null>(null);
+  const externalHandleRef = useRef<LoadedModelHandle | null>(null);
   const ringMatRef = useRef<THREE.MeshBasicMaterial | null>(null);
   const sceneRef = useRef<THREE.Scene | null>(null);
   const charRef = useRef<CharacterDefinition>(character);
@@ -48,7 +55,8 @@ export function CharacterPreview3D({ character, weaponTier = 0, className = '' }
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.15;
-    renderer.setPixelRatio(software ? 1 : Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setPixelRatio(software ? 1 : Math.min(window.devicePixelRatio || 1, 1.5));
+    renderer.shadowMap.enabled = false;
     const w = container.clientWidth || 320;
     const h = container.clientHeight || 300;
     renderer.setSize(w, h);
@@ -66,14 +74,12 @@ export function CharacterPreview3D({ character, weaponTier = 0, className = '' }
     camera.position.set(0, 1.85, 5.4);
     camera.lookAt(0, 1.12, 0);
 
-    const hemi = new THREE.HemisphereLight(0xf7ead0, 0x261a14, 1.0);
+    const hemi = new THREE.HemisphereLight(0xf7ead0, 0x261a14, 1.25);
     scene.add(hemi);
-    const key = new THREE.DirectionalLight(0xffcf88, 2.2);
+    const key = new THREE.DirectionalLight(0xffcf88, 2.35);
     key.position.set(4, 6, 4);
+    key.castShadow = false;
     scene.add(key);
-    const rim = new THREE.DirectionalLight(0xd4a243, 1.1);
-    rim.position.set(-4, 4, -4);
-    scene.add(rim);
 
     // Ornate Nusantara pedestal
     const ped = new THREE.Mesh(
@@ -96,6 +102,7 @@ export function CharacterPreview3D({ character, weaponTier = 0, className = '' }
     scene.add(pedRing);
 
     const initial = createHeroModel(charRef.current, weaponTierRef.current);
+    disableShadowsOnObject(initial.root);
     heroGroupRef.current = initial.root;
     heroModelRef.current = initial;
     scene.add(initial.root);
@@ -129,16 +136,7 @@ export function CharacterPreview3D({ character, weaponTier = 0, className = '' }
     };
 
     const disposeGroup = (obj: THREE.Object3D) => {
-      obj.traverse((child) => {
-        if (child instanceof THREE.Mesh) {
-          child.geometry.dispose();
-          if (Array.isArray(child.material)) {
-            child.material.forEach((m) => m.dispose());
-          } else {
-            child.material.dispose();
-          }
-        }
-      });
+      disposeObject3D(obj, { skipSharedTextures: true });
     };
 
     let contextLost = false;
@@ -161,6 +159,9 @@ export function CharacterPreview3D({ character, weaponTier = 0, className = '' }
         angle += dt * 0.68;
         if (heroGroupRef.current) {
           heroGroupRef.current.rotation.y = angle;
+        }
+        if (externalHandleRef.current) {
+          externalHandleRef.current.update(dt);
         }
         if (heroModelRef.current) {
           for (const child of heroModelRef.current.weaponPivot.children) {
@@ -201,6 +202,8 @@ export function CharacterPreview3D({ character, weaponTier = 0, className = '' }
       window.removeEventListener('resize', updateCameraSize);
       renderer.domElement.removeEventListener('webglcontextlost', onLost);
       renderer.domElement.removeEventListener('webglcontextrestored', onRestored);
+      externalHandleRef.current?.dispose();
+      externalHandleRef.current = null;
       if (heroGroupRef.current) disposeGroup(heroGroupRef.current);
       disposeGroup(ped);
       disposeGroup(pedRing);
@@ -213,23 +216,49 @@ export function CharacterPreview3D({ character, weaponTier = 0, className = '' }
   useEffect(() => {
     const scene = sceneRef.current;
     if (!scene) return;
+    let cancelled = false;
+
+    if (externalHandleRef.current) {
+      externalHandleRef.current.dispose();
+      externalHandleRef.current = null;
+    }
     if (heroGroupRef.current) {
       scene.remove(heroGroupRef.current);
-      heroGroupRef.current.traverse((child) => {
-        if (child instanceof THREE.Mesh) {
-          child.geometry.dispose();
-          if (Array.isArray(child.material)) child.material.forEach((m) => m.dispose());
-          else child.material.dispose();
-        }
-      });
+      disposeObject3D(heroGroupRef.current, { skipSharedTextures: true });
     }
     const rebuilt = createHeroModel(character, weaponTier);
+    disableShadowsOnObject(rebuilt.root);
     heroGroupRef.current = rebuilt.root;
     heroModelRef.current = rebuilt;
     scene.add(rebuilt.root);
     if (ringMatRef.current) {
       ringMatRef.current.color.setHex(character.colorAccent);
     }
+
+    // Jika /models/pejuang.glb tersedia, tampilkan model Tripo3D otomatis beserta animasinya
+    void tryLoadExternalModel('pejuang').then((handle) => {
+      if (!handle) return;
+      if (cancelled || heroGroupRef.current !== rebuilt.root) {
+        handle.dispose();
+        return;
+      }
+      const keepVisible = new Set<THREE.Object3D>([
+        rebuilt.auraRing,
+        rebuilt.shieldDome,
+        rebuilt.shadowPlane,
+      ]);
+      for (const child of rebuilt.root.children) {
+        if (!keepVisible.has(child)) {
+          child.visible = false;
+        }
+      }
+      rebuilt.root.add(handle.group);
+      externalHandleRef.current = handle;
+    });
+
+    return () => {
+      cancelled = true;
+    };
   }, [character, weaponTier]);
 
   return <div ref={mountRef} className={`w-full h-full ${className}`} />;

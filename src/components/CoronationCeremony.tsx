@@ -74,7 +74,8 @@ export function CoronationCeremony({ onClose }: CoronationCeremonyProps) {
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.2;
-    renderer.setPixelRatio(software ? 1 : Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setPixelRatio(software ? 1 : Math.min(window.devicePixelRatio || 1, 1.5));
+    renderer.shadowMap.enabled = false;
 
     const w = container.clientWidth || window.innerWidth;
     const h = container.clientHeight || window.innerHeight;
@@ -94,17 +95,12 @@ export function CoronationCeremony({ onClose }: CoronationCeremonyProps) {
     camera.position.set(0, 3.2, 8.8);
     camera.lookAt(0, 2.0, 0);
 
-    const hemi = new THREE.HemisphereLight(0xffe7b8, 0x2a140d, 1.15);
+    const hemi = new THREE.HemisphereLight(0xffe7b8, 0x2a140d, 1.35);
     scene.add(hemi);
-    const keyLight = new THREE.DirectionalLight(0xffcf70, 2.8);
+    const keyLight = new THREE.DirectionalLight(0xffcf70, 2.9);
     keyLight.position.set(4.5, 9, 6);
+    keyLight.castShadow = false;
     scene.add(keyLight);
-    const rimLight = new THREE.DirectionalLight(0xd9383a, 1.35);
-    rimLight.position.set(-5, 5, -4);
-    scene.add(rimLight);
-    const crownSpot = new THREE.PointLight(0xffdf7a, 4.2, 16, 1.4);
-    crownSpot.position.set(0, 4.8, 1.4);
-    scene.add(crownSpot);
 
     const goldMat = new THREE.MeshStandardMaterial({
       color: 0xf4c752,

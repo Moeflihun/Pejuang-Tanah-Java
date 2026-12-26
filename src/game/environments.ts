@@ -2,6 +2,12 @@ import * as THREE from 'three';
 import type { BiomeId, MissionPathId, WeatherKind } from '../types/game';
 import { BIOMES } from '../data/characters';
 import { createArenaRingTexture, createSkyDomeTexture } from './textures';
+import {
+  disableShadowsOnObject,
+  disposeObject3D,
+  tryLoadExternalModel,
+  type LoadedModelHandle,
+} from './modelLoader';
 
 export const POST_COUNT = 10;
 export const POST_SPACING = 38;
@@ -742,7 +748,6 @@ export interface BuiltEnvironment {
   skyMat: THREE.MeshBasicMaterial;
   keyLight: THREE.DirectionalLight;
   hemiLight: THREE.HemisphereLight;
-  rimLight: THREE.DirectionalLight;
   flameMeshes: THREE.Mesh[];
   gates: CheckpointGate[];
   swayingTrees: SwayingTree[];
@@ -750,6 +755,7 @@ export interface BuiltEnvironment {
   clouds: THREE.Group[];
   flowingWaters: FlowingWater[];
   foamStrips: WaterFoamStrip[];
+  externalHandles: LoadedModelHandle[];
   dispose: () => void;
 }
 
@@ -1352,6 +1358,9 @@ export function buildArenaEnvironment(
   const clouds: THREE.Group[] = [];
   const flowingWaters: FlowingWater[] = [];
   const foamStrips: WaterFoamStrip[] = [];
+  const boulderGroups: Array<{ group: THREE.Group; radius: number }> = [];
+  const externalHandles: LoadedModelHandle[] = [];
+  let envDisposed = false;
 
   scene.background = new THREE.Color(initialZone.fogColor);
   scene.fog = new THREE.FogExp2(initialZone.fogColor, initialZone.fogDensity);
@@ -1363,29 +1372,15 @@ export function buildArenaEnvironment(
   skyDome.position.set(0, 0, -40);
   group.add(skyDome);
 
-  // Lighting rig
-  const hemiLight = new THREE.HemisphereLight(initialZone.hemiSky, initialZone.hemiGround, 1.05);
+  // Pencahayaan hemat GPU: 1 HemisphereLight + 1 DirectionalLight tanpa shadow map real-time
+  const hemiLight = new THREE.HemisphereLight(initialZone.hemiSky, initialZone.hemiGround, 1.25);
   group.add(hemiLight);
 
   const keyLight = new THREE.DirectionalLight(initialZone.sunColor, initialZone.sunIntensity);
   keyLight.position.set(32, 46, 22);
-  keyLight.castShadow = !isSoftwareGl;
-  keyLight.shadow.mapSize.width = 1024;
-  keyLight.shadow.mapSize.height = 1024;
-  keyLight.shadow.camera.left = -48;
-  keyLight.shadow.camera.right = 48;
-  keyLight.shadow.camera.top = 48;
-  keyLight.shadow.camera.bottom = -48;
-  keyLight.shadow.camera.near = 5;
-  keyLight.shadow.camera.far = 140;
-  keyLight.shadow.bias = -0.0005;
-  keyLight.shadow.normalBias = 0.03;
+  keyLight.castShadow = false;
   group.add(keyLight);
   group.add(keyLight.target);
-
-  const rimLight = new THREE.DirectionalLight(0xffb870, 0.6);
-  rimLight.position.set(-24, 18, -36);
-  group.add(rimLight);
 
   // Crisp Minecraft-style pixelated procedural block textures
   const grassTex = createVoxelBlockTexture('#4d7a38', '#609446', '#3e662d', 'grass');
@@ -1563,8 +1558,8 @@ export function buildArenaEnvironment(
   const blockCount = 340;
   const blockGeo = new THREE.BoxGeometry(1, 1, 1);
   const voxelCliffs = new THREE.InstancedMesh(blockGeo, new THREE.MeshStandardMaterial({ roughness: 0.92 }), blockCount);
-  voxelCliffs.castShadow = !isSoftwareGl;
-  voxelCliffs.receiveShadow = true;
+  voxelCliffs.castShadow = false;
+  voxelCliffs.receiveShadow = false;
   const vCol = new THREE.Color();
 
   for (let i = 0; i < blockCount; i++) {
@@ -1843,6 +1838,7 @@ export function buildArenaEnvironment(
     const by = getTerrainSurfaceHeightAt(b.x, b.z);
     cluster.position.set(b.x, by - 0.12, b.z);
     group.add(cluster);
+    boulderGroups.push({ group: cluster, radius: b.radius });
   }
 
   // 10) Swaying Minecraft Trees lining Valley, Village, Mountain, Oasis & Palace Gardens
@@ -2017,7 +2013,168 @@ export function buildArenaEnvironment(
     clouds.push(cg);
   }
 
+  // Pastikan semua mesh bawaan juga menonaktifkan real-time shadow agar ringan di HP/laptop 6 GB RAM
+  disableShadowsOnObject(group);
   scene.add(group);
+
+  // Pemuatan non-blocking aset .GLB eksternal (Tripo3D) jika tersedia di folder public/models/.
+  // Jika belum ada atau gagal dimuat, objek geometris Three.js bawaan di atas tetap dipakai tanpa crash.
+  void (async () => {
+    const isStale = () => envDisposed;
+    const swapGroupContent = (target: THREE.Group, replacement: THREE.Object3D) => {
+      for (const child of [...target.children]) {
+        target.remove(child);
+        disposeObject3D(child, { skipSharedTextures: true });
+      }
+      target.add(replacement);
+    };
+
+    // 1) Pusat Hub Misi: /models/monumen_hub.glb
+    const hubProbe = await tryLoadExternalModel('monumen_hub');
+    if (hubProbe) {
+      if (isStale()) {
+        hubProbe.dispose();
+      } else {
+        swapGroupContent(terrace, hubProbe.group);
+        externalHandles.push(hubProbe);
+      }
+    }
+
+    // 2) Jalur Penjelajah Alam Liar (juga dipakai bila tersedia): pohon_hutan.glb & batu_alam.glb
+    if (swayingTrees.length > 0) {
+      const firstTree = await tryLoadExternalModel('pohon_hutan');
+      if (firstTree) {
+        if (isStale()) {
+          firstTree.dispose();
+        } else {
+          // Batasi pemakaian instance GLB pada pohon agar ringan di RAM 6 GB
+          const maxGlbTrees = Math.min(swayingTrees.length, isSoftwareGl ? 12 : 28);
+          for (let i = 0; i < maxGlbTrees; i++) {
+            const handle = i === 0 ? firstTree : await tryLoadExternalModel('pohon_hutan');
+            if (!handle) break;
+            if (isStale()) {
+              handle.dispose();
+              return;
+            }
+            swapGroupContent(swayingTrees[i].group, handle.group);
+            externalHandles.push(handle);
+          }
+        }
+      }
+    }
+
+    if (boulderGroups.length > 0) {
+      const firstRock = await tryLoadExternalModel('batu_alam');
+      if (firstRock) {
+        if (isStale()) {
+          firstRock.dispose();
+        } else {
+          const maxGlbRocks = Math.min(boulderGroups.length, isSoftwareGl ? 8 : 20);
+          for (let i = 0; i < maxGlbRocks; i++) {
+            const scaleFactor = Math.max(0.65, boulderGroups[i].radius * 0.55);
+            const handle =
+              i === 0
+                ? firstRock
+                : await tryLoadExternalModel('batu_alam', { scale: scaleFactor });
+            if (!handle) break;
+            if (isStale()) {
+              handle.dispose();
+              return;
+            }
+            if (i === 0) handle.group.scale.setScalar(scaleFactor);
+            swapGroupContent(boulderGroups[i].group, handle.group);
+            externalHandles.push(handle);
+          }
+        }
+      }
+    }
+
+    // 3) Jalur Pemecah Teka-Teki Kuno: candi_kuno.glb & prasasti.glb
+    if (activePathId === 'teka_teki') {
+      const candiPosts = [3, 6, 9];
+      for (const p of candiPosts) {
+        if (isStale()) return;
+        const candiHandle = await tryLoadExternalModel('candi_kuno');
+        if (!candiHandle) break;
+        if (isStale()) {
+          candiHandle.dispose();
+          return;
+        }
+        const cz = getPostCenterZ(p);
+        const cx = getPathCenterX(cz);
+        const hw = getPathHalfWidth(cz);
+        const side = p % 2 === 0 ? 1 : -1;
+        const x = cx + side * (hw + 7.5);
+        candiHandle.group.position.set(x, getTerrainSurfaceHeightAt(x, cz), cz);
+        candiHandle.group.rotation.y = side === -1 ? Math.PI * 0.5 : -Math.PI * 0.5;
+        group.add(candiHandle.group);
+        externalHandles.push(candiHandle);
+      }
+
+      const prasastiPosts = [1, 4, 7, 10];
+      for (const p of prasastiPosts) {
+        if (isStale()) return;
+        const prHandle = await tryLoadExternalModel('prasasti');
+        if (!prHandle) break;
+        if (isStale()) {
+          prHandle.dispose();
+          return;
+        }
+        const cz = getPostCenterZ(p) + 4;
+        const cx = getPathCenterX(cz);
+        const hw = getPathHalfWidth(cz);
+        const side = p % 2 === 0 ? -1 : 1;
+        const x = cx + side * (hw + 3.2);
+        prHandle.group.position.set(x, getTerrainSurfaceHeightAt(x, cz), cz);
+        prHandle.group.rotation.y = side === -1 ? Math.PI * 0.35 : -Math.PI * 0.35;
+        group.add(prHandle.group);
+        externalHandles.push(prHandle);
+      }
+    }
+
+    // 4) Jalur Diplomasi & Aliansi: pendopo_aliansi.glb & tokoh_aliansi.glb
+    if (activePathId === 'diplomasi') {
+      const pendopoPosts = [2, 5, 8];
+      for (const p of pendopoPosts) {
+        if (isStale()) return;
+        const pdHandle = await tryLoadExternalModel('pendopo_aliansi');
+        if (!pdHandle) break;
+        if (isStale()) {
+          pdHandle.dispose();
+          return;
+        }
+        const cz = getPostCenterZ(p);
+        const cx = getPathCenterX(cz);
+        const hw = getPathHalfWidth(cz);
+        const side = p % 2 === 0 ? -1 : 1;
+        const x = cx + side * (hw + 7.2);
+        pdHandle.group.position.set(x, getTerrainSurfaceHeightAt(x, cz), cz);
+        pdHandle.group.rotation.y = side === -1 ? Math.PI * 0.5 : -Math.PI * 0.5;
+        group.add(pdHandle.group);
+        externalHandles.push(pdHandle);
+      }
+
+      const tokohPosts = [1, 4, 7, 9];
+      for (const p of tokohPosts) {
+        if (isStale()) return;
+        const tkHandle = await tryLoadExternalModel('tokoh_aliansi');
+        if (!tkHandle) break;
+        if (isStale()) {
+          tkHandle.dispose();
+          return;
+        }
+        const cz = getPostCenterZ(p) + 2;
+        const cx = getPathCenterX(cz);
+        const hw = getPathHalfWidth(cz);
+        const side = p % 2 === 0 ? 1 : -1;
+        const x = cx + side * (hw + 3.0);
+        tkHandle.group.position.set(x, getTerrainSurfaceHeightAt(x, cz), cz);
+        tkHandle.group.rotation.y = side === -1 ? Math.PI * 0.5 : -Math.PI * 0.5;
+        group.add(tkHandle.group);
+        externalHandles.push(tkHandle);
+      }
+    }
+  })();
 
   return {
     group,
@@ -2025,7 +2182,6 @@ export function buildArenaEnvironment(
     skyMat,
     keyLight,
     hemiLight,
-    rimLight,
     flameMeshes,
     gates,
     swayingTrees,
@@ -2033,23 +2189,20 @@ export function buildArenaEnvironment(
     clouds,
     flowingWaters,
     foamStrips,
+    externalHandles,
     dispose: () => {
+      envDisposed = true;
+      for (const handle of externalHandles) {
+        handle.dispose();
+      }
+      externalHandles.length = 0;
       scene.remove(group);
       grassTex.dispose();
       cobbleTex.dispose();
       bridgePlanks.dispose();
       barrierTex.dispose();
       flowingWaters.forEach((fw) => fw.tex.dispose());
-      group.traverse((obj) => {
-        if (obj instanceof THREE.Mesh || obj instanceof THREE.InstancedMesh) {
-          obj.geometry.dispose();
-          if (Array.isArray(obj.material)) {
-            obj.material.forEach((m) => m.dispose());
-          } else {
-            obj.material.dispose();
-          }
-        }
-      });
+      disposeObject3D(group, { skipSharedTextures: true });
     },
   };
 }

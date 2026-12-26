@@ -37,6 +37,7 @@ interface SpeechRecognitionLike {
   lang: string;
   continuous: boolean;
   interimResults: boolean;
+  maxAlternatives?: number;
   onresult: ((ev: SpeechRecognitionEventLike) => void) | null;
   onerror: ((ev: { error?: string }) => void) | null;
   onend: (() => void) | null;
@@ -59,40 +60,222 @@ function getSpeechCtor(): SpeechRecognitionCtor | null {
 function normalizeWord(raw: string): string {
   return raw
     .toLowerCase()
+    .replace(/['’`-]/g, '')
     .replace(/[^a-z0-9]/g, '')
     .trim();
+}
+
+/**
+ * Normalisasi fonetik ringan Bahasa Indonesia untuk menyamakan variasi
+ * transkripsi SpeechRecognition (mis. ridha/rida/ridho, allah/alloh,
+ * sedekah/shodaqoh, pun/pon/punn, ia/iya/ya).
+ */
+function phoneticFold(word: string): string {
+  return word
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, '')
+    .replace(/sh|sy|ts/g, 's')
+    .replace(/dh/g, 'd')
+    .replace(/th/g, 't')
+    .replace(/kh/g, 'k')
+    .replace(/dz/g, 'z')
+    .replace(/ph/g, 'f')
+    .replace(/q/g, 'k')
+    .replace(/v/g, 'f')
+    .replace(/oe/g, 'u')
+    .replace(/dj/g, 'j')
+    .replace(/tj/g, 'c')
+    .replace(/([a-z])\1+/g, '$1');
+}
+
+/**
+ * Padanan kata yang sangat sering tertukar oleh pengenalan suara Bahasa Indonesia.
+ */
+const WORD_ALIASES: Record<string, string[]> = {
+  ia: ['iya', 'ya', 'yah', 'iah', 'iaa', 'iyaa', 'eea', 'eya', 'ea', 'iy', 'iha', 'dia', 'dya', 'diya'],
+  dia: ['ia', 'iya', 'ya', 'dya', 'diya', 'diah', 'yah'],
+  pun: ['pon', 'pum', 'punn', 'puhn', 'puh', 'fun', 'bun', 'phon'],
+  apa: ['apah', 'ap'],
+  apapun: ['apapon', 'apafun', 'apabun', 'apapum', 'apapuh'],
+  meskipun: ['meskipon', 'maskipun', 'meskipum', 'meskifun'],
+  walaupun: ['walopun', 'walowpun', 'walaupum', 'walaupon', 'walaufun'],
+  allah: ['alloh', 'aloh', 'alah', 'ala'],
+  ridha: ['rida', 'ridho', 'rido', 'ridoh', 'riza', 'ridh'],
+  sedekah: ['shodaqoh', 'sodakoh', 'sedekoh', 'sodako', 'sodeqah', 'sodaqoh'],
+  nikmat: ['nimat', 'nikmad', 'niqmat', 'nekmat'],
+  niscaya: ['niscahya', 'miscaya', 'nisaya', 'niskaya'],
+  saudaramu: ['sodaramu'],
+  saudaranya: ['sodaranya'],
+  bersyukur: ['bersukur', 'sukur'],
+  kalian: ['kalyan', 'kalia'],
+  atau: ['ato', 'atao'],
+  selalu: ['slalu'],
+  jujur: ['jujr'],
+  dan: ['dn'],
+  di: ['d'],
+  ke: ['k'],
+  yang: ['yg'],
+  dengan: ['dgn'],
+  dari: ['dri'],
+};
+
+function getWordCandidates(word: string): Set<string> {
+  const set = new Set<string>();
+  const norm = normalizeWord(word);
+  if (!norm) return set;
+  set.add(norm);
+  const folded = phoneticFold(norm);
+  if (folded) set.add(folded);
+  const aliases = WORD_ALIASES[norm];
+  if (aliases) {
+    for (const a of aliases) {
+      set.add(a);
+      const af = phoneticFold(a);
+      if (af) set.add(af);
+    }
+  }
+  return set;
+}
+
+function editDistanceWithin(a: string, b: string, maxDiff: number): boolean {
+  if (Math.abs(a.length - b.length) > maxDiff) return false;
+  let i = 0;
+  let j = 0;
+  let diff = 0;
+  while (i < a.length && j < b.length) {
+    if (a[i] === b[j]) {
+      i++;
+      j++;
+    } else {
+      diff++;
+      if (diff > maxDiff) return false;
+      if (a.length > b.length) i++;
+      else if (b.length > a.length) j++;
+      else {
+        i++;
+        j++;
+      }
+    }
+  }
+  diff += a.length - i + (b.length - j);
+  return diff <= maxDiff;
 }
 
 function isWordMatch(target: string, spoken: string): boolean {
   if (!target || !spoken) return false;
   if (target === spoken) return true;
+
+  const tAliases = WORD_ALIASES[target];
+  if (tAliases && tAliases.includes(spoken)) return true;
+
+  const tFold = phoneticFold(target);
+  const sFold = phoneticFold(spoken);
+  if (tFold && sFold && tFold === sFold) return true;
+
+  // Toleransi fonetik untuk kata pendek 3 huruf "pun" (mis. pon, pum, fun, bun)
+  if (target === 'pun' && spoken.length === 3 && /^[pbf][uo][nmp]$/.test(spoken)) {
+    return true;
+  }
+
   if (target.length >= 4 && spoken.length >= 4) {
     if (spoken.includes(target) || target.includes(spoken)) return true;
     const maxDiff = target.length >= 7 ? 2 : 1;
-    let i = 0;
-    let j = 0;
-    let diff = 0;
-    if (Math.abs(target.length - spoken.length) <= maxDiff) {
-      while (i < target.length && j < spoken.length) {
-        if (target[i] === spoken[j]) {
-          i++;
-          j++;
-        } else {
-          diff++;
-          if (diff > maxDiff) return false;
-          if (target.length > spoken.length) i++;
-          else if (spoken.length > target.length) j++;
-          else {
-            i++;
-            j++;
-          }
-        }
-      }
-      diff += target.length - i + (spoken.length - j);
-      return diff <= maxDiff;
+    if (editDistanceWithin(target, spoken, maxDiff)) return true;
+    if (tFold.length >= 4 && sFold.length >= 4 && editDistanceWithin(tFold, sFold, maxDiff)) {
+      return true;
     }
   }
   return false;
+}
+
+/**
+ * Mencocokkan token ucapan pemain (termasuk variasi alternatif & kata yang menyatu/terpisah)
+ * ke daftar indeks kata pada teks hadis.
+ */
+function matchTokensIntoSet(
+  normWords: string[],
+  tokens: string[],
+  matched: Set<number>,
+): Set<number> {
+  if (tokens.length === 0 || normWords.length === 0) return matched;
+  const next = new Set(matched);
+
+  for (let k = 0; k < tokens.length; k++) {
+    const sp = tokens[k];
+    if (!sp) continue;
+
+    // 1) Cocokkan satu token ucapan ke satu kata target
+    for (let i = 0; i < normWords.length; i++) {
+      if (next.has(i)) continue;
+      if (isWordMatch(normWords[i], sp)) {
+        next.add(i);
+      }
+    }
+
+    // 2) Cocokkan dua token ucapan yang terpisah (mis. "barang siapa", "sekali kali", "terus menerus")
+    if (k + 1 < tokens.length && tokens[k + 1]) {
+      const spPair = `${sp}${tokens[k + 1]}`;
+      for (let i = 0; i < normWords.length; i++) {
+        if (next.has(i)) continue;
+        if (isWordMatch(normWords[i], spPair)) {
+          next.add(i);
+        }
+      }
+    }
+
+    // 3) Cocokkan satu token ucapan yang menyatu (mis. "apapun", "dihadapan", "diantara", "kesurga", "yangiya")
+    if (sp.length >= 4) {
+      for (let i = 0; i < normWords.length - 1; i++) {
+        if (next.has(i) && next.has(i + 1)) continue;
+        const w1 = normWords[i];
+        const w2 = normWords[i + 1];
+        const pair = `${w1}${w2}`;
+
+        let pairMatched = isWordMatch(pair, sp);
+        if (!pairMatched && (WORD_ALIASES[w1] || WORD_ALIASES[w2])) {
+          const c1 = getWordCandidates(w1);
+          const c2 = getWordCandidates(w2);
+          outer: for (const a of c1) {
+            for (const b of c2) {
+              if (sp === `${a}${b}` || phoneticFold(sp) === phoneticFold(`${a}${b}`)) {
+                pairMatched = true;
+                break outer;
+              }
+            }
+          }
+        }
+        if (pairMatched) {
+          next.add(i);
+          next.add(i + 1);
+          continue;
+        }
+
+        // Khusus gabungan 3 kata seperti "sekecilapapun"
+        if (sp.length >= 7 && i + 2 < normWords.length) {
+          const triple = `${w1}${w2}${normWords[i + 2]}`;
+          if (isWordMatch(triple, sp)) {
+            next.add(i);
+            next.add(i + 1);
+            next.add(i + 2);
+          }
+        }
+      }
+    }
+
+    // 4) Fallback khusus kata "pun" bila menempel di akhir kata sebelumnya (mis. "...apapun", "...sekecilpun")
+    for (let i = 0; i < normWords.length; i++) {
+      if (next.has(i)) continue;
+      if (normWords[i] === 'pun' && sp.length >= 4 && /(pun|pon|pum|fun|bun)$/.test(sp)) {
+        const prevWord = i > 0 ? normWords[i - 1] : '';
+        if (prevWord && sp.startsWith(prevWord.slice(0, Math.max(2, prevWord.length - 1)))) {
+          next.add(i - 1);
+          next.add(i);
+        }
+      }
+    }
+  }
+
+  return next;
 }
 
 export function HadithGateModal({
@@ -183,16 +366,19 @@ export function HadithGateModal({
   );
 
   const evaluateTranscript = useCallback(
-    (fullText: string) => {
-      const spokenTokens = fullText.split(/\s+/).map(normalizeWord).filter(Boolean);
-      const next = new Set(matchedRef.current);
-      for (const sp of spokenTokens) {
-        for (let i = 0; i < normWords.length; i++) {
-          if (next.has(i)) continue;
-          if (isWordMatch(normWords[i], sp)) {
-            next.add(i);
-          }
-        }
+    (fullText: string, extraChunks: string[] = []) => {
+      let next = matchTokensIntoSet(
+        normWords,
+        fullText.split(/\s+/).map(normalizeWord).filter(Boolean),
+        matchedRef.current,
+      );
+      for (const alt of extraChunks) {
+        if (!alt) continue;
+        next = matchTokensIntoSet(
+          normWords,
+          alt.split(/\s+/).map(normalizeWord).filter(Boolean),
+          next,
+        );
       }
       matchedRef.current = next;
       setMatchedIndices(next);
@@ -251,22 +437,30 @@ export function HadithGateModal({
       rec.lang = 'id-ID';
       rec.continuous = true;
       rec.interimResults = true;
+      rec.maxAlternatives = 5;
       shouldKeepListeningRef.current = true;
 
       rec.onresult = (ev) => {
         if (recSessionIdRef.current !== sessionId) return;
         let interim = '';
+        const altChunks: string[] = [];
         for (let i = ev.resultIndex; i < ev.results.length; i++) {
-          const chunk = ev.results[i][0]?.transcript ?? '';
-          if (ev.results[i].isFinal) {
-            committedTextRef.current += ` ${chunk}`;
+          const result = ev.results[i];
+          const primary = result[0]?.transcript ?? '';
+          if (result.isFinal) {
+            committedTextRef.current += ` ${primary}`;
           } else {
-            interim += ` ${chunk}`;
+            interim += ` ${primary}`;
+          }
+          // Periksa seluruh alternatif transkripsi (membantu kata pendek seperti "ia"/"iya" & "pun"/"apapun")
+          for (let a = 1; a < result.length; a++) {
+            const altText = result[a]?.transcript ?? '';
+            if (altText) altChunks.push(altText);
           }
         }
         const combined = `${committedTextRef.current} ${interim}`.trim();
         setTranscript(combined);
-        evaluateTranscript(combined);
+        evaluateTranscript(combined, altChunks);
       };
 
       rec.onerror = (ev) => {
@@ -451,10 +645,10 @@ export function HadithGateModal({
             </div>
           </div>
 
-          {/* Live Transcript */}
+          {/* Live Transcript (tampilkan kata-kata terbaru agar tidak terpotong) */}
           {transcript && !passed && (
-            <div className="rounded-lg bg-black/40 border border-white/10 px-2.5 py-1.5 text-[11px] text-[#C9BFA9] line-clamp-2">
-              {transcript}
+            <div className="rounded-lg bg-black/40 border border-white/10 px-2.5 py-1.5 text-[11px] text-[#C9BFA9] leading-snug break-words">
+              {transcript.length > 130 ? `…${transcript.slice(-130).trimStart()}` : transcript}
             </div>
           )}
 

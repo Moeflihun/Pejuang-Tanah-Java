@@ -9,6 +9,7 @@ function configureColorTex(tex: THREE.CanvasTexture, maxAniso: number, repeat = 
   tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(repeat, repeat);
   tex.anisotropy = Math.min(8, maxAniso || 1);
+  tex.userData.sharedCache = true;
   tex.needsUpdate = true;
   return tex;
 }
@@ -32,6 +33,7 @@ export function createContactShadowTexture(): THREE.CanvasTexture {
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
+  tex.userData.sharedCache = true;
   textureCache.set(key, tex);
   return tex;
 }
@@ -190,6 +192,7 @@ export function createArenaRingTexture(): THREE.CanvasTexture {
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
+  tex.userData.sharedCache = true;
   textureCache.set(key, tex);
   return tex;
 }
@@ -230,6 +233,7 @@ export function createBatikTexture(primaryHex: string, accentHex: string): THREE
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
+  tex.userData.sharedCache = true;
   textureCache.set(key, tex);
   return tex;
 }
@@ -254,6 +258,7 @@ export function createSkyDomeTexture(topHex: number, horizonHex: number): THREE.
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
+  tex.userData.sharedCache = true;
   textureCache.set(key, tex);
   return tex;
 }
