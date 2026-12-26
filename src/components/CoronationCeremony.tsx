@@ -101,6 +101,10 @@ export function CoronationCeremony({ onClose }: CoronationCeremonyProps) {
     keyLight.position.set(4.5, 9, 6);
     keyLight.castShadow = false;
     scene.add(keyLight);
+    const rimLight = new THREE.DirectionalLight(0x88c9ff, 1.05);
+    rimLight.position.set(-4.5, 4.2, -5.5);
+    rimLight.castShadow = false;
+    scene.add(rimLight);
 
     const goldMat = new THREE.MeshStandardMaterial({
       color: 0xf4c752,

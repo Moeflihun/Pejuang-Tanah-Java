@@ -74,12 +74,18 @@ export function CharacterPreview3D({ character, weaponTier = 0, className = '' }
     camera.position.set(0, 1.85, 5.4);
     camera.lookAt(0, 1.12, 0);
 
-    const hemi = new THREE.HemisphereLight(0xf7ead0, 0x261a14, 1.25);
+    const hemi = new THREE.HemisphereLight(0xf3e8d2, 0x20242c, 1.15);
     scene.add(hemi);
-    const key = new THREE.DirectionalLight(0xffcf88, 2.35);
-    key.position.set(4, 6, 4);
+    // Warm front-top key light (tanpa shadow map agar ringan di HP)
+    const key = new THREE.DirectionalLight(0xffd28a, 2.55);
+    key.position.set(3.8, 5.8, 4.6);
     key.castShadow = false;
     scene.add(key);
+    // Subtle cool-blue back rim light untuk menonjolkan siluet bahu emas, mahkota, & gada berduri
+    const rim = new THREE.DirectionalLight(0x7cc4ff, 1.35);
+    rim.position.set(-4.2, 3.6, -4.5);
+    rim.castShadow = false;
+    scene.add(rim);
 
     // Ornate Nusantara pedestal
     const ped = new THREE.Mesh(

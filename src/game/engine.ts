@@ -3405,6 +3405,8 @@ export class PejuangEngine {
     this.env.skyDome.position.set(envFocus.x, envGy, envFocus.z);
     this.env.keyLight.position.set(envFocus.x + 28, envGy + 44, envFocus.z + 22);
     this.env.keyLight.target.position.set(envFocus.x, envGy, envFocus.z - 8);
+    this.env.rimLight.position.set(envFocus.x - 26, envGy + 22, envFocus.z - 28);
+    this.env.rimLight.target.position.set(envFocus.x, envGy, envFocus.z);
   }
 
   private updateSimulation(dt: number): void {

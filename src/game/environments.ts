@@ -748,6 +748,7 @@ export interface BuiltEnvironment {
   skyMat: THREE.MeshBasicMaterial;
   keyLight: THREE.DirectionalLight;
   hemiLight: THREE.HemisphereLight;
+  rimLight: THREE.DirectionalLight;
   flameMeshes: THREE.Mesh[];
   gates: CheckpointGate[];
   swayingTrees: SwayingTree[];
@@ -1372,8 +1373,8 @@ export function buildArenaEnvironment(
   skyDome.position.set(0, 0, -40);
   group.add(skyDome);
 
-  // Pencahayaan hemat GPU: 1 HemisphereLight + 1 DirectionalLight tanpa shadow map real-time
-  const hemiLight = new THREE.HemisphereLight(initialZone.hemiSky, initialZone.hemiGround, 1.25);
+  // Pencahayaan dramatis ringan di HP: HemisphereLight + Key Light hangat + Rim Light tipis dari belakang (tanpa shadow map)
+  const hemiLight = new THREE.HemisphereLight(initialZone.hemiSky, initialZone.hemiGround, 1.15);
   group.add(hemiLight);
 
   const keyLight = new THREE.DirectionalLight(initialZone.sunColor, initialZone.sunIntensity);
@@ -1381,6 +1382,12 @@ export function buildArenaEnvironment(
   keyLight.castShadow = false;
   group.add(keyLight);
   group.add(keyLight.target);
+
+  const rimLight = new THREE.DirectionalLight(0x88c9ff, 0.95);
+  rimLight.position.set(-28, 22, -32);
+  rimLight.castShadow = false;
+  group.add(rimLight);
+  group.add(rimLight.target);
 
   // Crisp Minecraft-style pixelated procedural block textures
   const grassTex = createVoxelBlockTexture('#4d7a38', '#609446', '#3e662d', 'grass');
@@ -2182,6 +2189,7 @@ export function buildArenaEnvironment(
     skyMat,
     keyLight,
     hemiLight,
+    rimLight,
     flameMeshes,
     gates,
     swayingTrees,
