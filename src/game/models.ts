@@ -18,7 +18,14 @@ export interface ArticulatedFighter {
   hitMeshes: THREE.Mesh[];
   shadowPlane: THREE.Mesh;
   effectGroup?: THREE.Group;
-  updateEffect?: (elapsed: number, dt: number) => void;
+  updateEffect?: (elapsed: number, dt: number, boost?: number) => void;
+  chestCrystal?: THREE.Mesh;
+  skirtMeshes?: THREE.Object3D[];
+  upperBody?: THREE.Group;
+  kneeL?: THREE.Group;
+  kneeR?: THREE.Group;
+  ankleL?: THREE.Group;
+  ankleR?: THREE.Group;
 }
 
 function addShadowDisc(parent: THREE.Group, radius: number): THREE.Mesh {
@@ -665,7 +672,7 @@ export function setHeroWeaponTier(
 function buildElementalBodyEffect(
   element: ElementId,
   accentHex: number,
-): { group: THREE.Group; update: (elapsed: number, dt: number) => void } {
+): { group: THREE.Group; update: (elapsed: number, dt: number, boost?: number) => void } {
   const group = new THREE.Group();
   const makeBasic = (color: number, opacity: number, additive = false) =>
     new THREE.MeshBasicMaterial({
@@ -678,8 +685,8 @@ function buildElementalBodyEffect(
     });
 
   if (element === 'api') {
-    // Raden Agni: lidah api menyala berputar naik + bara api kecil di sekitar tubuh
-    const flames: Array<{ m: THREE.Mesh; phase: number; radius: number; speed: number; baseY: number }> = [];
+    // Raden Agni: lidah api menyala berputar naik secara asinkron + bara api Merapi
+    const flames: Array<{ m: THREE.Mesh; angle: number; radius: number; speed: number; baseY: number; phase: number }> = [];
     const outerMat = makeBasic(0xff5214, 0.85, true);
     const innerMat = makeBasic(0xffe066, 0.92, true);
     const emberMat = makeBasic(0xff9f1c, 0.9, true);
@@ -693,34 +700,58 @@ function buildElementalBodyEffect(
       core.position.y = -0.05;
       m.add(core);
       group.add(m);
-      flames.push({ m, phase: (i / 6) * Math.PI * 2, radius: 0.72 + (i % 2) * 0.14, speed: 2.3 + (i % 3) * 0.28, baseY: 0.45 + (i % 3) * 0.36 });
+      const phase = (i / 6) * Math.PI * 2;
+      flames.push({
+        m,
+        angle: phase,
+        radius: 0.72 + (i % 2) * 0.14,
+        speed: 1.5 + (i % 3) * 0.28,
+        baseY: 0.42 + (i % 3) * 0.34,
+        phase,
+      });
     }
-    const embers: Array<{ m: THREE.Mesh; phase: number; radius: number }> = [];
+    const embers: Array<{ m: THREE.Mesh; angle: number; phase: number; radius: number; cycle: number; speed: number }> = [];
     for (let i = 0; i < 6; i++) {
       const em = new THREE.Mesh(emberGeo, emberMat);
       group.add(em);
-      embers.push({ m: em, phase: (i / 6) * Math.PI * 2 + 0.5, radius: 0.82 + (i % 2) * 0.18 });
+      const phase = (i / 6) * Math.PI * 2 + 0.5;
+      embers.push({
+        m: em,
+        angle: phase,
+        phase,
+        radius: 0.82 + (i % 2) * 0.18,
+        cycle: i / 6,
+        speed: 0.55 + (i % 3) * 0.16,
+      });
     }
     return {
       group,
-      update: (t) => {
+      update: (t, dt, boost = 0) => {
+        const b = Math.max(0, Math.min(1.5, boost));
+        const speedMult = 1 + b * 1.9;
+        const sizeMult = 1 + b * 0.32;
+        outerMat.opacity = Math.min(1, 0.78 + b * 0.2 + Math.sin(t * 9.5) * 0.06);
+        innerMat.opacity = Math.min(1, 0.86 + b * 0.14 + Math.cos(t * 13.2) * 0.06);
+        emberMat.opacity = Math.min(1, 0.84 + b * 0.16);
         for (let i = 0; i < flames.length; i++) {
           const f = flames[i];
-          const a = t * f.speed + f.phase;
-          const lift = (Math.sin(t * 3.8 + f.phase) * 0.5 + 0.5) * 0.55;
-          f.m.position.set(Math.cos(a) * f.radius, f.baseY + lift, Math.sin(a) * f.radius);
-          const s = 0.78 + Math.sin(t * 11 + f.phase) * 0.28;
-          f.m.scale.set(0.95, s * 1.15, 0.95);
-          f.m.rotation.set(Math.sin(t * 7 + i) * 0.18, -a, Math.cos(t * 6 + i) * 0.18);
+          f.angle += dt * f.speed * speedMult;
+          const lift = (Math.sin(t * (3.2 + i * 0.35) + f.phase) * 0.5 + 0.5) * (0.52 + b * 0.18);
+          const r = f.radius + Math.sin(t * 2.4 + f.phase) * 0.06;
+          f.m.position.set(Math.cos(f.angle) * r, f.baseY + lift, Math.sin(f.angle) * r);
+          const flicker = 0.76 + Math.sin(t * (10 + i * 1.3) + f.phase) * 0.24 + Math.cos(t * 17 + i) * 0.08;
+          f.m.scale.set(0.95 * sizeMult, Math.max(0.4, flicker * 1.15 * sizeMult), 0.95 * sizeMult);
+          f.m.rotation.set(Math.sin(t * 7 + i) * 0.18, -f.angle, Math.cos(t * 6 + i) * 0.18);
         }
         for (let i = 0; i < embers.length; i++) {
           const e = embers[i];
-          const cycle = (t * 0.85 + i * 0.17) % 1;
-          const a = t * 1.8 + e.phase;
-          e.m.position.set(Math.cos(a) * (e.radius - cycle * 0.18), 0.3 + cycle * 2.15, Math.sin(a) * (e.radius - cycle * 0.18));
-          const sc = Math.sin(cycle * Math.PI) * 1.25;
+          e.angle += dt * 1.45 * speedMult;
+          e.cycle = (e.cycle + dt * e.speed * (1 + b * 0.85)) % 1;
+          const er = e.radius - e.cycle * 0.18;
+          e.m.position.set(Math.cos(e.angle) * er, 0.28 + e.cycle * 2.15, Math.sin(e.angle) * er);
+          const sc = Math.sin(e.cycle * Math.PI) * (1.2 + b * 0.35);
           e.m.scale.setScalar(Math.max(0.05, sc));
-          e.m.rotation.y = t * 4 + i;
+          e.m.rotation.y = t * (4 + b * 3) + i;
         }
       },
     };
@@ -747,17 +778,29 @@ function buildElementalBodyEffect(
       group.add(m);
       drops.push({ m, phase: (i / 7) * Math.PI * 2, r: 0.78 + (i % 2) * 0.18 });
     }
+    let waterAngle = 0;
     return {
       group,
-      update: (t) => {
-        ring1.rotation.z = t * 2.8;
+      update: (t, dt, boost = 0) => {
+        const b = Math.max(0, Math.min(1.5, boost));
+        const speedMult = 1 + b * 1.95;
+        waterAngle += dt * speedMult;
+        ribbonMat.opacity = Math.min(0.96, 0.62 + b * 0.24);
+        ribbon2Mat.opacity = Math.min(0.94, 0.56 + b * 0.26);
+        dropMat.opacity = Math.min(1, 0.84 + b * 0.16);
+        ring1.rotation.z = waterAngle * 2.8;
         ring1.position.y = 0.98 + Math.sin(t * 2.2) * 0.18;
-        ring2.rotation.z = -t * 3.2;
+        ring1.scale.setScalar(1 + b * 0.14);
+        ring2.rotation.z = -waterAngle * 3.2;
         ring2.position.y = 1.28 + Math.cos(t * 2.6) * 0.16;
+        ring2.scale.setScalar(1 + b * 0.16);
         for (let i = 0; i < drops.length; i++) {
           const d = drops[i];
-          const a = t * 2.5 + d.phase;
-          d.m.position.set(Math.cos(a) * d.r, 0.95 + Math.sin(t * 3.6 + d.phase * 2) * 0.52, Math.sin(a) * d.r);
+          const a = waterAngle * 2.5 + d.phase;
+          const dr = d.r + b * 0.12;
+          d.m.position.set(Math.cos(a) * dr, 0.95 + Math.sin(t * 3.6 + d.phase * 2) * (0.52 + b * 0.1), Math.sin(a) * dr);
+          const sc = 1 + b * 0.28;
+          d.m.scale.set(0.85 * sc, 1.35 * sc, 0.85 * sc);
           d.m.rotation.z = Math.sin(t * 3 + i) * 0.35;
         }
       },
@@ -791,27 +834,33 @@ function buildElementalBodyEffect(
       group.add(s);
       sparks.push({ m: s, phase: (i / 6) * Math.PI * 2 });
     }
+    let boltClock = 0;
+    let sparkAngle = 0;
     return {
       group,
-      update: (t) => {
+      update: (t, dt, boost = 0) => {
+        const b = Math.max(0, Math.min(1.5, boost));
+        boltClock += dt * (1 + b * 2.1);
+        sparkAngle += dt * (1 + b * 2.2);
+        boltMat.opacity = Math.min(1, 0.85 + b * 0.15);
         for (let i = 0; i < bolts.length; i++) {
-          const b = bolts[i];
-          const flick = Math.sin(t * 28 + b.phase * 5) + Math.sin(t * 43 + b.phase * 2);
-          b.g.visible = flick > -0.25;
-          if (!b.g.visible) continue;
-          const step = Math.floor(t * 14 + i * 2.1);
-          const a = step * 2.399 + b.phase;
-          const r = 0.68 + ((step * 37) % 10) * 0.025;
-          b.g.position.set(Math.cos(a) * r, 0.62 + ((step * 17) % 10) * 0.12, Math.sin(a) * r);
-          b.g.rotation.set(Math.sin(step * 1.7) * 0.7, -a, Math.cos(step * 2.3) * 0.8);
-          b.g.scale.setScalar(0.8 + ((step * 13) % 5) * 0.12);
+          const bl = bolts[i];
+          const flick = Math.sin(t * 28 + bl.phase * 5) + Math.sin(t * 43 + bl.phase * 2) + b * 1.25;
+          bl.g.visible = flick > -0.25;
+          if (!bl.g.visible) continue;
+          const step = Math.floor(boltClock * 14 + i * 2.1);
+          const a = step * 2.399 + bl.phase;
+          const r = 0.68 + ((step * 37) % 10) * 0.025 + b * 0.08;
+          bl.g.position.set(Math.cos(a) * r, 0.62 + ((step * 17) % 10) * 0.12, Math.sin(a) * r);
+          bl.g.rotation.set(Math.sin(step * 1.7) * 0.7, -a, Math.cos(step * 2.3) * 0.8);
+          bl.g.scale.setScalar((0.8 + ((step * 13) % 5) * 0.12) * (1 + b * 0.34));
         }
         for (let i = 0; i < sparks.length; i++) {
           const s = sparks[i];
-          const a = t * 5.2 + s.phase;
-          const r = 0.76 + Math.sin(t * 12 + i) * 0.12;
+          const a = sparkAngle * 5.2 + s.phase;
+          const r = 0.76 + Math.sin(t * 12 + i) * 0.12 + b * 0.12;
           s.m.position.set(Math.cos(a) * r, 0.85 + Math.cos(t * 9 + s.phase * 3) * 0.55, Math.sin(a) * r);
-          s.m.scale.setScalar(0.75 + Math.abs(Math.sin(t * 18 + i)) * 0.75);
+          s.m.scale.setScalar((0.75 + Math.abs(Math.sin(t * 18 + i)) * 0.75) * (1 + b * 0.38));
         }
       },
     };
@@ -834,15 +883,23 @@ function buildElementalBodyEffect(
       group.add(m);
       shards.push({ m, phase: (i / 6) * Math.PI * 2, r: 0.9 + (i % 2) * 0.14, y: 0.65 + (i % 3) * 0.34 });
     }
+    let earthAngle = 0;
     return {
       group,
-      update: (t) => {
-        groundRing.rotation.z = t * 0.9;
+      update: (t, dt, boost = 0) => {
+        const b = Math.max(0, Math.min(1.5, boost));
+        earthAngle += dt * (1 + b * 2.0);
+        veinMat.opacity = Math.min(1, 0.62 + b * 0.34);
+        groundRing.rotation.z = earthAngle * 0.9;
+        groundRing.scale.setScalar(1 + b * 0.22);
         for (let i = 0; i < shards.length; i++) {
           const s = shards[i];
-          const a = t * 1.15 + s.phase;
-          s.m.position.set(Math.cos(a) * s.r, s.y + Math.sin(t * 2.0 + s.phase) * 0.14, Math.sin(a) * s.r);
-          s.m.rotation.set(t * 0.8 + i, t * 1.1, i * 0.5);
+          const a = earthAngle * 1.15 + s.phase;
+          const sr = s.r + b * 0.18;
+          s.m.position.set(Math.cos(a) * sr, s.y + Math.sin(t * 2.0 + s.phase) * 0.14 + b * 0.2, Math.sin(a) * sr);
+          s.m.rotation.set(earthAngle * 0.8 + i, earthAngle * 1.1, i * 0.5);
+          const sc = 1 + b * 0.18;
+          s.m.scale.set(0.95 * sc, 1.25 * sc, 0.75 * sc);
         }
       },
     };
@@ -864,27 +921,34 @@ function buildElementalBodyEffect(
       arcs.push({ m, speed: 3.8 + i * 0.95, baseY: 0.55 + i * 0.5 });
     }
     const wispGeo = new THREE.BoxGeometry(0.04, 0.04, 0.34);
-    const wisps: Array<{ m: THREE.Mesh; phase: number }> = [];
+    const wisps: Array<{ m: THREE.Mesh; phase: number; cycle: number }> = [];
     for (let i = 0; i < 6; i++) {
       const w = new THREE.Mesh(wispGeo, arc2Mat);
       group.add(w);
-      wisps.push({ m: w, phase: (i / 6) * Math.PI * 2 });
+      wisps.push({ m: w, phase: (i / 6) * Math.PI * 2, cycle: i / 6 });
     }
+    let windAngle = 0;
     return {
       group,
-      update: (t) => {
+      update: (t, dt, boost = 0) => {
+        const b = Math.max(0, Math.min(1.5, boost));
+        const speedMult = 1 + b * 2.1;
+        windAngle += dt * speedMult;
+        arcMat.opacity = Math.min(1, 0.72 + b * 0.25);
+        arc2Mat.opacity = Math.min(1, 0.64 + b * 0.3);
         for (let i = 0; i < arcs.length; i++) {
-          arcs[i].m.rotation.z = t * arcs[i].speed + i * 2.1;
+          arcs[i].m.rotation.z = windAngle * arcs[i].speed + i * 2.1;
           arcs[i].m.position.y = arcs[i].baseY + Math.sin(t * 3.0 + i) * 0.12;
+          arcs[i].m.scale.setScalar(1 + b * 0.14);
         }
         for (let i = 0; i < wisps.length; i++) {
           const w = wisps[i];
-          const cycle = (t * 1.35 + i * 0.17) % 1;
-          const a = t * 4.4 + w.phase;
-          const r = 0.68 + cycle * 0.36;
-          w.m.position.set(Math.cos(a) * r, 0.3 + cycle * 1.85, Math.sin(a) * r);
+          w.cycle = (w.cycle + dt * 1.35 * (1 + b * 0.9)) % 1;
+          const a = windAngle * 4.4 + w.phase;
+          const r = 0.68 + w.cycle * 0.36 + b * 0.1;
+          w.m.position.set(Math.cos(a) * r, 0.3 + w.cycle * 1.85, Math.sin(a) * r);
           w.m.rotation.y = -a;
-          w.m.scale.setScalar(Math.sin(cycle * Math.PI) * 1.15 + 0.05);
+          w.m.scale.setScalar((Math.sin(w.cycle * Math.PI) * 1.15 + 0.05) * (1 + b * 0.28));
         }
       },
     };
@@ -893,7 +957,7 @@ function buildElementalBodyEffect(
   if (element === 'besi') {
     // Gatot Loha: 4 perisai pelat baja heksagonal bertepi emas + cincin giroskop logam
     const steelMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.9, roughness: 0.22, flatShading: true });
-    const trimMat = new THREE.MeshStandardMaterial({ color: 0xd4af37, metalness: 0.88, roughness: 0.25, flatShading: true });
+    const trimMat = new THREE.MeshStandardMaterial({ color: 0xd4af37, emissive: 0xd4af37, emissiveIntensity: 0.08, metalness: 0.88, roughness: 0.25, flatShading: true });
     const gyro = new THREE.Mesh(new THREE.TorusGeometry(0.95, 0.025, 6, 20), trimMat);
     gyro.position.y = 1.15;
     gyro.rotation.set(0.95, 0.35, 0);
@@ -911,16 +975,23 @@ function buildElementalBodyEffect(
       group.add(pg);
       plates.push({ g: pg, phase: (i / 4) * Math.PI * 2 });
     }
+    let steelAngle = 0;
     return {
       group,
-      update: (t) => {
-        gyro.rotation.y = t * 1.35;
-        gyro.rotation.z = t * 0.7;
+      update: (t, dt, boost = 0) => {
+        const b = Math.max(0, Math.min(1.5, boost));
+        steelAngle += dt * (1 + b * 2.1);
+        trimMat.emissiveIntensity = 0.08 + b * 0.95;
+        gyro.rotation.y = steelAngle * 1.35;
+        gyro.rotation.z = steelAngle * 0.7;
+        gyro.scale.setScalar(1 + b * 0.12);
         for (let i = 0; i < plates.length; i++) {
           const p = plates[i];
-          const a = t * 1.6 + p.phase;
-          p.g.position.set(Math.cos(a) * 0.92, 1.08 + Math.sin(t * 2.2 + p.phase) * 0.14, Math.sin(a) * 0.92);
+          const a = steelAngle * 1.6 + p.phase;
+          const r = 0.92 + b * 0.16;
+          p.g.position.set(Math.cos(a) * r, 1.08 + Math.sin(t * 2.2 + p.phase) * 0.14, Math.sin(a) * r);
           p.g.rotation.y = -a + Math.PI / 2;
+          p.g.scale.setScalar(1 + b * 0.16);
         }
       },
     };
@@ -934,12 +1005,18 @@ function buildElementalBodyEffect(
     const leafGeo = new THREE.OctahedronGeometry(0.12, 0);
     const pollenGeo = new THREE.OctahedronGeometry(0.042, 0);
 
-    const leaves: Array<{ m: THREE.Mesh; phase: number; speed: number; r: number }> = [];
+    const leaves: Array<{ m: THREE.Mesh; phase: number; speed: number; r: number; cycle: number }> = [];
     for (let i = 0; i < 9; i++) {
       const m = new THREE.Mesh(leafGeo, i % 2 === 0 ? leafMat1 : leafMat2);
       m.scale.set(0.55, 1.45, 0.14);
       group.add(m);
-      leaves.push({ m, phase: (i / 9) * Math.PI * 2, speed: 1.9 + (i % 3) * 0.35, r: 0.74 + (i % 3) * 0.14 });
+      leaves.push({
+        m,
+        phase: (i / 9) * Math.PI * 2,
+        speed: 1.9 + (i % 3) * 0.35,
+        r: 0.74 + (i % 3) * 0.14,
+        cycle: i / 9,
+      });
     }
     const pollens: Array<{ m: THREE.Mesh; phase: number }> = [];
     for (let i = 0; i < 5; i++) {
@@ -947,23 +1024,29 @@ function buildElementalBodyEffect(
       group.add(p);
       pollens.push({ m: p, phase: i * 1.25 });
     }
+    let leafAngle = 0;
     return {
       group,
-      update: (t) => {
+      update: (t, dt, boost = 0) => {
+        const b = Math.max(0, Math.min(1.5, boost));
+        const speedMult = 1 + b * 2.0;
+        leafAngle += dt * speedMult;
+        pollenMat.opacity = Math.min(1, 0.82 + b * 0.18);
         for (let i = 0; i < leaves.length; i++) {
           const l = leaves[i];
-          const cycle = (t * 0.38 + i / leaves.length) % 1;
-          const a = t * l.speed + l.phase;
-          const r = l.r + Math.sin(cycle * Math.PI * 2) * 0.12;
-          l.m.position.set(Math.cos(a) * r, 0.25 + cycle * 1.95, Math.sin(a) * r);
-          l.m.rotation.set(t * 2.6 + i, -a, t * 3.1 + l.phase);
-          l.m.scale.set(0.55, 1.45, 0.14);
+          l.cycle = (l.cycle + dt * 0.38 * (1 + b * 1.1)) % 1;
+          const a = leafAngle * l.speed + l.phase;
+          const r = l.r + Math.sin(l.cycle * Math.PI * 2) * 0.12 + b * 0.12;
+          l.m.position.set(Math.cos(a) * r, 0.25 + l.cycle * 1.95, Math.sin(a) * r);
+          l.m.rotation.set(leafAngle * 2.6 + i, -a, leafAngle * 3.1 + l.phase);
+          const sc = 1 + b * 0.24;
+          l.m.scale.set(0.55 * sc, 1.45 * sc, 0.14 * sc);
         }
         for (let i = 0; i < pollens.length; i++) {
           const p = pollens[i];
-          const a = -t * 1.5 + p.phase;
-          p.m.position.set(Math.cos(a) * 0.85, 0.85 + Math.sin(t * 2.5 + p.phase) * 0.55, Math.sin(a) * 0.85);
-          p.m.scale.setScalar(0.7 + Math.sin(t * 6 + i) * 0.35);
+          const a = -leafAngle * 1.5 + p.phase;
+          p.m.position.set(Math.cos(a) * (0.85 + b * 0.1), 0.85 + Math.sin(t * 2.5 + p.phase) * 0.55, Math.sin(a) * (0.85 + b * 0.1));
+          p.m.scale.setScalar((0.7 + Math.sin(t * 6 + i) * 0.35) * (1 + b * 0.4));
         }
       },
     };
@@ -973,7 +1056,8 @@ function buildElementalBodyEffect(
     // Karsa Bayangan: gumpalan kabut bayangan ungu-hitam + bara gerhana ungu neon
     const darkWispMat = makeBasic(0x1b0b29, 0.72, false);
     const violetMat = makeBasic(0xc084fc, 0.85, true);
-    const shadowRing = new THREE.Mesh(new THREE.RingGeometry(0.62, 1.04, 18), makeBasic(0x3b0764, 0.48, false));
+    const ringMat = makeBasic(0x3b0764, 0.48, false);
+    const shadowRing = new THREE.Mesh(new THREE.RingGeometry(0.62, 1.04, 18), ringMat);
     shadowRing.rotation.x = -Math.PI / 2;
     shadowRing.position.y = 0.06;
     group.add(shadowRing);
@@ -993,25 +1077,33 @@ function buildElementalBodyEffect(
       group.add(m);
       orbs.push({ m, phase: (i / 4) * Math.PI * 2 });
     }
+    let shadowAngle = 0;
     return {
       group,
-      update: (t) => {
-        shadowRing.rotation.z = -t * 1.4;
-        const rs = 0.96 + Math.sin(t * 2.8) * 0.08;
+      update: (t, dt, boost = 0) => {
+        const b = Math.max(0, Math.min(1.5, boost));
+        shadowAngle += dt * (1 + b * 2.1);
+        ringMat.opacity = Math.min(0.9, 0.48 + b * 0.34);
+        violetMat.opacity = Math.min(1, 0.84 + b * 0.16);
+        shadowRing.rotation.z = -shadowAngle * 1.4;
+        const rs = 0.96 + Math.sin(t * 2.8) * 0.08 + b * 0.18;
         shadowRing.scale.setScalar(rs);
         for (let i = 0; i < wisps.length; i++) {
           const w = wisps[i];
-          const a = -t * 1.85 + w.phase;
-          const r = 0.72 + Math.sin(t * 2.4 + i) * 0.1;
+          const a = -shadowAngle * 1.85 + w.phase;
+          const r = 0.72 + Math.sin(t * 2.4 + i) * 0.1 + b * 0.14;
           w.m.position.set(Math.cos(a) * r, w.y + Math.sin(t * 3.1 + w.phase) * 0.22, Math.sin(a) * r);
-          w.m.rotation.set(t * 1.2 + i, -a, Math.sin(t * 2 + i) * 0.4);
+          w.m.rotation.set(shadowAngle * 1.2 + i, -a, Math.sin(t * 2 + i) * 0.4);
+          const sc = 1 + b * 0.2;
+          w.m.scale.set(0.95 * sc, 1.5 * sc, 0.65 * sc);
         }
         for (let i = 0; i < orbs.length; i++) {
           const o = orbs[i];
-          const a = t * 2.4 + o.phase;
-          o.m.position.set(Math.cos(a) * 0.86, 1.15 + Math.cos(t * 3.2 + o.phase) * 0.4, Math.sin(a) * 0.86);
-          o.m.rotation.y = t * 4;
-          o.m.scale.setScalar(0.8 + Math.sin(t * 7 + i) * 0.25);
+          const a = shadowAngle * 2.4 + o.phase;
+          const or = 0.86 + b * 0.12;
+          o.m.position.set(Math.cos(a) * or, 1.15 + Math.cos(t * 3.2 + o.phase) * 0.4, Math.sin(a) * or);
+          o.m.rotation.y = shadowAngle * 4;
+          o.m.scale.setScalar((0.8 + Math.sin(t * 7 + i) * 0.25) * (1 + b * 0.42));
         }
       },
     };
@@ -1038,18 +1130,23 @@ function buildElementalBodyEffect(
       group.add(mg);
       monoliths.push({ g: mg, phase: (i / 6) * Math.PI * 2 });
     }
+    let titanAngle = 0;
     return {
       group,
-      update: (t) => {
-        pulseRing.rotation.z = t * 0.75;
-        const ps = 0.94 + Math.sin(t * 3.0) * 0.12;
+      update: (t, dt, boost = 0) => {
+        const b = Math.max(0, Math.min(1.5, boost));
+        titanAngle += dt * (1 + b * 1.9);
+        pulseRing.rotation.z = titanAngle * 0.75;
+        const ps = 0.94 + Math.sin(t * 3.0) * 0.12 + b * 0.32;
         pulseRing.scale.setScalar(ps);
-        amberGlow.opacity = 0.52 + Math.sin(t * 3.4) * 0.2;
+        amberGlow.opacity = Math.min(1, 0.52 + Math.sin(t * 3.4) * 0.2 + b * 0.42);
         for (let i = 0; i < monoliths.length; i++) {
           const m = monoliths[i];
-          const a = t * 1.1 + m.phase;
-          m.g.position.set(Math.cos(a) * 0.96, 0.72 + Math.sin(t * 1.9 + m.phase) * 0.18 + (i % 2) * 0.26, Math.sin(a) * 0.96);
+          const a = titanAngle * 1.1 + m.phase;
+          const mr = 0.96 + b * 0.22;
+          m.g.position.set(Math.cos(a) * mr, 0.72 + Math.sin(t * 1.9 + m.phase) * 0.18 + (i % 2) * 0.26 + b * 0.24, Math.sin(a) * mr);
           m.g.rotation.set(Math.sin(t + i) * 0.2, -a, Math.cos(t * 1.3 + i) * 0.18);
+          m.g.scale.setScalar(1 + b * 0.2);
         }
       },
     };
@@ -1081,17 +1178,26 @@ function buildElementalBodyEffect(
     group.add(m);
     buds.push({ m, phase: (i / 6) * Math.PI * 2, isSpore });
   }
+  let woodAngle = 0;
   return {
     group,
-    update: (t) => {
-      vines[0].rotation.y = t * 0.65;
-      vines[1].rotation.y = t * 0.65 + 0.08 * Math.sin(t * 2.0);
+    update: (t, dt, boost = 0) => {
+      const b = Math.max(0, Math.min(1.5, boost));
+      woodAngle += dt * (1 + b * 1.95);
+      sporeMat.opacity = Math.min(1, 0.82 + b * 0.18);
+      vines[0].rotation.y = woodAngle * 0.65;
+      vines[1].rotation.y = woodAngle * 0.65 + 0.08 * Math.sin(t * 2.0);
+      vines[0].scale.setScalar(1 + b * 0.08);
+      vines[1].scale.setScalar(1 + b * 0.08);
       for (let i = 0; i < buds.length; i++) {
-        const b = buds[i];
-        const a = t * (b.isSpore ? 1.55 : 0.95) + b.phase;
-        const r = b.isSpore ? 0.88 : 0.78;
-        b.m.position.set(Math.cos(a) * r, 0.55 + ((i % 3) * 0.42) + Math.sin(t * 2.4 + b.phase) * 0.18, Math.sin(a) * r);
-        b.m.rotation.set(t * 1.5, -a, t * 2.0);
+        const bd = buds[i];
+        const a = woodAngle * (bd.isSpore ? 1.55 : 0.95) + bd.phase;
+        const r = (bd.isSpore ? 0.88 : 0.78) + b * 0.14;
+        bd.m.position.set(Math.cos(a) * r, 0.55 + ((i % 3) * 0.42) + Math.sin(t * 2.4 + bd.phase) * 0.18, Math.sin(a) * r);
+        bd.m.rotation.set(woodAngle * 1.5, -a, woodAngle * 2.0);
+        const sc = 1 + b * 0.3;
+        if (bd.isSpore) bd.m.scale.setScalar(sc);
+        else bd.m.scale.set(0.65 * sc, 1.35 * sc, 0.28 * sc);
       }
     },
   };
@@ -1158,7 +1264,7 @@ export function createHeroModel(char: CharacterDefinition, weaponTier = 0): Arti
   body.position.y = 0.95;
   root.add(body);
 
-  // Legs (pivoted at hip) — armored thighs, metallic shins, gold knee guards & shin ridges
+  // Legs (pivoted at hip -> knee -> ankle) — paha, lutut & pergelangan kaki berartikulasi
   const makeLeg = (xOff: number) => {
     const leg = new THREE.Group();
     leg.position.set(xOff, -0.02, 0);
@@ -1167,43 +1273,60 @@ export function createHeroModel(char: CharacterDefinition, weaponTier = 0): Arti
       blackSteelMat,
     );
     thigh.position.y = -0.25;
+    leg.add(thigh);
+
+    const kneePivot = new THREE.Group();
+    kneePivot.position.set(0, -0.49, 0);
     const shin = new THREE.Mesh(
       new THREE.CylinderGeometry(isRaksa ? 0.13 : 0.118, isRaksa ? 0.11 : 0.1, 0.44, 8),
       primaryMat,
     );
-    shin.position.y = -0.68;
+    shin.position.y = -0.19;
+    const knee = new THREE.Mesh(new THREE.OctahedronGeometry(isRaksa ? 0.11 : 0.095, 0), goldMat);
+    knee.position.set(0, 0, 0.155);
+    knee.scale.set(1.05, 0.95, 0.65);
+    const shinRidge = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.3, 0.055), goldMat);
+    shinRidge.position.set(0, -0.21, 0.125);
+    kneePivot.add(shin, knee, shinRidge);
+
+    const anklePivot = new THREE.Group();
+    anklePivot.position.set(0, -0.39, 0);
     const wrap = new THREE.Mesh(
       new THREE.BoxGeometry(isRaksa ? 0.26 : 0.24, isRaksa ? 0.12 : 0.11, isRaksa ? 0.38 : 0.35),
       goldMat,
     );
-    wrap.position.set(0, -0.88, 0.05);
-    const knee = new THREE.Mesh(new THREE.OctahedronGeometry(isRaksa ? 0.11 : 0.095, 0), goldMat);
-    knee.position.set(0, -0.49, 0.155);
-    knee.scale.set(1.05, 0.95, 0.65);
-    const shinRidge = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.3, 0.055), goldMat);
-    shinRidge.position.set(0, -0.7, 0.125);
-    leg.add(thigh, shin, wrap, knee, shinRidge);
+    wrap.position.set(0, 0, 0.05);
+    anklePivot.add(wrap);
+    kneePivot.add(anklePivot);
 
+    leg.add(kneePivot);
     hitMeshes.push(thigh, shin);
-    return leg;
+    return { leg, kneePivot, anklePivot };
   };
-  const legL = makeLeg(isRaksa ? -0.2 : -0.185);
-  const legR = makeLeg(isRaksa ? 0.2 : 0.185);
+  const legLData = makeLeg(isRaksa ? -0.2 : -0.185);
+  const legRData = makeLeg(isRaksa ? 0.2 : 0.185);
+  const legL = legLData.leg;
+  const legR = legRData.leg;
   body.add(legL, legR);
+
+  // Upper body pivot at waist (allows independent hip/leg planting vs torso twist in martial arts!)
+  const upperBody = new THREE.Group();
+  upperBody.position.set(0, 0, 0);
+  body.add(upperBody);
 
   // Torso (layered metallic chestplate + bevelled gold frame + batik jarik skirt)
   const torsoW = isRaksa ? 0.74 : 0.7;
   const torsoD = isRaksa ? 0.46 : 0.43;
   const torso = new THREE.Mesh(new THREE.BoxGeometry(torsoW, 0.74, torsoD), primaryMat);
   torso.position.y = 0.36;
-  body.add(torso);
+  upperBody.add(torso);
   hitMeshes.push(torso);
 
   const chestW = isRaksa ? 0.62 : 0.58;
   const chestD = isRaksa ? 0.51 : 0.48;
   const chestTrim = new THREE.Mesh(new THREE.BoxGeometry(chestW, isRaksa ? 0.4 : 0.38, chestD), blackSteelMat);
   chestTrim.position.y = 0.48;
-  body.add(chestTrim);
+  upperBody.add(chestTrim);
 
   // Bevel bingkai emas tipis, pelindung dada berlapis & kerah emas untuk semua karakter
   const topBevel = new THREE.Mesh(new THREE.BoxGeometry(chestW + 0.06, 0.044, chestD + 0.02), goldMat);
@@ -1219,7 +1342,15 @@ export function createHeroModel(char: CharacterDefinition, weaponTier = 0): Arti
     primaryMat,
   );
   chestPlateFront.position.set(0, 0.49, chestD * 0.5 - 0.005);
-  const chestEmblem = new THREE.Mesh(new THREE.OctahedronGeometry(isRaksa ? 0.115 : 0.098, 0), isRaksa ? goldMat : accentMat);
+  const chestCrystalMat = isRaksa ? goldMat.clone() : accentMat.clone();
+  if (isRaksa) {
+    chestCrystalMat.emissive.setHex(0xf59e0b);
+    chestCrystalMat.emissiveIntensity = 0.38;
+  }
+  const chestEmblem = new THREE.Mesh(
+    new THREE.OctahedronGeometry(isRaksa ? 0.115 : 0.098, 0),
+    chestCrystalMat,
+  );
   chestEmblem.position.set(0, 0.49, chestD * 0.5 + 0.045);
   chestEmblem.scale.set(1.0, 1.22, 0.45);
   const chestFrameGem = new THREE.Mesh(new THREE.OctahedronGeometry(isRaksa ? 0.065 : 0.056, 0), goldMat);
@@ -1229,19 +1360,19 @@ export function createHeroModel(char: CharacterDefinition, weaponTier = 0): Arti
   backPlate.position.set(0, 0.48, -(chestD * 0.5 - 0.005));
   const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.31, 0.11, 8), goldMat);
   collar.position.y = 0.74;
-  body.add(topBevel, bottomBevel, leftBevel, rightBevel, chestPlateFront, chestFrameGem, chestEmblem, backPlate, collar);
+  upperBody.add(topBevel, bottomBevel, leftBevel, rightBevel, chestPlateFront, chestFrameGem, chestEmblem, backPlate, collar);
 
   const waistBelt = new THREE.Mesh(
     new THREE.BoxGeometry(isRaksa ? 0.82 : 0.78, isRaksa ? 0.17 : 0.16, isRaksa ? 0.52 : 0.49),
     goldMat,
   );
   waistBelt.position.y = 0.06;
-  body.add(waistBelt);
+  upperBody.add(waistBelt);
 
   const buckle = new THREE.Mesh(new THREE.OctahedronGeometry(0.095, 0), blackSteelMat);
   buckle.position.set(0, 0.06, isRaksa ? 0.28 : 0.26);
   buckle.scale.set(1.2, 0.9, 0.45);
-  body.add(buckle);
+  upperBody.add(buckle);
 
   const jarik = new THREE.Mesh(
     new THREE.CylinderGeometry(isRaksa ? 0.37 : 0.355, isRaksa ? 0.49 : 0.465, isRaksa ? 0.4 : 0.37, 10),
@@ -1258,10 +1389,10 @@ export function createHeroModel(char: CharacterDefinition, weaponTier = 0): Arti
   // Shoulder pauldrons — sambungan bahu bulat & dua lapis zirah bahu berbevel emas untuk semua hero
   const buildPauldron = (side: -1 | 1) => {
     const pg = new THREE.Group();
-    pg.position.set(side * (isRaksa ? 0.47 : 0.44), isRaksa ? 0.67 : 0.65, 0);
+    pg.position.set(side * (isRaksa ? 0.5 : 0.47), isRaksa ? 0.67 : 0.65, 0);
     pg.rotation.z = -side * (isRaksa ? 0.22 : 0.24);
     const joint = new THREE.Mesh(new THREE.SphereGeometry(isRaksa ? 0.14 : 0.125, 10, 8), blackSteelMat);
-    joint.position.set(-side * 0.04, -0.06, 0);
+    joint.position.set(-side * 0.05, -0.06, 0);
     const upper = new THREE.Mesh(
       new THREE.BoxGeometry(isRaksa ? 0.32 : 0.28, isRaksa ? 0.14 : 0.13, isRaksa ? 0.42 : 0.38),
       primaryMat,
@@ -1283,7 +1414,7 @@ export function createHeroModel(char: CharacterDefinition, weaponTier = 0): Arti
     pg.add(joint, upper, lower, goldRim, crest);
     return pg;
   };
-  body.add(buildPauldron(-1), buildPauldron(1));
+  upperBody.add(buildPauldron(-1), buildPauldron(1));
 
   // Raksa Agung: lencana Surya Majapahit melayang di belakang bahu (siluet raksasa yang berbeda jelas dari Gatot Loha!)
   if (isRaksa) {
@@ -1298,7 +1429,7 @@ export function createHeroModel(char: CharacterDefinition, weaponTier = 0): Arti
       ray.rotation.z = a - Math.PI / 2;
       suryaBack.add(ray);
     }
-    body.add(suryaBack);
+    upperBody.add(suryaBack);
   }
 
   // Flowing sash tails (kain batik matte + pita aksen)
@@ -1311,7 +1442,7 @@ export function createHeroModel(char: CharacterDefinition, weaponTier = 0): Arti
   tail2.position.set(-0.1, -0.12, -0.35);
   tail2.rotation.x = 0.45;
   sash.add(tail1, tail2);
-  body.add(sash);
+  upperBody.add(sash);
 
   // Head
   const head = new THREE.Group();
@@ -1465,7 +1596,7 @@ export function createHeroModel(char: CharacterDefinition, weaponTier = 0): Arti
     topPin.position.set(0, 0.66, -0.02);
     head.add(hair, tuftL, tuftR, studL, studR, topPin);
   }
-  body.add(head);
+  upperBody.add(head);
 
   // Arms — lengan baja metalik, pelindung pergelangan tangan emas, cincin baja & kepalan tangan
   const makeArm = (xOff: number) => {
@@ -1494,13 +1625,16 @@ export function createHeroModel(char: CharacterDefinition, weaponTier = 0): Arti
     hitMeshes.push(upper);
     return arm;
   };
-  const armL = makeArm(isRaksa ? -0.49 : -0.46);
-  const armR = makeArm(isRaksa ? 0.49 : 0.46);
-  body.add(armL, armR);
+  // Dalam koordinat +Z menghadap depan: tangan kanan karakter berada di -X, tangan kiri di +X
+  const armR = makeArm(isRaksa ? -0.54 : -0.51);
+  const armL = makeArm(isRaksa ? 0.54 : 0.51);
+  armR.rotation.z = -0.14;
+  armL.rotation.z = 0.14;
+  upperBody.add(armL, armR);
 
-  // Weapon pivot on right hand
+  // Weapon pivot digenggam tepat oleh tangan kanan, sedikit keluar agar tidak menembus paha/badan
   const weaponPivot = new THREE.Group();
-  weaponPivot.position.set(0, -0.52, 0.1);
+  weaponPivot.position.set(-0.02, -0.6, 0.08);
   weaponPivot.add(buildWeapon(char.weaponStyle, char.colorAccent, weaponTier));
   armR.add(weaponPivot);
 
@@ -1553,6 +1687,13 @@ export function createHeroModel(char: CharacterDefinition, weaponTier = 0): Arti
     shadowPlane,
     effectGroup: elementalEffect.group,
     updateEffect: elementalEffect.update,
+    chestCrystal: chestEmblem,
+    skirtMeshes: [jarik, jarikTrim],
+    upperBody,
+    kneeL: legLData.kneePivot,
+    kneeR: legRData.kneePivot,
+    ankleL: legLData.anklePivot,
+    ankleR: legRData.anklePivot,
   };
 }
 
@@ -1910,13 +2051,15 @@ export function createGuardModel(variant: 'melee' | 'ranged' | 'elite'): Articul
     hitMeshes.push(upper);
     return arm;
   };
-  const armL = makeArm(-0.42);
-  const armR = makeArm(0.42);
+  const armR = makeArm(-0.46);
+  const armL = makeArm(0.46);
+  armR.rotation.z = -0.12;
+  armL.rotation.z = 0.12;
   body.add(armL, armR);
 
-  // Senjata prajurit: gagang kayu gelap + ujung logam berfaset + pelindung perunggu/emas
+  // Senjata prajurit digenggam di tangan kanan (-X) dengan jarak aman dari samping badan
   const weaponPivot = new THREE.Group();
-  weaponPivot.position.set(0, -0.5, 0.12);
+  weaponPivot.position.set(-0.02, -0.55, 0.1);
   if (variant === 'ranged') {
     const shaft = new THREE.Mesh(geos.spearShaft, mats.darkWood);
     shaft.rotation.x = Math.PI / 2;
@@ -2394,13 +2537,15 @@ export function createBossModel(boss: BossDefinition): ArticulatedFighter {
     hitMeshes.push(a);
     return arm;
   };
-  const armL = makeArm(el === 'tanah' ? -0.78 : -0.62);
-  const armR = makeArm(el === 'tanah' ? 0.78 : 0.62);
+  const armR = makeArm(el === 'tanah' ? -0.82 : -0.66);
+  const armL = makeArm(el === 'tanah' ? 0.82 : 0.66);
+  armR.rotation.z = -0.12;
+  armL.rotation.z = 0.12;
   body.add(armL, armR);
 
-  // Senjata bos berornamen & berfaset tajam
+  // Senjata bos digenggam di tangan kanan (-X) di samping badan
   const weaponPivot = new THREE.Group();
-  weaponPivot.position.set(0, -0.68, 0.16);
+  weaponPivot.position.set(-0.03, -0.72, 0.14);
   const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.058, 0.07, 1.62, 8), woodMat);
   shaft.rotation.x = Math.PI / 2;
   shaft.position.z = 0.56;

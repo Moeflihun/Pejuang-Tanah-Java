@@ -10,6 +10,14 @@ import {
   type LoadedModelHandle,
 } from '../game/modelLoader';
 
+import {
+  animateHeroPreview,
+  createMartialState,
+  getPreviewTurntableSpeed,
+  type MartialState,
+  type WeaponEmissiveEntry,
+} from '../game/heroPreviewChoreography';
+
 function isSoftwareWebGL(): boolean {
   try {
     const gl = document.createElement('canvas').getContext('webgl2');
@@ -24,6 +32,27 @@ function isSoftwareWebGL(): boolean {
   }
 }
 
+function collectWeaponEmissiveMats(weaponPivot: THREE.Group): WeaponEmissiveEntry[] {
+  const seen = new Set<THREE.Material>();
+  const entries: WeaponEmissiveEntry[] = [];
+  weaponPivot.traverse((obj) => {
+    if (!(obj instanceof THREE.Mesh)) return;
+    const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+    for (let i = 0; i < mats.length; i++) {
+      const m = mats[i];
+      if (
+        m instanceof THREE.MeshStandardMaterial &&
+        !seen.has(m) &&
+        m.emissiveIntensity > 0.1
+      ) {
+        seen.add(m);
+        entries.push({ mat: m, base: m.emissiveIntensity });
+      }
+    }
+  });
+  return entries;
+}
+
 interface CharacterPreview3DProps {
   character: CharacterDefinition;
   weaponTier?: number;
@@ -34,11 +63,13 @@ export function CharacterPreview3D({ character, weaponTier = 0, className = '' }
   const mountRef = useRef<HTMLDivElement>(null);
   const heroGroupRef = useRef<THREE.Group | null>(null);
   const heroModelRef = useRef<ArticulatedFighter | null>(null);
+  const weaponGlowsRef = useRef<WeaponEmissiveEntry[]>([]);
   const externalHandleRef = useRef<LoadedModelHandle | null>(null);
   const ringMatRef = useRef<THREE.MeshBasicMaterial | null>(null);
   const sceneRef = useRef<THREE.Scene | null>(null);
   const charRef = useRef<CharacterDefinition>(character);
   const weaponTierRef = useRef<number>(weaponTier);
+  const martialStateRef = useRef<MartialState>(createMartialState());
   charRef.current = character;
   weaponTierRef.current = weaponTier;
 
@@ -111,13 +142,14 @@ export function CharacterPreview3D({ character, weaponTier = 0, className = '' }
     disableShadowsOnObject(initial.root);
     heroGroupRef.current = initial.root;
     heroModelRef.current = initial;
+    weaponGlowsRef.current = collectWeaponEmissiveMats(initial.weaponPivot);
     scene.add(initial.root);
 
     let frameId = 0;
     let disposed = false;
     let angle = 0.35;
     let elapsed = 0;
-    let last = performance.now();
+    const clock = new THREE.Clock();
 
     const afterDraw = (cb: () => void) => {
       const gl = renderer.getContext() as WebGL2RenderingContext;
@@ -159,11 +191,9 @@ export function CharacterPreview3D({ character, weaponTier = 0, className = '' }
 
     const tick = () => {
       if (disposed) return;
-      const now = performance.now();
-      const dt = Math.min(0.05, (now - last) / 1000);
-      last = now;
+      const dt = Math.min(0.05, clock.getDelta());
       if (!contextLost) {
-        angle += dt * 0.68;
+        angle += dt * getPreviewTurntableSpeed(charRef.current);
         elapsed += dt;
         if (heroGroupRef.current) {
           heroGroupRef.current.rotation.y = angle;
@@ -172,10 +202,21 @@ export function CharacterPreview3D({ character, weaponTier = 0, className = '' }
           externalHandleRef.current.update(dt);
         }
         if (heroModelRef.current) {
-          heroModelRef.current.updateEffect?.(elapsed, dt);
+          let energyBoost = 0;
+          if (!externalHandleRef.current) {
+            energyBoost = animateHeroPreview(
+              heroModelRef.current,
+              martialStateRef.current,
+              charRef.current,
+              weaponGlowsRef.current,
+              elapsed,
+              dt,
+            );
+          }
+          heroModelRef.current.updateEffect?.(elapsed, dt, energyBoost);
           for (const child of heroModelRef.current.weaponPivot.children) {
             if (child.userData.weaponOrbit) {
-              child.rotation.z += dt * 3.0;
+              child.rotation.z += dt * (3.0 + energyBoost * 3.5);
             }
           }
         }
@@ -226,6 +267,7 @@ export function CharacterPreview3D({ character, weaponTier = 0, className = '' }
     const scene = sceneRef.current;
     if (!scene) return;
     let cancelled = false;
+    martialStateRef.current = createMartialState();
 
     if (externalHandleRef.current) {
       externalHandleRef.current.dispose();
@@ -239,6 +281,7 @@ export function CharacterPreview3D({ character, weaponTier = 0, className = '' }
     disableShadowsOnObject(rebuilt.root);
     heroGroupRef.current = rebuilt.root;
     heroModelRef.current = rebuilt;
+    weaponGlowsRef.current = collectWeaponEmissiveMats(rebuilt.weaponPivot);
     scene.add(rebuilt.root);
     if (ringMatRef.current) {
       ringMatRef.current.color.setHex(character.colorAccent);
