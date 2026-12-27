@@ -2504,10 +2504,15 @@ export function createGuardModel(variant: 'melee' | 'ranged' | 'elite'): Articul
   const legR = makeLeg(0.17);
   body.add(legL, legR);
 
+  // Upper body pivot at waist/hip so torso twist/lean articulates cleanly without detaching joints
+  const upperBody = new THREE.Group();
+  upperBody.position.set(0, 0, 0);
+  body.add(upperBody);
+
   // Torso berzirah redup + panel dada baja gelap berlis perunggu/emas
   const torso = new THREE.Mesh(geos.torso, tunicMat);
   torso.position.y = 0.36;
-  body.add(torso);
+  upperBody.add(torso);
   hitMeshes.push(torso);
 
   const chestPlate = new THREE.Mesh(geos.chestPlate, mats.darkSteel);
@@ -2519,7 +2524,7 @@ export function createGuardModel(variant: 'melee' | 'ranged' | 'elite'): Articul
   const emblem = new THREE.Mesh(geos.chestEmblem, trimMat);
   emblem.position.set(0, 0.48, 0.245);
   emblem.scale.set(1, 1.2, 0.45);
-  body.add(chestPlate, bevelTop, bevelBot, emblem);
+  upperBody.add(chestPlate, bevelTop, bevelBot, emblem);
 
   const belt = new THREE.Mesh(geos.belt, trimMat);
   belt.position.y = 0.08;
@@ -2528,7 +2533,8 @@ export function createGuardModel(variant: 'melee' | 'ranged' | 'elite'): Articul
   buckle.scale.set(1.15, 0.85, 0.45);
   const tabard = new THREE.Mesh(geos.tabard, clothMat);
   tabard.position.y = -0.1;
-  body.add(belt, buckle, tabard);
+  upperBody.add(belt, buckle);
+  body.add(tabard);
 
   // Shoulder pauldrons (lebih besar & berduri pada prajurit elite)
   const buildGuardPauldron = (side: -1 | 1) => {
@@ -2550,10 +2556,10 @@ export function createGuardModel(variant: 'melee' | 'ranged' | 'elite'): Articul
     }
     return pg;
   };
-  body.add(buildGuardPauldron(-1), buildGuardPauldron(1));
+  upperBody.add(buildGuardPauldron(-1), buildGuardPauldron(1));
 
   const sash = new THREE.Group();
-  body.add(sash);
+  upperBody.add(sash);
 
   // Head + Upgraded Shako / Pith Helmet
   const head = new THREE.Group();
@@ -2582,7 +2588,7 @@ export function createGuardModel(variant: 'melee' | 'ranged' | 'elite'): Articul
   const eyeGlow = new THREE.Mesh(geos.visor, isElite ? mats.eyeCrimson : mats.eyeAmber);
   eyeGlow.position.set(0, 0.22, 0.21);
   head.add(eyeGlow);
-  body.add(head);
+  upperBody.add(head);
 
   const makeArm = (xOff: number) => {
     const arm = new THREE.Group();
@@ -2601,7 +2607,7 @@ export function createGuardModel(variant: 'melee' | 'ranged' | 'elite'): Articul
   const armL = makeArm(0.46);
   armR.rotation.z = -0.12;
   armL.rotation.z = 0.12;
-  body.add(armL, armR);
+  upperBody.add(armL, armR);
 
   // Senjata prajurit digenggam di tangan kanan (-X) dengan jarak aman dari samping badan
   const weaponPivot = new THREE.Group();
@@ -2675,6 +2681,7 @@ export function createGuardModel(variant: 'melee' | 'ranged' | 'elite'): Articul
   return {
     root,
     body,
+    upperBody,
     head,
     armL,
     armR,
@@ -2789,12 +2796,17 @@ export function createBossModel(boss: BossDefinition): ArticulatedFighter {
   const legR = makeLeg(el === 'tanah' ? 0.3 : 0.24);
   body.add(legL, legR);
 
+  // Upper body pivot at waist/hip so boss torso twists & leans cleanly from the hip
+  const upperBody = new THREE.Group();
+  upperBody.position.set(0, 0, 0);
+  body.add(upperBody);
+
   // Torso — pelindung dada obsidian berbevel + bingkai emas + retakan energi bercahaya
   const torsoWidth = el === 'tanah' ? 1.18 : el === 'angin' ? 0.82 : 0.94;
   const torsoDepth = el === 'tanah' ? 0.74 : 0.58;
   const torso = new THREE.Mesh(new THREE.BoxGeometry(torsoWidth, 0.9, torsoDepth), primaryMat);
   torso.position.y = 0.45;
-  body.add(torso);
+  upperBody.add(torso);
   hitMeshes.push(torso);
 
   const chestW = torsoWidth * 0.88;
@@ -2816,14 +2828,14 @@ export function createBossModel(boss: BossDefinition): ArticulatedFighter {
   const buckle = new THREE.Mesh(new THREE.OctahedronGeometry(0.125, 0), obsidianMat);
   buckle.position.set(0, 0.06, torsoDepth * 0.5 + 0.08);
   buckle.scale.set(1.25, 0.9, 0.45);
-  body.add(chestPlate, topBevel, botBevel, leftBevel, rightBevel, collar, waistBelt, buckle);
+  upperBody.add(chestPlate, topBevel, botBevel, leftBevel, rightBevel, collar, waistBelt, buckle);
 
   // Retakan energi tipis bercahaya di dada agar bos tampak mengancam
   for (const dir of [-1, 1]) {
     const crack = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.3, 0.03), glowMat);
     crack.position.set(dir * 0.18, 0.54, chestD * 0.5 + 0.008);
     crack.rotation.z = dir * 0.38;
-    body.add(crack);
+    upperBody.add(crack);
   }
 
   // Ornamen elemen khas tiap bos
@@ -2832,17 +2844,18 @@ export function createBossModel(boss: BossDefinition): ArticulatedFighter {
     scaleSkirt.position.y = -0.06;
     const chestWave = new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.048, 6, 12), glowMat);
     chestWave.position.set(0, 0.54, chestD * 0.5 + 0.02);
-    body.add(scaleSkirt, chestWave);
+    body.add(scaleSkirt);
+    upperBody.add(chestWave);
   } else if (el === 'duri') {
     const chestCore = new THREE.Mesh(new THREE.OctahedronGeometry(0.18, 0), glowMat);
     chestCore.position.set(0, 0.54, chestD * 0.5 + 0.04);
-    body.add(chestCore);
+    upperBody.add(chestCore);
     for (let i = -1; i <= 1; i += 2) {
       const sp = new THREE.Mesh(new THREE.ConeGeometry(0.085, 0.46, 4), glowMat);
       sp.position.set(i * 0.34, 0.6, chestD * 0.5 + 0.06);
       sp.rotation.x = Math.PI * 0.38;
       sp.rotation.z = -i * 0.3;
-      body.add(sp);
+      upperBody.add(sp);
     }
     const vineSkirt = new THREE.Mesh(new THREE.CylinderGeometry(0.47, 0.58, 0.42, 7), accentMat);
     vineSkirt.position.y = -0.05;
@@ -2850,19 +2863,20 @@ export function createBossModel(boss: BossDefinition): ArticulatedFighter {
   } else if (el === 'tanah') {
     const runeCore = new THREE.Mesh(new THREE.OctahedronGeometry(0.22, 0), glowMat);
     runeCore.position.set(0, 0.54, chestD * 0.5 + 0.04);
-    body.add(runeCore);
+    upperBody.add(runeCore);
   } else if (el === 'angin') {
     const vest = new THREE.Mesh(new THREE.CylinderGeometry(0.44, 0.56, 0.52, 8), capeMat);
     vest.position.y = 0.04;
     const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.16, 0), glowMat);
     gem.position.set(0, 0.54, chestD * 0.5 + 0.04);
-    body.add(vest, gem);
+    upperBody.add(vest, gem);
   } else {
     const lavaCore = new THREE.Mesh(new THREE.OctahedronGeometry(0.21, 0), glowMat);
     lavaCore.position.set(0, 0.54, chestD * 0.5 + 0.04);
     const warSkirt = new THREE.Mesh(new THREE.CylinderGeometry(0.48, 0.64, 0.42, 8), obsidianMat);
     warSkirt.position.y = -0.06;
-    body.add(lavaCore, warSkirt);
+    body.add(warSkirt);
+    upperBody.add(lavaCore);
   }
 
   // Pelindung bahu (pauldron) besar berlapis dengan sambungan bulat & tanduk/duri tajam
@@ -2879,7 +2893,7 @@ export function createBossModel(boss: BossDefinition): ArticulatedFighter {
     rim.position.y = 0.18;
     pg.add(joint, lower, upper, rim);
     pg.rotation.z = -dir * 0.22;
-    body.add(pg);
+    upperBody.add(pg);
     return pg;
   };
 
@@ -2969,7 +2983,7 @@ export function createBossModel(boss: BossDefinition): ArticulatedFighter {
     capeTrim.position.set(0, -1.24, -0.3);
     sash.add(cape, capeTrim);
   }
-  body.add(sash);
+  upperBody.add(sash);
 
   // Distinct Head / Mahkota / Tanduk Berfaset Tajam + Mata Emissive
   const head = new THREE.Group();
@@ -3054,7 +3068,7 @@ export function createBossModel(boss: BossDefinition): ArticulatedFighter {
     head.add(helm, rim, visor, hornL, hornR, emberCrest);
     hitMeshes.push(helm);
   }
-  body.add(head);
+  upperBody.add(head);
 
   // Arms — lengan baja tebal + gauntlet emas/perunggu + kepalan tangan
   const makeArm = (xOff: number) => {
@@ -3087,7 +3101,7 @@ export function createBossModel(boss: BossDefinition): ArticulatedFighter {
   const armL = makeArm(el === 'tanah' ? 0.82 : 0.66);
   armR.rotation.z = -0.12;
   armL.rotation.z = 0.12;
-  body.add(armL, armR);
+  upperBody.add(armL, armR);
 
   // Senjata bos digenggam di tangan kanan (-X) di samping badan
   const weaponPivot = new THREE.Group();
@@ -3219,6 +3233,7 @@ export function createBossModel(boss: BossDefinition): ArticulatedFighter {
   return {
     root,
     body,
+    upperBody,
     head,
     armL,
     armR,

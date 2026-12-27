@@ -58,6 +58,18 @@ import {
   executeHeroSkillVFX,
   executeHeroUltimateVFX,
 } from './heroSkillVfx';
+import {
+  SlashTrailManager,
+  applyAttackPoseToFighter,
+  getAttackMotionKind,
+  getBossWeaponFamily,
+  getGuardWeaponFamily,
+  getHeroWeaponFamily,
+  mapEnemyPhaseToAttackProgress,
+  resetCombatUpperPose,
+  type AttackMotionKind,
+  type CombatWeaponFamily,
+} from './combatAttackAnim';
 import { createSkyDomeTexture } from './textures';
 import {
   createBeastModel,
@@ -143,6 +155,11 @@ interface EnemyEntity {
   baseDamage?: number;
   enragedLevel?: number;
   externalModel?: LoadedModelHandle;
+  weaponFamily?: CombatWeaponFamily;
+  baseBodyY?: number;
+  attackCombo?: number;
+  attackWindupTotal?: number;
+  attackRecoverTotal?: number;
 }
 
 interface BossElementConfig {
@@ -281,6 +298,13 @@ interface ShadowClone {
   life: number;
   attackTimer: number;
   targetId: number | null;
+  weaponFamily: CombatWeaponFamily;
+  comboIdx: number;
+  swingTimer: number;
+  swingDuration: number;
+  swingKind: AttackMotionKind;
+  swingTrailDone: boolean;
+  accentColor: number;
 }
 
 interface PillarEffect {
@@ -370,7 +394,7 @@ export class PejuangEngine {
   private frameId = 0;
   private disposed = false;
   private contextLost = false;
-  private lastTime = 0;
+  private frameClock = new THREE.Clock();
   private hudTimer = 0;
   private clockTime = 0;
   private graphicsQuality: GraphicsQuality = 'seimbang';
@@ -465,11 +489,16 @@ export class PejuangEngine {
   private clones: ShadowClone[] = [];
   private kilatVfx: KilatVfxManager;
   private heroSkillVfx: HeroSkillVfxManager;
+  private slashTrails: SlashTrailManager;
   private kilatChain: KilatChainState | null = null;
   private kilatSkyUlt: KilatSkyUltState | null = null;
   private kilatLandingTimer = 0;
-  private slashArc: THREE.Mesh;
-  private slashTimer = 0;
+  private playerWeaponFamily: CombatWeaponFamily;
+  private playerSwingTimer = 0;
+  private playerSwingDuration = 0.26;
+  private playerSwingKind: AttackMotionKind = 'diag_down';
+  private playerSwingTrailDone = false;
+  private playerSwingShakeDone = false;
 
   // Online 2-player co-op partner & shared combat state
   private isCoopOnline = false;
@@ -494,8 +523,12 @@ export class PejuangEngine {
   private partnerLastActionSeq = -1;
   private partnerLastSeenMs = 0;
   private partnerActionTimer = 0;
-  private partnerSlashArc: THREE.Mesh | null = null;
-  private partnerSlashTimer = 0;
+  private partnerWeaponFamily: CombatWeaponFamily = 'blade_fast';
+  private partnerComboIdx = 0;
+  private partnerSwingTimer = 0;
+  private partnerSwingDuration = 0.26;
+  private partnerSwingKind: AttackMotionKind = 'diag_down';
+  private partnerSwingTrailDone = false;
   private partnerClones: ShadowClone[] = [];
   private partnerGiantScale = 1;
   private partnerStealthTimer = 0;
@@ -625,6 +658,8 @@ export class PejuangEngine {
     this.weather = new WeatherSystem(this.scene, this.isSoftwareGl);
     this.kilatVfx = new KilatVfxManager(this.scene);
     this.heroSkillVfx = new HeroSkillVfxManager(this.scene);
+    this.slashTrails = new SlashTrailManager(this.scene);
+    this.playerWeaponFamily = getHeroWeaponFamily(character.weaponStyle);
     this.currentWeatherPost = 1;
 
     // Higher durability for extended ~5-minute-style multi-wave melee brawls per post
@@ -647,18 +682,6 @@ export class PejuangEngine {
       },
       () => !this.disposed,
     );
-
-    const arcGeo = new THREE.RingGeometry(1.25, 2.75, 18, 1, -Math.PI * 0.45, Math.PI * 0.9);
-    const arcMat = new THREE.MeshBasicMaterial({
-      color: character.colorAccent,
-      transparent: true,
-      opacity: 0,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-    });
-    this.slashArc = new THREE.Mesh(arcGeo, arcMat);
-    this.slashArc.rotation.x = -Math.PI / 2;
-    this.scene.add(this.slashArc);
 
     // Initialize wave quotas for all 10 posts
     // Online 2P co-op doubles EVERY post's guards, bosses, AND fierce beast companions!
@@ -725,7 +748,7 @@ export class PejuangEngine {
       this.renderer.compile(this.scene, this.camera);
     }
 
-    this.lastTime = performance.now();
+    this.frameClock.start();
     sfx.startHeroMusic(this.character.id, 'battle');
     this.emitHud();
     this.scheduleNextFrame();
@@ -863,6 +886,9 @@ export class PejuangEngine {
             : `Prajurit Pedang Pos ${postNumber}`,
       title: '',
       attackName: variant === 'elite' ? 'Hantaman Gada' : variant === 'ranged' ? 'Tembakan Energi' : 'Sabetan Pedang',
+      weaponFamily: getGuardWeaponFamily(variant),
+      baseBodyY: model.body.position.y,
+      attackCombo: 0,
     };
     this.enemies.push(entity);
 
@@ -1010,6 +1036,9 @@ export class PejuangEngine {
         buffLabel: cfg.buffLabel,
         buffColor: cfg.colorGlow,
         dmgBoost: 1,
+        weaponFamily: getBossWeaponFamily(cfg.weaponType),
+        baseBodyY: model.body.position.y,
+        attackCombo: 0,
       };
       this.enemies.push(bossEntity);
 
@@ -1331,10 +1360,10 @@ export class PejuangEngine {
     this.kilatChain = null;
     this.kilatSkyUlt = null;
     this.kilatLandingTimer = 0;
+    this.playerSwingTimer = 0;
     this.heroSkillVfx?.clearPending();
     this.playerModel.root.visible = true;
     this.playerModel.root.position.copy(this.pPos);
-    this.slashArc.visible = true;
     this.spawnRing(this.pPos, 0x58d68d, 0.8, 7.2, 0.65);
     this.spawnParticles(this.pPos, 0xf0c96f, 20, 10, 1.2, 6);
     sfx.scrollPickup();
@@ -1386,7 +1415,7 @@ export class PejuangEngine {
 
     this.phase = 'playing';
     sfx.setMusicIntensity(this.currentPost === POST_COUNT ? 'boss' : 'battle');
-    this.lastTime = performance.now();
+    this.frameClock.getDelta();
     this.emitHud();
   }
 
@@ -1431,7 +1460,7 @@ export class PejuangEngine {
 
   private handleContextRestored = (): void => {
     this.contextLost = false;
-    this.lastTime = performance.now();
+    this.frameClock.getDelta();
     try {
       if (!this.isSoftwareGl) {
         this.renderer.compile(this.scene, this.camera);
@@ -1444,7 +1473,7 @@ export class PejuangEngine {
 
   private handleVisibility = (): void => {
     if (document.visibilityState === 'visible') {
-      this.lastTime = performance.now();
+      this.frameClock.getDelta();
     }
   };
 
@@ -1547,13 +1576,8 @@ export class PejuangEngine {
       this.partnerModel = null;
       this.partnerCharId = '';
     }
-    if (this.partnerSlashArc) {
-      this.scene.remove(this.partnerSlashArc);
-      this.partnerSlashArc.geometry.dispose();
-      (this.partnerSlashArc.material as THREE.Material).dispose();
-      this.partnerSlashArc = null;
-      this.partnerSlashTimer = 0;
-    }
+    this.partnerSwingTimer = 0;
+    this.partnerComboIdx = 0;
     for (const c of this.partnerClones) {
       this.scene.remove(c.model.root);
       this.disposeEnemyVisuals(c.model.root);
@@ -1595,6 +1619,9 @@ export class PejuangEngine {
       this.partnerModel = createHeroModel(charDef, this.partnerWeaponTier);
       disableShadowsOnObject(this.partnerModel.root);
       this.partnerCharId = state.charId;
+      this.partnerWeaponFamily = getHeroWeaponFamily(charDef.weaponStyle);
+      this.partnerComboIdx = 0;
+      this.partnerSwingTimer = 0;
       this.partnerCharAccentHex = charDef.accentHex || '#7DD3FC';
       this.partnerPos.set(state.x, state.y, state.z);
       this.partnerPrevPos.copy(this.partnerPos);
@@ -1612,18 +1639,6 @@ export class PejuangEngine {
         },
         () => !this.disposed && this.partnerModel === targetPartner,
       );
-
-      const pArcGeo = new THREE.RingGeometry(1.25, 2.75, 18, 1, -Math.PI * 0.45, Math.PI * 0.9);
-      const pArcMat = new THREE.MeshBasicMaterial({
-        color: charDef.colorAccent,
-        transparent: true,
-        opacity: 0,
-        side: THREE.DoubleSide,
-        depthWrite: false,
-      });
-      this.partnerSlashArc = new THREE.Mesh(pArcGeo, pArcMat);
-      this.partnerSlashArc.rotation.x = -Math.PI / 2;
-      this.scene.add(this.partnerSlashArc);
 
       if (this.isCoopOnline && !this.coopWeaponSent && this.weaponTier > 0) {
         this.coopWeaponSent = true;
@@ -1851,7 +1866,7 @@ export class PejuangEngine {
     } else if (this.phase === 'paused' && !paused) {
       this.phase = 'playing';
       sfx.setMusicIntensity(this.currentPost === POST_COUNT ? 'boss' : 'battle');
-      this.lastTime = performance.now();
+      this.frameClock.getDelta();
       this.emitHud();
     }
   }
@@ -2278,9 +2293,9 @@ export class PejuangEngine {
       this.kilatChain = null;
       this.kilatSkyUlt = null;
       this.kilatLandingTimer = 0;
+      this.playerSwingTimer = 0;
       this.heroSkillVfx?.clearPending();
       this.playerModel.root.visible = false;
-      this.slashArc.visible = false;
       this.spawnRing(this.pPos, 0xd43b3b, 0.6, 5.4, 0.55);
       this.spawnParticles(this.pPos, 0xd43b3b, 18, 10, 1.25);
 
@@ -2380,20 +2395,22 @@ export class PejuangEngine {
     this.pVel.x = Math.sin(this.pYaw) * lunge;
     this.pVel.z = Math.cos(this.pYaw) * lunge;
 
-    this.slashTimer = 0.2;
-    this.slashArc.position.set(
+    const weaponStats = getWeaponForTier(this.character.id, this.weaponTier);
+    this.playerSwingDuration = step === 3 ? 0.36 : 0.26;
+    this.playerSwingTimer = this.playerSwingDuration;
+    this.playerSwingKind = getAttackMotionKind(this.playerWeaponFamily, step, step === 3);
+    this.playerSwingTrailDone = false;
+    this.playerSwingShakeDone = false;
+
+    sfx.slash(step % 3);
+    this.markCoopAction('attack');
+    _v3.set(
       this.pPos.x + Math.sin(this.pYaw) * 1.35,
       this.pPos.y + 1.15,
       this.pPos.z + Math.cos(this.pYaw) * 1.35,
     );
-    const weaponStats = getWeaponForTier(this.character.id, this.weaponTier);
-    this.slashArc.rotation.z = -this.pYaw + Math.PI / 2 + (step % 2 === 0 ? 0.25 : -0.25);
-    this.slashArc.scale.setScalar((step === 3 ? 1.55 : 1.05 + step * 0.1) * this.giantScale * weaponStats.rangeMult);
-
-    sfx.slash(step % 3);
-    this.markCoopAction('attack');
     this.spawnParticles(
-      this.slashArc.position,
+      _v3,
       step === 3 ? 0xffcf6e : this.character.colorAccent,
       step === 3 ? 6 : 4,
       step === 3 ? 7.5 : 5.5,
@@ -2419,6 +2436,11 @@ export class PejuangEngine {
     this.cdRush = 1.15;
     this.rushActiveTimer = 0.26;
     this.invulnTimer = Math.max(this.invulnTimer, 0.24);
+    this.playerSwingDuration = 0.26;
+    this.playerSwingTimer = 0.26;
+    this.playerSwingKind = 'thrust';
+    this.playerSwingTrailDone = false;
+    this.playerSwingShakeDone = false;
 
     const target = this.findNearestUnlockedEnemy(16);
     if (target) {
@@ -2902,6 +2924,13 @@ export class PejuangEngine {
       life: 9.0,
       attackTimer: 0.4,
       targetId: initialTarget?.id ?? null,
+      weaponFamily: getHeroWeaponFamily(charDef.weaponStyle),
+      comboIdx: 0,
+      swingTimer: 0,
+      swingDuration: 0.25,
+      swingKind: 'diag_down',
+      swingTrailDone: false,
+      accentColor: charDef.colorAccent,
     };
     list.push(clone);
   }
@@ -2979,17 +3008,26 @@ export class PejuangEngine {
     for (const c of clones) {
       c.attackTimer -= dt;
       const target = activeTargets.get(c) ?? null;
+      let moving = false;
       if (target) {
         const dx = target.pos.x - c.pos.x;
         const dz = target.pos.z - c.pos.z;
         const d = Math.hypot(dx, dz);
         c.yaw = Math.atan2(dx, dz);
         if (d > 2.2) {
+          moving = true;
           c.pos.x += (dx / d) * 9.2 * dt;
           c.pos.z += (dz / d) * 9.2 * dt;
-        } else if (dealDamage && c.attackTimer <= 0) {
+        } else if (c.attackTimer <= 0) {
           c.attackTimer = 0.65;
-          this.damageEnemy(target, 24, 5, c.pos, false);
+          c.swingKind = getAttackMotionKind(c.weaponFamily, c.comboIdx, c.comboIdx === 3);
+          c.comboIdx = (c.comboIdx + 1) % 4;
+          c.swingDuration = 0.25;
+          c.swingTimer = c.swingDuration;
+          c.swingTrailDone = false;
+          if (dealDamage) {
+            this.damageEnemy(target, 24, 5, c.pos, false);
+          }
         }
       }
 
@@ -3009,8 +3047,21 @@ export class PejuangEngine {
       c.pos.y = getGroundHeightAt(c.pos.x, c.pos.z);
       c.model.root.position.copy(c.pos);
       c.model.root.rotation.y = c.yaw;
-      c.model.legL.rotation.x = Math.sin(this.clockTime * 14 + c.life) * 0.6;
-      c.model.legR.rotation.x = -c.model.legL.rotation.x;
+      const runSwing = moving ? Math.sin(this.clockTime * 14 + c.life) * 0.6 : 0;
+      if (c.swingTimer > 0) {
+        c.swingTimer = Math.max(0, c.swingTimer - dt);
+        const prog = 1 - c.swingTimer / Math.max(0.001, c.swingDuration);
+        const res = applyAttackPoseToFighter(c.model, c.swingKind, c.weaponFamily, prog, 0.95, runSwing);
+        if (res.inSnapPhase && !c.swingTrailDone) {
+          c.swingTrailDone = true;
+          this.slashTrails.spawn(c.pos, c.yaw, c.swingKind, c.accentColor, 0.85, 0.16);
+        }
+      } else {
+        c.model.body.position.y = 0.95;
+        c.model.legL.rotation.x = runSwing;
+        c.model.legR.rotation.x = -runSwing;
+        resetCombatUpperPose(c.model, runSwing, false);
+      }
     }
   }
 
@@ -3347,10 +3398,8 @@ export class PejuangEngine {
   private tick(): void {
     if (this.disposed) return;
 
-    const now = performance.now();
-    const rawDt = Math.max(0, (now - this.lastTime) / 1000);
-    this.lastTime = now;
-    const dt = Math.min(rawDt, 0.05);
+    const rawDt = this.frameClock.getDelta();
+    const dt = Math.min(Math.max(0, rawDt), 0.05);
 
     if (this.contextLost) {
       this.scheduleNextFrame();
@@ -3774,22 +3823,48 @@ export class PejuangEngine {
       const k = this.kilatLandingTimer / 0.24;
       this.playerModel.legL.rotation.x = -0.45 * k;
       this.playerModel.legR.rotation.x = 0.42 * k;
-      this.playerModel.armL.rotation.x = -1.1 * k;
-      this.playerModel.armR.rotation.x = 0.72 * k;
-      this.playerModel.weaponPivot.rotation.x = 0.48 * k;
+      this.playerModel.armL.rotation.set(-1.1 * k, 0, 0.22);
+      this.playerModel.armR.rotation.set(0.72 * k, 0, -0.22);
+      this.playerModel.weaponPivot.rotation.set(0.48 * k, 0, 0);
+      if (this.playerModel.upperBody) {
+        this.playerModel.upperBody.rotation.set(0.18 * k, 0, 0);
+      }
       this.playerModel.sash.rotation.x = 0.65 * k + Math.sin(this.clockTime * 16) * 0.14;
       this.playerModel.body.position.y = 0.95 - 0.16 * k;
+    } else if (this.playerSwingTimer > 0) {
+      this.playerSwingTimer = Math.max(0, this.playerSwingTimer - dt);
+      const swingProg = 1 - this.playerSwingTimer / Math.max(0.001, this.playerSwingDuration);
+      const swingRes = applyAttackPoseToFighter(
+        this.playerModel,
+        this.playerSwingKind,
+        this.playerWeaponFamily,
+        swingProg,
+        0.95,
+        runSwing,
+      );
+      if (swingRes.inSnapPhase && !this.playerSwingTrailDone) {
+        this.playerSwingTrailDone = true;
+        const weaponStats = getWeaponForTier(this.character.id, this.weaponTier);
+        const isFinisher = this.playerSwingDuration > 0.3;
+        const trailColor = isFinisher ? 0xffcf6e : this.character.colorAccent;
+        this.slashTrails.spawn(
+          this.pPos,
+          this.pYaw,
+          this.playerSwingKind,
+          trailColor,
+          this.giantScale * weaponStats.rangeMult * (isFinisher ? 1.28 : 1.0),
+          isFinisher ? 0.2 : 0.17,
+        );
+      }
+      if (swingRes.isHeavyImpact && !this.playerSwingShakeDone) {
+        this.playerSwingShakeDone = true;
+        this.shakeAmp = Math.max(this.shakeAmp, 0.18);
+      }
+      this.playerModel.sash.rotation.x = 0.28 + Math.min(0.8, hSpeed * 0.06) + Math.sin(this.clockTime * 12) * 0.14;
     } else {
       this.playerModel.legL.rotation.x = runSwing;
       this.playerModel.legR.rotation.x = -runSwing;
-      this.playerModel.armL.rotation.x = this.attackTimer > 0 ? -0.9 : -runSwing * 0.6;
-      if (this.attackTimer > 0 || this.rushActiveTimer > 0) {
-        this.playerModel.armR.rotation.x = -1.7 + (this.attackTimer / 0.25) * 1.1;
-        this.playerModel.weaponPivot.rotation.x = 0.65;
-      } else {
-        this.playerModel.armR.rotation.x = runSwing * 0.55 - 0.15;
-        this.playerModel.weaponPivot.rotation.x = 0;
-      }
+      resetCombatUpperPose(this.playerModel, runSwing, false);
       this.playerModel.sash.rotation.x = 0.2 + Math.min(0.8, hSpeed * 0.06) + Math.sin(this.clockTime * 11) * 0.12;
       this.playerModel.body.position.y =
         0.95 + (this.grounded ? Math.abs(Math.sin(this.clockTime * 13)) * Math.min(1, hSpeed / 6) * 0.08 : 0);
@@ -3829,13 +3904,6 @@ export class PejuangEngine {
         mat.transparent = false;
       }
     });
-
-    if (this.slashTimer > 0) {
-      this.slashTimer -= dt;
-      (this.slashArc.material as THREE.MeshBasicMaterial).opacity = Math.max(0, this.slashTimer / 0.2) * 0.85;
-    } else {
-      (this.slashArc.material as THREE.MeshBasicMaterial).opacity = 0;
-    }
 
     // Update shadow clones (scattered across distinct enemies!)
     this.updateShadowClones(this.clones, true, dt);
@@ -3929,12 +3997,35 @@ export class PejuangEngine {
     const pCurScale = model.root.scale.x;
     model.root.scale.setScalar(THREE.MathUtils.damp(pCurScale, this.partnerGiantScale, 6, dt));
 
-    if (this.partnerActionTimer > 0) {
-      model.armR.rotation.x = -1.75;
-      model.weaponPivot.rotation.x = 0.65;
+    if (this.partnerSwingTimer > 0) {
+      this.partnerSwingTimer = Math.max(0, this.partnerSwingTimer - dt);
+      const pProg = 1 - this.partnerSwingTimer / Math.max(0.001, this.partnerSwingDuration);
+      const pRes = applyAttackPoseToFighter(
+        model,
+        this.partnerSwingKind,
+        this.partnerWeaponFamily,
+        pProg,
+        0.95,
+        runSwing,
+      );
+      if (pRes.inSnapPhase && !this.partnerSwingTrailDone) {
+        this.partnerSwingTrailDone = true;
+        const charDef = getCharacterById(st.charId);
+        this.slashTrails.spawn(
+          this.partnerPos,
+          this.partnerYaw,
+          this.partnerSwingKind,
+          charDef.colorAccent,
+          this.partnerGiantScale,
+          0.17,
+        );
+      }
+    } else if (this.partnerActionTimer > 0) {
+      model.armR.rotation.x = -1.35;
+      model.weaponPivot.rotation.x = 0.45;
     } else {
-      model.armR.rotation.x = runSwing * 0.5 - 0.12;
-      model.weaponPivot.rotation.x = 0;
+      model.body.position.y = 0.95;
+      resetCombatUpperPose(model, runSwing, false);
     }
     for (const child of model.weaponPivot.children) {
       if (child.userData.weaponOrbit) {
@@ -3967,16 +4058,6 @@ export class PejuangEngine {
       }
     });
 
-    if (this.partnerSlashArc) {
-      if (this.partnerSlashTimer > 0) {
-        this.partnerSlashTimer -= dt;
-        (this.partnerSlashArc.material as THREE.MeshBasicMaterial).opacity =
-          Math.max(0, this.partnerSlashTimer / 0.22) * 0.85;
-      } else {
-        (this.partnerSlashArc.material as THREE.MeshBasicMaterial).opacity = 0;
-      }
-    }
-
     if (this.partnerLabelSprite) {
       const yOffset = 2.85 * model.root.scale.x;
       this.partnerLabelSprite.position.set(this.partnerPos.x, this.partnerPos.y + yOffset, this.partnerPos.z);
@@ -3991,31 +4072,20 @@ export class PejuangEngine {
       const charDef = getCharacterById(st.charId);
       const partnerSk = resolveCharacterSkill(charDef, this.globalConfig);
       if (st.action === 'attack') {
-        this.partnerActionTimer = 0.25;
-        this.partnerSlashTimer = 0.22;
-        if (this.partnerSlashArc) {
-          this.partnerSlashArc.position.set(
-            this.partnerPos.x + Math.sin(this.partnerYaw) * 1.35,
-            this.partnerPos.y + 1.15,
-            this.partnerPos.z + Math.cos(this.partnerYaw) * 1.35,
-          );
-          this.partnerSlashArc.rotation.z = -this.partnerYaw + Math.PI / 2;
-          this.partnerSlashArc.scale.setScalar(1.15 * this.partnerGiantScale);
-        }
+        this.partnerActionTimer = 0.26;
+        this.partnerSwingDuration = 0.26;
+        this.partnerSwingTimer = 0.26;
+        this.partnerSwingKind = getAttackMotionKind(this.partnerWeaponFamily, this.partnerComboIdx, this.partnerComboIdx === 3);
+        this.partnerComboIdx = (this.partnerComboIdx + 1) % 4;
+        this.partnerSwingTrailDone = false;
         this.spawnRing(this.partnerPos, charDef.colorAccent, 0.5, 2.9, 0.28);
         sfx.slash(0);
       } else if (st.action === 'rush') {
         this.partnerActionTimer = 0.3;
-        this.partnerSlashTimer = 0.24;
-        if (this.partnerSlashArc) {
-          this.partnerSlashArc.position.set(
-            this.partnerPos.x + Math.sin(this.partnerYaw) * 1.6,
-            this.partnerPos.y + 1.15,
-            this.partnerPos.z + Math.cos(this.partnerYaw) * 1.6,
-          );
-          this.partnerSlashArc.rotation.z = -this.partnerYaw + Math.PI / 2;
-          this.partnerSlashArc.scale.setScalar(1.55 * this.partnerGiantScale);
-        }
+        this.partnerSwingDuration = 0.26;
+        this.partnerSwingTimer = 0.26;
+        this.partnerSwingKind = 'thrust';
+        this.partnerSwingTrailDone = false;
         this.spawnRing(this.partnerPos, charDef.colorAccent, 0.6, 4.4, 0.35);
         this.spawnParticles(this.partnerPos, charDef.colorAccent, 10, 9, 1.0);
         sfx.slash(2);
@@ -4137,7 +4207,8 @@ export class PejuangEngine {
         e.model.root.position.copy(e.pos);
         e.yaw = 0;
         e.model.root.rotation.y = e.yaw;
-        e.model.body.position.y = 0.9 + Math.sin(this.clockTime * 2.5 + e.id) * 0.04;
+        e.model.body.position.y =
+          (e.kind === 'beast' ? 0.72 : (e.baseBodyY ?? 0.9)) + Math.sin(this.clockTime * 2.5 + e.id) * 0.04;
         continue;
       }
 
@@ -4169,10 +4240,16 @@ export class PejuangEngine {
           const ty = getGroundHeightAt(e.telegraphTarget.x, e.telegraphTarget.z);
           e.telegraphRing.position.set(e.telegraphTarget.x, ty + 0.09, e.telegraphTarget.z);
         }
+        const eFamily: CombatWeaponFamily =
+          e.weaponFamily ?? (e.kind === 'elite' ? 'heavy_club' : e.kind === 'ranged' ? 'polearm' : 'blade_fast');
+        const eKind = getAttackMotionKind(eFamily, e.attackCombo ?? 0, false);
         if (e.kind === 'beast') {
           e.model.body.position.y = 0.72 + Math.sin(this.clockTime * 20 + e.id) * 0.05;
         } else {
-          e.model.armR.rotation.x = -2.25;
+          const wTotal = e.attackWindupTotal || (isBoss ? 0.7 : 0.27);
+          const wNorm = 1 - Math.max(0, e.stateTimer) / wTotal;
+          const wProg = mapEnemyPhaseToAttackProgress('windup', wNorm, eFamily);
+          applyAttackPoseToFighter(e.model, eKind, eFamily, wProg, e.baseBodyY ?? 0.9, 0);
         }
         if (e.stateTimer <= 0) {
           if (e.telegraphRing) (e.telegraphRing.material as THREE.MeshBasicMaterial).opacity = 0;
@@ -4183,6 +4260,14 @@ export class PejuangEngine {
           const strikeRadius =
             e.kind === 'boss' ? 5.6 : e.kind === 'mini_boss' ? 4.2 : e.kind === 'beast' ? 2.9 : 2.55;
           const strikeColor = isBoss ? (e.buffColor ?? 0xff453a) : e.kind === 'beast' ? 0xf97316 : 0xff453a;
+          if (e.kind !== 'beast') {
+            const trailScale = isBoss ? Math.max(1.25, e.model.body.scale.x * 1.15) : e.kind === 'elite' ? 1.15 : 0.92;
+            const trailColor = isBoss ? (e.buffColor ?? 0xff453a) : e.kind === 'elite' ? 0xf59e0b : 0xff453a;
+            this.slashTrails.spawn(e.pos, e.yaw, eKind, trailColor, trailScale, isBoss ? 0.2 : 0.16);
+            if (eFamily === 'heavy_club' && eKind === 'overhead_slam') {
+              this.shakeAmp = Math.max(this.shakeAmp, isBoss ? 0.56 : 0.16);
+            }
+          }
           this.spawnRing(e.telegraphTarget, strikeColor, 0.5, strikeRadius, 0.42);
           this.spawnParticles(e.telegraphTarget, strikeColor, isBoss ? 14 : e.kind === 'beast' ? 10 : 6, 9, 1.1);
           if (isBoss) this.shakeAmp = Math.max(this.shakeAmp, 0.48);
@@ -4196,11 +4281,20 @@ export class PejuangEngine {
           }
           e.state = 'recover';
           e.stateTimer = isBoss ? 0.52 : e.kind === 'beast' ? 0.34 : 0.28;
+          e.attackRecoverTotal = e.stateTimer;
           e.attackCooldown = e.attackInterval;
         }
       } else if (e.state === 'recover') {
         e.stateTimer -= dt;
-        e.model.armR.rotation.x = -0.3;
+        if (e.kind !== 'beast') {
+          const eFamily: CombatWeaponFamily =
+            e.weaponFamily ?? (e.kind === 'elite' ? 'heavy_club' : e.kind === 'ranged' ? 'polearm' : 'blade_fast');
+          const eKind = getAttackMotionKind(eFamily, e.attackCombo ?? 0, false);
+          const rTotal = e.attackRecoverTotal || (isBoss ? 0.52 : 0.28);
+          const rNorm = 1 - Math.max(0, e.stateTimer) / rTotal;
+          const rProg = mapEnemyPhaseToAttackProgress('recover', rNorm, eFamily);
+          applyAttackPoseToFighter(e.model, eKind, eFamily, rProg, e.baseBodyY ?? 0.9, 0);
+        }
         if (e.stateTimer <= 0) e.state = 'chase';
       } else if (e.snareTimer <= 0 && !bothHidden) {
         if (e.kind === 'ranged') {
@@ -4254,6 +4348,8 @@ export class PejuangEngine {
           if (isBoss && dist < 7.4) {
             e.state = 'windup';
             e.stateTimer = e.kind === 'boss' ? 0.72 : 0.68;
+            e.attackWindupTotal = e.stateTimer;
+            e.attackCombo = ((e.attackCombo ?? -1) + 1) % 3;
             e.telegraphTarget.set(targetPos.x, 0, targetPos.z);
             sfx.bossTelegraph();
           } else if (e.kind === 'beast' && dist < e.radius + 4.4) {
@@ -4264,6 +4360,8 @@ export class PejuangEngine {
           } else if (!isBoss && e.kind !== 'beast' && dist < e.radius + 2.65) {
             e.state = 'windup';
             e.stateTimer = 0.27;
+            e.attackWindupTotal = e.stateTimer;
+            e.attackCombo = ((e.attackCombo ?? -1) + 1) % 3;
             e.telegraphTarget.set(targetPos.x, 0, targetPos.z);
           }
         }
@@ -4310,9 +4408,12 @@ export class PejuangEngine {
         }
       } else {
         const walk = spd > 0.4 ? Math.sin(this.clockTime * 12 + e.id) * 0.58 : 0;
-        e.model.legL.rotation.x = walk;
-        e.model.legR.rotation.x = -walk;
-        if (e.state !== 'windup') e.model.armR.rotation.x = -walk * 0.45;
+        if (e.state !== 'windup' && e.state !== 'recover') {
+          e.model.legL.rotation.x = walk;
+          e.model.legR.rotation.x = -walk;
+          e.model.body.position.y = (e.baseBodyY ?? 0.9) + (spd > 0.4 ? Math.abs(walk) * 0.04 : 0);
+          resetCombatUpperPose(e.model, walk, true);
+        }
       }
 
       if (e.externalModel) {
@@ -4450,6 +4551,7 @@ export class PejuangEngine {
 
     this.kilatVfx.update(dt, Boolean(this.kilatSkyUlt && this.kilatSkyUlt.timer > 0), this.clockTime);
     this.heroSkillVfx.update(dt, this.clockTime);
+    this.slashTrails.update(dt);
   }
 
   /** Langkah berantai "Kilat Hiraishin" — melompat zig-zag tiap 0.095 dtk dengan jejak petir & afterimage */
@@ -4785,6 +4887,7 @@ export class PejuangEngine {
     this.weather?.dispose(this.scene);
     this.kilatVfx?.dispose();
     this.heroSkillVfx?.dispose();
+    this.slashTrails?.dispose();
     this.env?.dispose();
     this.enemies.forEach((e) => {
       e.externalModel?.dispose();
