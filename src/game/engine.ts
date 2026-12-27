@@ -2022,6 +2022,9 @@ export class PejuangEngine {
         fighter.shieldDome,
         fighter.shadowPlane,
       ]);
+      if (fighter.effectGroup) {
+        keepVisible.add(fighter.effectGroup);
+      }
       for (const child of fighter.root.children) {
         if (!keepVisible.has(child)) {
           child.visible = false;
@@ -3690,6 +3693,7 @@ export class PejuangEngine {
     (this.playerModel.shieldDome.material as THREE.MeshBasicMaterial).opacity =
       this.shieldFactor < 0.9 ? 0.34 : 0;
     this.playerModel.shieldDome.rotation.y += dt * 1.5;
+    this.playerModel.updateEffect?.(this.clockTime, dt);
 
     this.playerModel.hitMeshes.forEach((m) => {
       const mat = m.material as THREE.MeshStandardMaterial;
@@ -3833,6 +3837,7 @@ export class PejuangEngine {
     model.auraRing.rotation.z += dt * 2.5;
     (model.shieldDome.material as THREE.MeshBasicMaterial).opacity = this.partnerShieldTimer > 0 ? 0.34 : 0;
     model.shieldDome.rotation.y += dt * 1.5;
+    model.updateEffect?.(this.clockTime, dt);
 
     model.hitMeshes.forEach((m) => {
       const mat = m.material as THREE.MeshStandardMaterial;

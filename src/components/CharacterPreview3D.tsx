@@ -116,6 +116,7 @@ export function CharacterPreview3D({ character, weaponTier = 0, className = '' }
     let frameId = 0;
     let disposed = false;
     let angle = 0.35;
+    let elapsed = 0;
     let last = performance.now();
 
     const afterDraw = (cb: () => void) => {
@@ -163,6 +164,7 @@ export function CharacterPreview3D({ character, weaponTier = 0, className = '' }
       last = now;
       if (!contextLost) {
         angle += dt * 0.68;
+        elapsed += dt;
         if (heroGroupRef.current) {
           heroGroupRef.current.rotation.y = angle;
         }
@@ -170,6 +172,7 @@ export function CharacterPreview3D({ character, weaponTier = 0, className = '' }
           externalHandleRef.current.update(dt);
         }
         if (heroModelRef.current) {
+          heroModelRef.current.updateEffect?.(elapsed, dt);
           for (const child of heroModelRef.current.weaponPivot.children) {
             if (child.userData.weaponOrbit) {
               child.rotation.z += dt * 3.0;
@@ -253,6 +256,9 @@ export function CharacterPreview3D({ character, weaponTier = 0, className = '' }
         rebuilt.shieldDome,
         rebuilt.shadowPlane,
       ]);
+      if (rebuilt.effectGroup) {
+        keepVisible.add(rebuilt.effectGroup);
+      }
       for (const child of rebuilt.root.children) {
         if (!keepVisible.has(child)) {
           child.visible = false;
