@@ -262,3 +262,139 @@ export function createSkyDomeTexture(topHex: number, horizonHex: number): THREE.
   textureCache.set(key, tex);
   return tex;
 }
+
+/**
+ * Tekstur Batik Parang emas ringan (128x128) di atas dasar biru tua untuk bagian bawah jubah Kilat Jaya.
+ */
+export function createParangBatikTexture(bgHex = '#152242', goldHex = '#d4af37'): THREE.CanvasTexture {
+  const key = `parang_${bgHex}_${goldHex}`;
+  const existing = textureCache.get(key) as THREE.CanvasTexture | undefined;
+  if (existing) return existing;
+
+  const size = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = bgHex;
+  ctx.fillRect(0, 0, size, size);
+
+  // Lis garis emas tipis atas & bawah pita parang
+  ctx.fillStyle = goldHex;
+  ctx.fillRect(0, 8, size, 6);
+  ctx.fillRect(0, size - 14, size, 7);
+
+  // Gelombang parang S-curve diagonal + mlinjon (titik permata di sela parang)
+  ctx.strokeStyle = goldHex;
+  ctx.lineWidth = 4.5;
+  ctx.lineCap = 'round';
+  for (let x = -32; x < size + 32; x += 26) {
+    ctx.beginPath();
+    ctx.moveTo(x, 26);
+    ctx.bezierCurveTo(x + 16, 28, x + 2, 68, x + 18, 78);
+    ctx.bezierCurveTo(x + 30, 86, x + 14, 102, x + 28, 104);
+    ctx.stroke();
+
+    // Titik mlinjon emas di sela motif
+    ctx.fillStyle = '#f3d97c';
+    ctx.beginPath();
+    ctx.arc(x + 13, 46, 3.2, 0, Math.PI * 2);
+    ctx.arc(x + 7, 88, 2.8, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.userData.sharedCache = true;
+  textureCache.set(key, tex);
+  return tex;
+}
+
+/**
+ * Tekstur kain sarung batik garis biru-emas ringan (128x128) untuk pinggang Kilat Jaya.
+ */
+export function createStripedSarungTexture(blueHex = '#1a2c64', goldHex = '#d4af37'): THREE.CanvasTexture {
+  const key = `sarung_stripe_${blueHex}_${goldHex}`;
+  const existing = textureCache.get(key) as THREE.CanvasTexture | undefined;
+  if (existing) return existing;
+
+  const size = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = blueHex;
+  ctx.fillRect(0, 0, size, size);
+
+  // Garis-garis emas horizontal dengan variasi ketebalan + bayangan lipatan kain
+  const stripes = [12, 28, 44, 60, 76, 92];
+  for (let i = 0; i < stripes.length; i++) {
+    const y = stripes[i];
+    ctx.fillStyle = i % 2 === 0 ? goldHex : '#e6c667';
+    ctx.fillRect(0, y, size, 5);
+    ctx.fillStyle = 'rgba(8, 12, 28, 0.35)';
+    ctx.fillRect(0, y + 6, size, 3);
+  }
+
+  // Lis tepi bawah emas krem berlapis seperti pada ilustrasi
+  ctx.fillStyle = '#e8cf7a';
+  ctx.fillRect(0, size - 16, size, 10);
+  ctx.fillStyle = '#0e1733';
+  ctx.fillRect(0, size - 6, size, 6);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.userData.sharedCache = true;
+  textureCache.set(key, tex);
+  return tex;
+}
+
+/**
+ * Tekstur gagang kunai bertuliskan aksen rune/aksara gelap di atas balutan krem-emas (64x64).
+ */
+export function createKunaiRuneGripTexture(): THREE.CanvasTexture {
+  const key = 'kunai_rune_grip';
+  const existing = textureCache.get(key) as THREE.CanvasTexture | undefined;
+  if (existing) return existing;
+
+  const size = 64;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#e5cb83';
+  ctx.fillRect(0, 0, size, size);
+
+  ctx.strokeStyle = '#3b2b18';
+  ctx.lineWidth = 3;
+  // Dua pita ujung gagang
+  ctx.strokeRect(2, 2, size - 4, size - 4);
+
+  // Goresan rune aksara vertikal di sepanjang gagang
+  const glyphs = [12, 24, 38, 50];
+  for (let i = 0; i < glyphs.length; i++) {
+    const x = glyphs[i];
+    ctx.beginPath();
+    ctx.moveTo(x, 16);
+    ctx.lineTo(x, 48);
+    ctx.moveTo(x - 4, 24 + (i % 2) * 8);
+    ctx.lineTo(x + 4, 20 + (i % 2) * 10);
+    ctx.moveTo(x - 3, 40);
+    ctx.lineTo(x + 4, 38);
+    ctx.stroke();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.userData.sharedCache = true;
+  textureCache.set(key, tex);
+  return tex;
+}
+
