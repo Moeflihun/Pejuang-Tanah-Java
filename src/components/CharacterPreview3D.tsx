@@ -17,6 +17,10 @@ import {
   type MartialState,
   type WeaponEmissiveEntry,
 } from '../game/heroPreviewChoreography';
+import {
+  buildCharacterBackdrop,
+  type CharacterBackdropHandle,
+} from '../game/characterBackdrop';
 
 function isSoftwareWebGL(): boolean {
   try {
@@ -66,6 +70,10 @@ export function CharacterPreview3D({ character, weaponTier = 0, className = '' }
   const weaponGlowsRef = useRef<WeaponEmissiveEntry[]>([]);
   const externalHandleRef = useRef<LoadedModelHandle | null>(null);
   const ringMatRef = useRef<THREE.MeshBasicMaterial | null>(null);
+  const pedRef = useRef<THREE.Mesh | null>(null);
+  const pedRingRef = useRef<THREE.Mesh | null>(null);
+  const hemiRef = useRef<THREE.HemisphereLight | null>(null);
+  const backdropRef = useRef<CharacterBackdropHandle | null>(null);
   const sceneRef = useRef<THREE.Scene | null>(null);
   const charRef = useRef<CharacterDefinition>(character);
   const weaponTierRef = useRef<number>(weaponTier);
@@ -101,11 +109,12 @@ export function CharacterPreview3D({ character, weaponTier = 0, className = '' }
     scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
     pmrem.dispose();
 
-    const camera = new THREE.PerspectiveCamera(36, w / Math.max(1, h), 0.1, 40);
+    const camera = new THREE.PerspectiveCamera(36, w / Math.max(1, h), 0.1, 80);
     camera.position.set(0, 1.85, 5.4);
     camera.lookAt(0, 1.12, 0);
 
     const hemi = new THREE.HemisphereLight(0xf3e8d2, 0x20242c, 1.15);
+    hemiRef.current = hemi;
     scene.add(hemi);
     // Warm front-top key light (tanpa shadow map agar ringan di HP)
     const key = new THREE.DirectionalLight(0xffd28a, 2.55);
@@ -124,6 +133,7 @@ export function CharacterPreview3D({ character, weaponTier = 0, className = '' }
       new THREE.MeshStandardMaterial({ color: 0x221b18, roughness: 0.72, metalness: 0.25 }),
     );
     ped.position.y = -0.12;
+    pedRef.current = ped;
     scene.add(ped);
 
     const ringMat = new THREE.MeshBasicMaterial({
@@ -136,6 +146,7 @@ export function CharacterPreview3D({ character, weaponTier = 0, className = '' }
     const pedRing = new THREE.Mesh(new THREE.RingGeometry(1.18, 1.32, 32), ringMat);
     pedRing.rotation.x = -Math.PI / 2;
     pedRing.position.y = 0.02;
+    pedRingRef.current = pedRing;
     scene.add(pedRing);
 
     const initial = createHeroModel(charRef.current, weaponTierRef.current);
@@ -201,8 +212,8 @@ export function CharacterPreview3D({ character, weaponTier = 0, className = '' }
         if (externalHandleRef.current) {
           externalHandleRef.current.update(dt);
         }
+        let energyBoost = 0;
         if (heroModelRef.current) {
-          let energyBoost = 0;
           if (!externalHandleRef.current) {
             energyBoost = animateHeroPreview(
               heroModelRef.current,
@@ -220,6 +231,7 @@ export function CharacterPreview3D({ character, weaponTier = 0, className = '' }
             }
           }
         }
+        backdropRef.current?.update(elapsed, dt, energyBoost);
         renderer.render(scene, camera);
       }
       if (software) afterDraw(tick);
@@ -254,6 +266,12 @@ export function CharacterPreview3D({ character, weaponTier = 0, className = '' }
       renderer.domElement.removeEventListener('webglcontextrestored', onRestored);
       externalHandleRef.current?.dispose();
       externalHandleRef.current = null;
+      if (backdropRef.current) {
+        scene.remove(backdropRef.current.group);
+        backdropRef.current.dispose();
+        backdropRef.current = null;
+      }
+      scene.fog = null;
       if (heroGroupRef.current) disposeGroup(heroGroupRef.current);
       disposeGroup(ped);
       disposeGroup(pedRing);
@@ -285,6 +303,23 @@ export function CharacterPreview3D({ character, weaponTier = 0, className = '' }
     scene.add(rebuilt.root);
     if (ringMatRef.current) {
       ringMatRef.current.color.setHex(character.colorAccent);
+    }
+
+    // Bangun diorama latar & pedestal 3D sesuai tema masing-masing karakter; dispose saat pindah hero
+    if (backdropRef.current) {
+      scene.remove(backdropRef.current.group);
+      backdropRef.current.dispose();
+      backdropRef.current = null;
+    }
+    const backdrop = buildCharacterBackdrop(character);
+    backdropRef.current = backdrop;
+    scene.add(backdrop.group);
+    scene.fog = new THREE.FogExp2(backdrop.fogColor, backdrop.fogDensity);
+    if (pedRef.current) pedRef.current.visible = false;
+    if (pedRingRef.current) pedRingRef.current.visible = false;
+    if (hemiRef.current) {
+      hemiRef.current.color.setHex(backdrop.hemiSky);
+      hemiRef.current.groundColor.setHex(backdrop.hemiGround);
     }
 
     // Jika /models/pejuang.glb tersedia, tampilkan model Tripo3D otomatis beserta animasinya
