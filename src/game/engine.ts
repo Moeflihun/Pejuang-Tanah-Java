@@ -52,6 +52,7 @@ import {
   type BuiltEnvironment,
 } from './environments';
 import { WeatherSystem } from './weather';
+import { KilatVfxManager } from './kilatVfx';
 import { createSkyDomeTexture } from './textures';
 import {
   createBeastModel,
@@ -284,6 +285,27 @@ interface PillarEffect {
   targetY: number;
 }
 
+interface KilatChainState {
+  targetIds: number[];
+  hopIndex: number;
+  hopTimer: number;
+  hopInterval: number;
+  hopDmg: number;
+  prevPos: THREE.Vector3;
+  lastEnemyPos: THREE.Vector3 | null;
+  fallbackEnd: THREE.Vector3 | null;
+  radMult: number;
+}
+
+interface KilatSkyUltState {
+  center: THREE.Vector3;
+  groundY: number;
+  radius: number;
+  timer: number;
+  dmg: number;
+  radMult: number;
+}
+
 interface PostWaveState {
   remainingGuards: number;
   nextGuardIdx: number;
@@ -436,6 +458,10 @@ export class PejuangEngine {
   private rings: EffectRing[] = [];
   private pillars: PillarEffect[] = [];
   private clones: ShadowClone[] = [];
+  private kilatVfx: KilatVfxManager;
+  private kilatChain: KilatChainState | null = null;
+  private kilatSkyUlt: KilatSkyUltState | null = null;
+  private kilatLandingTimer = 0;
   private slashArc: THREE.Mesh;
   private slashTimer = 0;
 
@@ -591,6 +617,7 @@ export class PejuangEngine {
     configureActiveTerrain(mission.pathId, this.missionHero.order);
     this.env = buildArenaEnvironment(this.scene, mission.biome, this.maxAniso, this.isSoftwareGl);
     this.weather = new WeatherSystem(this.scene, this.isSoftwareGl);
+    this.kilatVfx = new KilatVfxManager(this.scene);
     this.currentWeatherPost = 1;
 
     // Higher durability for extended ~5-minute-style multi-wave melee brawls per post
@@ -1294,6 +1321,9 @@ export class PejuangEngine {
     this.pChakra = Math.max(this.pChakra, 50);
     this.pVel.set(0, 0, 0);
     this.invulnTimer = 3.0;
+    this.kilatChain = null;
+    this.kilatSkyUlt = null;
+    this.kilatLandingTimer = 0;
     this.playerModel.root.visible = true;
     this.playerModel.root.position.copy(this.pPos);
     this.slashArc.visible = true;
@@ -2237,6 +2267,9 @@ export class PejuangEngine {
       this.speedFactor = 1;
       this.damageBoost = 1;
       this.stealthTimer = 0;
+      this.kilatChain = null;
+      this.kilatSkyUlt = null;
+      this.kilatLandingTimer = 0;
       this.playerModel.root.visible = false;
       this.slashArc.visible = false;
       this.spawnRing(this.pPos, 0xd43b3b, 0.6, 5.4, 0.55);
@@ -2427,8 +2460,10 @@ export class PejuangEngine {
     const dmgMult = sk.jutsuDamageMult;
     const radMult = sk.jutsuRadiusMult;
     const power = Math.round((56 + Math.round(this.character.stats.chakra * 0.52)) * dmgMult);
-    this.spawnRing(this.pPos, accent, 0.8, 9.2 * radMult, 0.55);
-    this.spawnParticles(this.pPos, accent, 20, 12, 1.25);
+    if (el !== 'kilat') {
+      this.spawnRing(this.pPos, accent, 0.8, 9.2 * radMult, 0.55);
+      this.spawnParticles(this.pPos, accent, 20, 12, 1.25);
+    }
 
     const unlocked = () => this.enemies.filter((e) => e.postNumber <= this.currentPost);
 
@@ -2462,18 +2497,86 @@ export class PejuangEngine {
         }
       }
     } else if (el === 'kilat') {
-      const target = this.findNearestUnlockedEnemy(20 * radMult);
-      if (target) {
-        const tx = target.pos.x - Math.sin(this.pYaw) * 1.4;
-        const tz = target.pos.z - Math.cos(this.pYaw) * 1.4;
-        this.pPos.set(tx, getGroundHeightAt(tx, tz), tz);
-        this.clampPlayerBounds();
-        this.spawnRing(this.pPos, accent, 0.4, 6.2 * radMult, 0.35);
-      }
-      for (const e of unlocked()) {
-        if (Math.hypot(e.pos.x - this.pPos.x, e.pos.z - this.pPos.z) < 8.8 * radMult) {
-          this.damageEnemy(e, power + Math.round(20 * dmgMult), 12, this.pPos, true);
+      // Kilat Hiraishin: serangan berantai teleportasi kilat antar musuh (0.095 dtk/lompatan)
+      const chainRange = 20 * radMult;
+      const pool = unlocked().filter(
+        (e) => e.hp > 0 && Math.hypot(e.pos.x - this.pPos.x, e.pos.z - this.pPos.z) <= chainRange,
+      );
+      const orderedIds: number[] = [];
+      let curX = this.pPos.x;
+      let curZ = this.pPos.z;
+      const maxHops = 8;
+      while (pool.length > 0 && orderedIds.length < maxHops) {
+        let bestIdx = 0;
+        let bestD = Infinity;
+        for (let i = 0; i < pool.length; i++) {
+          const d = Math.hypot(pool[i].pos.x - curX, pool[i].pos.z - curZ);
+          if (d < bestD) {
+            bestD = d;
+            bestIdx = i;
+          }
         }
+        const picked = pool.splice(bestIdx, 1)[0];
+        orderedIds.push(picked.id);
+        curX = picked.pos.x;
+        curZ = picked.pos.z;
+      }
+
+      const startPos = this.pPos.clone();
+      const hopDmg = power + Math.round(20 * dmgMult);
+
+      // Titik awal lenyap menjadi kilat + tinggalkan afterimage
+      this.playerModel.root.visible = false;
+      this.kilatVfx.spawnAfterimage(startPos, this.pYaw, false, this.giantScale, 0.34);
+      this.kilatVfx.spawnSparkBurst(startPos, 8, 9.5, 0x38bdf8, 0.28);
+      this.kilatVfx.spawnShockwaveRing(
+        startPos,
+        getGroundHeightAt(startPos.x, startPos.z),
+        0x38bdf8,
+        0.4,
+        3.2 * radMult,
+        0.26,
+        true,
+      );
+
+      if (orderedIds.length > 0) {
+        this.invulnTimer = Math.max(this.invulnTimer, orderedIds.length * 0.1 + 0.22);
+        this.kilatChain = {
+          targetIds: orderedIds,
+          hopIndex: 0,
+          hopTimer: 0,
+          hopInterval: 0.095,
+          hopDmg,
+          prevPos: startPos,
+          lastEnemyPos: null,
+          fallbackEnd: null,
+          radMult,
+        };
+        this.advanceKilatChainHop();
+      } else {
+        // Tidak ada musuh di sekitar: blink kilat cepat ke depan
+        const dist = 7.5 * radMult;
+        const fx = startPos.x + Math.sin(this.pYaw) * dist;
+        const fz = startPos.z + Math.cos(this.pYaw) * dist;
+        const fallbackEnd = new THREE.Vector3(fx, getGroundHeightAt(fx, fz), fz);
+        this.invulnTimer = Math.max(this.invulnTimer, 0.28);
+        this.kilatChain = {
+          targetIds: [],
+          hopIndex: 0,
+          hopTimer: 0.1,
+          hopInterval: 0.1,
+          hopDmg,
+          prevPos: startPos,
+          lastEnemyPos: null,
+          fallbackEnd,
+          radMult,
+        };
+        this.kilatVfx.spawnChainBolt(startPos, fallbackEnd, 0.28);
+        this.pPos.copy(fallbackEnd);
+        this.clampPlayerBounds();
+        this.pPos.y = getGroundHeightAt(this.pPos.x, this.pPos.z);
+        this.kilatVfx.spawnShockwaveRing(this.pPos, this.pPos.y, 0xfacc15, 0.4, 3.8 * radMult, 0.28, true);
+        sfx.dash();
       }
     } else if (el === 'besi') {
       this.shieldFactor = 0.34;
@@ -2628,20 +2731,30 @@ export class PejuangEngine {
       }
 
       case 'kilat': {
-        // Kilat Jaya — Seribu Petir Nusantara: electric lightning storm + hyper speed + flash strikes
+        // Kilat Jaya — Murka Petir Langit: 3 tahap sambaran petir dari langit (y=25 -> y=0)
         this.speedFactor = 1.6;
         this.damageBoost = 1.25;
         this.buffLabel = 'Aura Halintar';
         this.buffTimer = 9.5;
-        this.spawnRing(this.pPos, 0xffe066, 0.8, 24 * radMult, 0.6);
-        this.spawnRing(this.pPos, 0x38bdf8, 1.4, 18 * radMult, 0.7);
-        this.spawnParticles(this.pPos, 0xfff3a0, 40, 20, 1.3);
-        for (const e of [...unlocked]) {
-          if (Math.hypot(e.pos.x - this.pPos.x, e.pos.z - this.pPos.z) < 24 * radMult) {
-            this.spawnPillar(e.pos.x, e.pos.z, 0xfef08a, 11.5, 0.65);
-            this.damageEnemy(e, baseDmg + Math.round(30 * dmgMult), 18, this.pPos, true);
-          }
-        }
+        this.hitstop = 0; // hindari jeda sebelum antisipasi 0.25 dtk
+        this.shakeAmp = Math.max(this.shakeAmp, 0.32);
+
+        const ultRadius = 13.5 * radMult;
+        const focusEnemy = this.findNearestUnlockedEnemy(22 * radMult);
+        const center = focusEnemy
+          ? new THREE.Vector3(focusEnemy.pos.x, getGroundHeightAt(focusEnemy.pos.x, focusEnemy.pos.z), focusEnemy.pos.z)
+          : new THREE.Vector3(this.pPos.x, getGroundHeightAt(this.pPos.x, this.pPos.z), this.pPos.z);
+
+        // Tahap 1: tampilkan indikator radius petir berkedip cepat selama 0.25 dtk
+        this.kilatVfx.spawnSkyStrikeIndicator(center, center.y, ultRadius, 0.25);
+        this.kilatSkyUlt = {
+          center,
+          groundY: center.y,
+          radius: ultRadius,
+          timer: 0.25,
+          dmg: baseDmg + Math.round(30 * dmgMult),
+          radMult,
+        };
         break;
       }
 
@@ -2936,8 +3049,17 @@ export class PejuangEngine {
       this.spawnRing(origin, 0xc8f4ff, 0.6, 11.5 * radMult, 0.48);
       this.spawnParticles(origin, 0xe0f2fe, 20, 15, 1.05, -2);
     } else if (el === 'kilat') {
-      this.spawnRing(origin, 0xffe066, 0.4, 7.2 * radMult, 0.35);
-      this.spawnParticles(origin, 0xfef08a, 18, 16, 1.1);
+      const nearby = this.enemies
+        .filter((e) => e.postNumber <= this.currentPost && Math.hypot(e.pos.x - origin.x, e.pos.z - origin.z) <= 18 * radMult)
+        .slice(0, 5);
+      let prev = origin.clone();
+      this.kilatVfx.spawnAfterimage(prev, this.partnerYaw, true, 1, 0.32);
+      for (const e of nearby) {
+        this.kilatVfx.spawnChainBolt(prev, e.pos, 0.28);
+        this.kilatVfx.spawnSparkBurst(e.pos, 8, 10, 0x38bdf8, 0.28);
+        prev = e.pos.clone();
+      }
+      this.kilatVfx.spawnShockwaveRing(origin, getGroundHeightAt(origin.x, origin.z), 0xfacc15, 0.4, 5.2 * radMult, 0.3, true);
     } else if (el === 'besi') {
       this.partnerShieldTimer = 6.5;
       this.partnerBuffTimer = 6.5;
@@ -3018,18 +3140,37 @@ export class PejuangEngine {
           this.spawnPillar(origin.x + Math.cos(a) * 6.8 * radMult, origin.z + Math.sin(a) * 6.8 * radMult, 0xbde8f5, 9.5, 0.9);
         }
         break;
-      case 'kilat':
+      case 'kilat': {
         this.partnerBuffTimer = 9.5;
-        this.partnerBuffColor = 0xffe066;
-        this.spawnRing(origin, 0xffe066, 0.8, 24 * radMult, 0.6);
-        this.spawnRing(origin, 0x38bdf8, 1.4, 18 * radMult, 0.7);
-        this.spawnParticles(origin, 0xfff3a0, 34, 20, 1.3);
+        this.partnerBuffColor = 0xfacc15;
+        const pRad = 13.5 * radMult;
+        const pGy = getGroundHeightAt(origin.x, origin.z);
+        this.kilatVfx.spawnShockwaveRing(origin, pGy, 0x38bdf8, 0.8, pRad * 1.12, 0.48);
+        this.kilatVfx.spawnShockwaveRing(origin, pGy, 0xfacc15, 0.5, pRad * 0.82, 0.36, true);
+        let flashed = false;
         for (const e of unlocked) {
-          if (Math.hypot(e.pos.x - origin.x, e.pos.z - origin.z) < 24 * radMult) {
-            this.spawnPillar(e.pos.x, e.pos.z, 0xfef08a, 11.5, 0.65);
+          if (Math.hypot(e.pos.x - origin.x, e.pos.z - origin.z) <= pRad) {
+            this.kilatVfx.spawnSkyBolt(e.pos.x, getGroundHeightAt(e.pos.x, e.pos.z), e.pos.z, {
+              thickness: 0.24,
+              duration: 0.38,
+              branches: 2,
+              withFlashLight: !flashed,
+              flashIntensity: 28,
+            });
+            flashed = true;
           }
         }
+        if (!flashed) {
+          this.kilatVfx.spawnSkyBolt(origin.x, pGy, origin.z, {
+            thickness: 0.3,
+            duration: 0.4,
+            branches: 3,
+            withFlashLight: true,
+            flashIntensity: 30,
+          });
+        }
         break;
+      }
       case 'besi':
         this.partnerShieldTimer = 10.5;
         this.partnerBuffTimer = 10.5;
@@ -3332,25 +3473,34 @@ export class PejuangEngine {
       this.scene.fog.density = THREE.MathUtils.damp(this.scene.fog.density, zone.fogDensity, 2.0, dt);
     }
 
+    const skyDim = this.kilatVfx ? this.kilatVfx.skyDarkenFactor : 0;
+    const dimMult = 1 - skyDim * 0.62;
+
     this._sunColTarget.setHex(zone.sunColor);
     this.env.keyLight.color.lerp(this._sunColTarget, Math.min(1, dt * 2.2));
     this.env.keyLight.intensity = THREE.MathUtils.damp(
       this.env.keyLight.intensity,
-      zone.sunIntensity + flash * 2.8,
-      flash > 0.1 ? 18 : 2.2,
+      (zone.sunIntensity + flash * 2.8) * dimMult,
+      skyDim > 0.05 || flash > 0.1 ? 18 : 2.2,
       dt,
     );
     this._hemiSkyTarget.setHex(zone.hemiSky);
     this._hemiGndTarget.setHex(zone.hemiGround);
     this.env.hemiLight.color.lerp(this._hemiSkyTarget, Math.min(1, dt * 2.2));
     this.env.hemiLight.groundColor.lerp(this._hemiGndTarget, Math.min(1, dt * 2.2));
+    this.env.hemiLight.intensity = THREE.MathUtils.damp(
+      this.env.hemiLight.intensity,
+      1.15 * (1 - skyDim * 0.52),
+      skyDim > 0.05 ? 16 : 3.2,
+      dt,
+    );
 
     this._rimColTarget.setHex(zone.rimColor);
     this.env.rimLight.color.lerp(this._rimColTarget, Math.min(1, dt * 2.2));
     this.env.rimLight.intensity = THREE.MathUtils.damp(
       this.env.rimLight.intensity,
-      zone.rimIntensity + flash * 0.9,
-      flash > 0.1 ? 14 : 2.2,
+      (zone.rimIntensity + flash * 0.9) * (1 - skyDim * 0.45),
+      skyDim > 0.05 || flash > 0.1 ? 14 : 2.2,
       dt,
     );
 
@@ -3567,6 +3717,22 @@ export class PejuangEngine {
       this.doRushStrike();
     }
 
+    if (this.kilatSkyUlt) {
+      this.kilatSkyUlt.timer -= dt;
+      if (this.kilatSkyUlt.timer <= 0) {
+        this.executeKilatSkyStrike();
+      }
+    }
+    if (this.kilatLandingTimer > 0) {
+      this.kilatLandingTimer = Math.max(0, this.kilatLandingTimer - dt);
+    }
+    if (this.kilatChain) {
+      this.kilatChain.hopTimer -= dt;
+      if (this.kilatChain.hopTimer <= 0) {
+        this.advanceKilatChainHop();
+      }
+    }
+
     let ix = this.touchMove.x;
     let iz = this.touchMove.y;
     if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) ix -= 1;
@@ -3581,7 +3747,10 @@ export class PejuangEngine {
     }
 
     const baseMoveSpeed = (8.8 + this.character.stats.speed * 0.05) * this.speedFactor;
-    if (this.rushActiveTimer > 0) {
+    if (this.kilatChain) {
+      this.pVel.x = 0;
+      this.pVel.z = 0;
+    } else if (this.rushActiveTimer > 0) {
       this.rushActiveTimer -= dt;
       this.pPos.x += this.dashDir.x * 23 * dt;
       this.pPos.z += this.dashDir.z * 23 * dt;
@@ -3664,15 +3833,29 @@ export class PejuangEngine {
     const curScale = this.playerModel.root.scale.x;
     this.playerModel.root.scale.setScalar(THREE.MathUtils.damp(curScale, this.giantScale, 6, dt));
 
-    this.playerModel.legL.rotation.x = runSwing;
-    this.playerModel.legR.rotation.x = -runSwing;
-    this.playerModel.armL.rotation.x = this.attackTimer > 0 ? -0.9 : -runSwing * 0.6;
-    if (this.attackTimer > 0 || this.rushActiveTimer > 0) {
-      this.playerModel.armR.rotation.x = -1.7 + (this.attackTimer / 0.25) * 1.1;
-      this.playerModel.weaponPivot.rotation.x = 0.65;
+    if (this.kilatLandingTimer > 0) {
+      const k = this.kilatLandingTimer / 0.24;
+      this.playerModel.legL.rotation.x = -0.45 * k;
+      this.playerModel.legR.rotation.x = 0.42 * k;
+      this.playerModel.armL.rotation.x = -1.1 * k;
+      this.playerModel.armR.rotation.x = 0.72 * k;
+      this.playerModel.weaponPivot.rotation.x = 0.48 * k;
+      this.playerModel.sash.rotation.x = 0.65 * k + Math.sin(this.clockTime * 16) * 0.14;
+      this.playerModel.body.position.y = 0.95 - 0.16 * k;
     } else {
-      this.playerModel.armR.rotation.x = runSwing * 0.55 - 0.15;
-      this.playerModel.weaponPivot.rotation.x = 0;
+      this.playerModel.legL.rotation.x = runSwing;
+      this.playerModel.legR.rotation.x = -runSwing;
+      this.playerModel.armL.rotation.x = this.attackTimer > 0 ? -0.9 : -runSwing * 0.6;
+      if (this.attackTimer > 0 || this.rushActiveTimer > 0) {
+        this.playerModel.armR.rotation.x = -1.7 + (this.attackTimer / 0.25) * 1.1;
+        this.playerModel.weaponPivot.rotation.x = 0.65;
+      } else {
+        this.playerModel.armR.rotation.x = runSwing * 0.55 - 0.15;
+        this.playerModel.weaponPivot.rotation.x = 0;
+      }
+      this.playerModel.sash.rotation.x = 0.2 + Math.min(0.8, hSpeed * 0.06) + Math.sin(this.clockTime * 11) * 0.12;
+      this.playerModel.body.position.y =
+        0.95 + (this.grounded ? Math.abs(Math.sin(this.clockTime * 13)) * Math.min(1, hSpeed / 6) * 0.08 : 0);
     }
     for (const child of this.playerModel.weaponPivot.children) {
       if (child.userData.weaponOrbit) {
@@ -3683,9 +3866,6 @@ export class PejuangEngine {
       this.playerExternalModel.setAnimationState(hSpeed > 0.6 ? 'walk' : 'idle');
       this.playerExternalModel.update(dt);
     }
-    this.playerModel.sash.rotation.x = 0.2 + Math.min(0.8, hSpeed * 0.06) + Math.sin(this.clockTime * 11) * 0.12;
-    this.playerModel.body.position.y =
-      0.95 + (this.grounded ? Math.abs(Math.sin(this.clockTime * 13)) * Math.min(1, hSpeed / 6) * 0.08 : 0);
 
     (this.playerModel.auraRing.material as THREE.MeshBasicMaterial).opacity =
       this.buffTimer > 0 ? 0.55 + Math.sin(this.clockTime * 10) * 0.2 : 0;
@@ -4330,6 +4510,151 @@ export class PejuangEngine {
         this.pillars.splice(i, 1);
       }
     }
+
+    this.kilatVfx.update(dt, Boolean(this.kilatSkyUlt && this.kilatSkyUlt.timer > 0), this.clockTime);
+  }
+
+  /** Langkah berantai "Kilat Hiraishin" — melompat zig-zag tiap 0.095 dtk dengan jejak petir & afterimage */
+  private advanceKilatChainHop(): void {
+    const chain = this.kilatChain;
+    if (!chain) return;
+
+    // Mode dash kosong (tidak ada musuh dalam jangkauan)
+    if (chain.targetIds.length === 0) {
+      this.playerModel.root.visible = true;
+      this.kilatLandingTimer = 0.22;
+      this.kilatChain = null;
+      return;
+    }
+
+    // Cari musuh hidup berikutnya di antrian target
+    let target: EnemyEntity | undefined;
+    while (chain.hopIndex < chain.targetIds.length) {
+      const id = chain.targetIds[chain.hopIndex++];
+      const found = this.enemies.find((e) => e.id === id && e.hp > 0 && e.postNumber <= this.currentPost);
+      if (found) {
+        target = found;
+        break;
+      }
+    }
+
+    if (!target) {
+      // Selesai menyambar semua target: muncul kembali dalam pose kuda-kuda mendarat
+      const anchor = chain.lastEnemyPos ?? chain.prevPos;
+      const landX = anchor.x - Math.sin(this.pYaw) * 1.45;
+      const landZ = anchor.z - Math.cos(this.pYaw) * 1.45;
+      this.pPos.set(landX, getGroundHeightAt(landX, landZ), landZ);
+      resolveTerrainObstacleCollision(this.pPos, 0.72, true);
+      this.clampPlayerBounds();
+      this.pPos.y = getGroundHeightAt(this.pPos.x, this.pPos.z);
+      this.playerModel.root.position.copy(this.pPos);
+      this.playerModel.root.rotation.y = this.pYaw;
+      this.playerModel.root.visible = true;
+      this.kilatLandingTimer = 0.24;
+      this.kilatVfx.spawnSparkBurst(this.pPos, 10, 9.5, 0xfacc15, 0.28, 0.45);
+      this.kilatVfx.spawnShockwaveRing(this.pPos, this.pPos.y, 0x38bdf8, 0.45, 4.4 * chain.radMult, 0.28, true);
+      this.shakeAmp = Math.max(this.shakeAmp, 0.42);
+      this.kilatChain = null;
+      return;
+    }
+
+    // Arahkan kilat dari posisi sebelumnya tepat ke musuh berikutnya
+    const prev = chain.prevPos.clone();
+    const hitPos = target.pos.clone();
+    this.pYaw = Math.atan2(hitPos.x - prev.x, hitPos.z - prev.z);
+
+    // Jejak garis petir zigzag tajam & siluet afterimage semi-transparan di titik asal
+    if (chain.lastEnemyPos) {
+      this.kilatVfx.spawnAfterimage(prev, this.pYaw, chain.hopIndex % 2 === 0, this.giantScale, 0.32);
+    }
+    this.kilatVfx.spawnChainBolt(prev, hitPos, 0.28);
+    this.kilatVfx.spawnSparkBurst(hitPos, 10, 12.5, chain.hopIndex % 2 === 0 ? 0xfacc15 : 0x38bdf8, 0.3, 1.0);
+    this.kilatVfx.spawnShockwaveRing(hitPos, getGroundHeightAt(hitPos.x, hitPos.z), 0x38bdf8, 0.35, 3.0, 0.24, true);
+
+    // Pindahkan posisi logis ke dekat target (menjaga agar kamera ikut menyapu mulus)
+    this.pPos.set(hitPos.x, getGroundHeightAt(hitPos.x, hitPos.z), hitPos.z);
+    this.clampPlayerBounds();
+    this.pPos.y = getGroundHeightAt(this.pPos.x, this.pPos.z);
+
+    // Damage sesuai stat jurus asli + micro hit-stop & getaran kamera mikro
+    const isLast = chain.hopIndex >= chain.targetIds.length;
+    this.damageEnemy(target, chain.hopDmg, 12, prev, true);
+    this.hitstop = Math.max(this.hitstop, isLast ? 0.048 : 0.022);
+    this.shakeAmp = Math.max(this.shakeAmp, isLast ? 0.56 : 0.32);
+    sfx.slash(chain.hopIndex % 3);
+
+    chain.prevPos.copy(hitPos);
+    chain.lastEnemyPos = hitPos;
+    chain.hopTimer = chain.hopInterval;
+  }
+
+  /** Tahap 2 & 3 Ultimate "Murka Petir Langit" — tiang petir raksasa dari y=25 ke tanah */
+  private executeKilatSkyStrike(): void {
+    const ult = this.kilatSkyUlt;
+    this.kilatSkyUlt = null;
+    if (!ult) return;
+
+    this.kilatVfx.markIndicatorsStruck();
+
+    // Filter HANYA musuh yang berada di dalam radius indikator
+    const targets = this.enemies.filter(
+      (e) =>
+        e.postNumber <= this.currentPost &&
+        e.hp > 0 &&
+        Math.hypot(e.pos.x - ult.center.x, e.pos.z - ult.center.z) <= ult.radius,
+    );
+
+    const maxDirectBolts = 7;
+    let flashed = false;
+    for (let i = 0; i < Math.min(targets.length, maxDirectBolts); i++) {
+      const e = targets[i];
+      const gy = getGroundHeightAt(e.pos.x, e.pos.z);
+      this.kilatVfx.spawnSkyBolt(e.pos.x, gy, e.pos.z, {
+        thickness: i === 0 ? 0.36 : 0.25,
+        duration: 0.44,
+        branches: i === 0 ? 4 : 2,
+        withFlashLight: !flashed,
+        flashIntensity: 48,
+        flashDistance: Math.max(30, ult.radius * 2.8),
+      });
+      this.kilatVfx.spawnSparkBurst(e.pos, 14, 14.5, 0xfacc15, 0.42, 0.65);
+      flashed = true;
+    }
+
+    // Pastikan tetap ada tiang petir dramatis di dalam lingkaran indikator walau musuh sedikit
+    const extraBolts = Math.max(targets.length === 0 ? 4 : 2, 4 - targets.length);
+    for (let i = 0; i < extraBolts; i++) {
+      const a = (i / extraBolts) * Math.PI * 2 + Math.random() * 0.45;
+      const r = i === 0 && targets.length === 0 ? 0 : ult.radius * (0.28 + Math.random() * 0.56);
+      const bx = ult.center.x + Math.cos(a) * r;
+      const bz = ult.center.z + Math.sin(a) * r;
+      const gy = getGroundHeightAt(bx, bz);
+      this.kilatVfx.spawnSkyBolt(bx, gy, bz, {
+        thickness: i === 0 && targets.length === 0 ? 0.4 : 0.24,
+        duration: 0.42,
+        branches: 3,
+        withFlashLight: !flashed,
+        flashIntensity: 46,
+        flashDistance: Math.max(30, ult.radius * 2.8),
+      });
+      this.kilatVfx.spawnSparkBurst(new THREE.Vector3(bx, gy, bz), 10, 12.5, 0x38bdf8, 0.38, 0.45);
+      flashed = true;
+    }
+
+    // Gelombang kejut melebar di permukaan tanah + percikan listrik menyebar ke segala arah
+    this.kilatVfx.spawnShockwaveRing(ult.center, ult.groundY, 0x38bdf8, 0.8, ult.radius * 1.15, 0.5);
+    this.kilatVfx.spawnShockwaveRing(ult.center, ult.groundY, 0xfacc15, 0.5, ult.radius * 0.85, 0.38, true);
+    this.kilatVfx.spawnSparkBurst(ult.center, 22, 16.5, 0xffffff, 0.48, 0.55);
+
+    // Hit-stop singkat & getaran kamera dampak petir
+    this.hitstop = Math.max(this.hitstop, 0.065);
+    this.shakeAmp = Math.max(this.shakeAmp, 1.05);
+    sfx.hit(true);
+
+    // Berikan damage HANYA ke musuh yang masuk di dalam radius indikator
+    for (const e of targets) {
+      this.damageEnemy(e, ult.dmg, 18, ult.center, true);
+    }
   }
 
   private updateCamera(dt: number): void {
@@ -4520,6 +4845,7 @@ export class PejuangEngine {
     this.renderer.domElement.removeEventListener('webglcontextlost', this.handleContextLost);
     this.renderer.domElement.removeEventListener('webglcontextrestored', this.handleContextRestored);
     this.weather?.dispose(this.scene);
+    this.kilatVfx?.dispose();
     this.env?.dispose();
     this.enemies.forEach((e) => {
       e.externalModel?.dispose();
