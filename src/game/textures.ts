@@ -356,6 +356,60 @@ export function createStripedSarungTexture(blueHex = '#1a2c64', goldHex = '#d4af
 }
 
 /**
+ * Tekstur kain sarung batik garis ungu-emas bergelombang ringan (128x128) untuk Karsa Bayangan.
+ */
+export function createKarsaSarungTexture(purpleHex = '#2c1644', goldHex = '#e8c456'): THREE.CanvasTexture {
+  const key = `karsa_sarung_${purpleHex}_${goldHex}`;
+  const existing = textureCache.get(key) as THREE.CanvasTexture | undefined;
+  if (existing) return existing;
+
+  const size = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = purpleHex;
+  ctx.fillRect(0, 0, size, size);
+
+  // Bayangan lipatan kain vertikal halus
+  for (let x = 0; x < size; x += 28) {
+    ctx.fillStyle = 'rgba(10, 4, 20, 0.28)';
+    ctx.fillRect(x, 0, 8, size);
+  }
+
+  // Garis batik emas bergelombang horizontal seperti pada referensi
+  const rows = [14, 29, 44, 59, 74, 89, 102];
+  ctx.lineCap = 'round';
+  for (let i = 0; i < rows.length; i++) {
+    const baseY = rows[i];
+    ctx.strokeStyle = i % 2 === 0 ? goldHex : '#f3d87a';
+    ctx.lineWidth = i % 2 === 0 ? 4.5 : 3.5;
+    ctx.beginPath();
+    for (let x = 0; x <= size; x += 16) {
+      const wy = baseY + Math.sin((x / size) * Math.PI * 4 + i * 1.1) * 2.5;
+      if (x === 0) ctx.moveTo(x, wy);
+      else ctx.lineTo(x, wy);
+    }
+    ctx.stroke();
+  }
+
+  // Lis tepi bawah emas rapi
+  ctx.fillStyle = goldHex;
+  ctx.fillRect(0, size - 14, size, 9);
+  ctx.fillStyle = '#140822';
+  ctx.fillRect(0, size - 5, size, 5);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.userData.sharedCache = true;
+  textureCache.set(key, tex);
+  return tex;
+}
+
+/**
  * Tekstur gagang kunai bertuliskan aksen rune/aksara gelap di atas balutan krem-emas (64x64).
  */
 export function createKunaiRuneGripTexture(): THREE.CanvasTexture {

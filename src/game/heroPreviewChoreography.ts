@@ -802,6 +802,9 @@ export function animateHeroPreview(
   model.armL.rotation.set(_outPose.armLRX, _outPose.armLRY, safeArmLRZ);
   model.armR.rotation.set(_outPose.armRRX, _outPose.armRRY, safeArmRRZ);
   model.weaponPivot.rotation.set(_outPose.wpRX, 0, _outPose.wpRZ);
+  if (model.offhandWeaponPivot) {
+    model.offhandWeaponPivot.rotation.set(0.06 + _outPose.wpRX * 0.35, 0.14, 0.08 - _outPose.wpRZ * 0.45);
+  }
 
   model.legL.rotation.set(_outPose.legLRX, 0, _outPose.legLRZ);
   model.legR.rotation.set(_outPose.legRRX, 0, _outPose.legRRZ);

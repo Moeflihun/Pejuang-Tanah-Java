@@ -636,6 +636,9 @@ export function applyAttackPoseToFighter(
   model.armR.rotation.set(pose.armRRX, pose.armRRY, safeArmRRZ);
   model.armL.rotation.set(pose.armLRX, pose.armLRY, safeArmLRZ);
   model.weaponPivot.rotation.set(pose.wpRX, pose.wpRY, pose.wpRZ);
+  if (model.offhandWeaponPivot) {
+    model.offhandWeaponPivot.rotation.set(0.06 + pose.wpRX * 0.28, 0.14, 0.08 - pose.wpRZ * 0.3);
+  }
 
   // Kaki sedikit menapak melebar mengikuti momentum serang (atau lari jika masih bergerak)
   const legSpread = inSnapPhase || (p >= sEnd && p < fEnd) ? 0.16 : 0;
@@ -669,6 +672,9 @@ export function resetCombatUpperPose(
   model.armR.rotation.z = -0.14;
   model.armR.rotation.x = runSwing * (isEnemy ? 0.45 : 0.55) - 0.15;
   model.weaponPivot.rotation.set(0, 0, 0);
+  if (model.offhandWeaponPivot) {
+    model.offhandWeaponPivot.rotation.set(0.06, 0.14, 0.08);
+  }
 }
 
 /**

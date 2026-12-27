@@ -36,24 +36,31 @@ function isSoftwareWebGL(): boolean {
   }
 }
 
-function collectWeaponEmissiveMats(weaponPivot: THREE.Group): WeaponEmissiveEntry[] {
+function collectWeaponEmissiveMats(
+  weaponPivot: THREE.Group,
+  offhandWeaponPivot?: THREE.Group,
+): WeaponEmissiveEntry[] {
   const seen = new Set<THREE.Material>();
   const entries: WeaponEmissiveEntry[] = [];
-  weaponPivot.traverse((obj) => {
-    if (!(obj instanceof THREE.Mesh)) return;
-    const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-    for (let i = 0; i < mats.length; i++) {
-      const m = mats[i];
-      if (
-        m instanceof THREE.MeshStandardMaterial &&
-        !seen.has(m) &&
-        m.emissiveIntensity > 0.1
-      ) {
-        seen.add(m);
-        entries.push({ mat: m, base: m.emissiveIntensity });
+  const collectFrom = (pivot: THREE.Group) => {
+    pivot.traverse((obj) => {
+      if (!(obj instanceof THREE.Mesh)) return;
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      for (let i = 0; i < mats.length; i++) {
+        const m = mats[i];
+        if (
+          m instanceof THREE.MeshStandardMaterial &&
+          !seen.has(m) &&
+          m.emissiveIntensity > 0.1
+        ) {
+          seen.add(m);
+          entries.push({ mat: m, base: m.emissiveIntensity });
+        }
       }
-    }
-  });
+    });
+  };
+  collectFrom(weaponPivot);
+  if (offhandWeaponPivot) collectFrom(offhandWeaponPivot);
   return entries;
 }
 
@@ -153,7 +160,10 @@ export function CharacterPreview3D({ character, weaponTier = 0, className = '' }
     disableShadowsOnObject(initial.root);
     heroGroupRef.current = initial.root;
     heroModelRef.current = initial;
-    weaponGlowsRef.current = collectWeaponEmissiveMats(initial.weaponPivot);
+    weaponGlowsRef.current = collectWeaponEmissiveMats(
+      initial.weaponPivot,
+      initial.offhandWeaponPivot,
+    );
     scene.add(initial.root);
 
     let frameId = 0;
@@ -230,6 +240,13 @@ export function CharacterPreview3D({ character, weaponTier = 0, className = '' }
               child.rotation.z += dt * (3.0 + energyBoost * 3.5);
             }
           }
+          if (heroModelRef.current.offhandWeaponPivot) {
+            for (const child of heroModelRef.current.offhandWeaponPivot.children) {
+              if (child.userData.weaponOrbit) {
+                child.rotation.z -= dt * (3.0 + energyBoost * 3.5);
+              }
+            }
+          }
         }
         backdropRef.current?.update(elapsed, dt, energyBoost);
         renderer.render(scene, camera);
@@ -299,7 +316,10 @@ export function CharacterPreview3D({ character, weaponTier = 0, className = '' }
     disableShadowsOnObject(rebuilt.root);
     heroGroupRef.current = rebuilt.root;
     heroModelRef.current = rebuilt;
-    weaponGlowsRef.current = collectWeaponEmissiveMats(rebuilt.weaponPivot);
+    weaponGlowsRef.current = collectWeaponEmissiveMats(
+      rebuilt.weaponPivot,
+      rebuilt.offhandWeaponPivot,
+    );
     scene.add(rebuilt.root);
     if (ringMatRef.current) {
       ringMatRef.current.color.setHex(character.colorAccent);

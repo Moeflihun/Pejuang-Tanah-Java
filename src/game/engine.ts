@@ -3874,6 +3874,13 @@ export class PejuangEngine {
         child.rotation.z += dt * 3.2;
       }
     }
+    if (this.playerModel.offhandWeaponPivot) {
+      for (const child of this.playerModel.offhandWeaponPivot.children) {
+        if (child.userData.weaponOrbit) {
+          child.rotation.z -= dt * 3.2;
+        }
+      }
+    }
     if (this.playerExternalModel) {
       this.playerExternalModel.setAnimationState(hSpeed > 0.6 ? 'walk' : 'idle');
       this.playerExternalModel.update(dt);
@@ -4030,6 +4037,13 @@ export class PejuangEngine {
     for (const child of model.weaponPivot.children) {
       if (child.userData.weaponOrbit) {
         child.rotation.z += dt * 3.2;
+      }
+    }
+    if (model.offhandWeaponPivot) {
+      for (const child of model.offhandWeaponPivot.children) {
+        if (child.userData.weaponOrbit) {
+          child.rotation.z -= dt * 3.2;
+        }
       }
     }
     if (this.partnerExternalModel) {
