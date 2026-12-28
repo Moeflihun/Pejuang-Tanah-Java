@@ -708,12 +708,12 @@ export function createAgniFaceTextures(baseSkinHex = '#c28e64'): {
   ctx.fillStyle = rightSh;
   ctx.fillRect(s - 34, 0, 34, s);
 
-  // Viewer's LEFT eye (character's right eye): glowing fiery red-orange ember eye
-  const drawFireEye = (cx: number, cy: number) => {
+  // Both eyes: sharp solid black anime eyes with crisp subtle catchlight (no glow)
+  const drawBlackEye = (cx: number, cy: number, side: -1 | 1) => {
     ctx.save();
     ctx.translate(cx, cy);
+    ctx.scale(side === 1 ? -1 : 1, 1);
 
-    // Eye sclera path
     const definePath = (g: CanvasRenderingContext2D) => {
       g.beginPath();
       g.moveTo(-29, -8);
@@ -723,55 +723,31 @@ export function createAgniFaceTextures(baseSkinHex = '#c28e64'): {
       g.closePath();
     };
 
-    ctx.fillStyle = '#fff1eb';
+    ctx.fillStyle = '#f3f4f6';
     definePath(ctx);
     ctx.fill();
 
     ctx.save();
     definePath(ctx);
     ctx.clip();
-    const fireIris = ctx.createRadialGradient(1, 2, 2, 1, 2, 15);
-    fireIris.addColorStop(0, '#1a0404');
-    fireIris.addColorStop(0.26, '#fb923c');
-    fireIris.addColorStop(0.62, '#ef4444');
-    fireIris.addColorStop(1, '#7f1d1d');
-    ctx.fillStyle = fireIris;
+    const darkIris = ctx.createRadialGradient(1, 2, 1.5, 1, 2, 14.5);
+    darkIris.addColorStop(0, '#050507');
+    darkIris.addColorStop(0.68, '#111114');
+    darkIris.addColorStop(1, '#27272a');
+    ctx.fillStyle = darkIris;
     ctx.beginPath();
-    ctx.arc(1, 2, 14.5, 0, Math.PI * 2);
+    ctx.arc(1, 2, 14, 0, Math.PI * 2);
     ctx.fill();
 
-    // Thin dark ring inside fire iris
-    ctx.strokeStyle = 'rgba(26, 4, 4, 0.65)';
-    ctx.lineWidth = 1.6;
+    // Subtle crisp catchlight so the black eyes still read sharply at distance
+    ctx.fillStyle = '#e5e7eb';
     ctx.beginPath();
-    ctx.arc(1, 2, 9.2, 0, Math.PI * 2);
-    ctx.stroke();
-
-    // Catchlight
-    ctx.fillStyle = '#fff7ed';
-    ctx.beginPath();
-    ctx.arc(-4.5, -3.5, 3, 0, Math.PI * 2);
+    ctx.arc(-4.2, -3.2, 2.5, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
 
-    // Emissive map copy (only glowing ember iris)
-    ectx.save();
-    ectx.translate(cx, cy);
-    definePath(ectx);
-    ectx.clip();
-    const emFire = ectx.createRadialGradient(1, 2, 2, 1, 2, 15);
-    emFire.addColorStop(0, '#000000');
-    emFire.addColorStop(0.25, '#f97316');
-    emFire.addColorStop(0.65, '#ef4444');
-    emFire.addColorStop(1, '#7f1d1d');
-    ectx.fillStyle = emFire;
-    ectx.beginPath();
-    ectx.arc(1, 2, 14.5, 0, Math.PI * 2);
-    ectx.fill();
-    ectx.restore();
-
     // Sharp winged upper & lower ink lines
-    ctx.strokeStyle = '#0f0b12';
+    ctx.strokeStyle = '#09090b';
     ctx.lineWidth = 5.4;
     ctx.lineCap = 'round';
     ctx.beginPath();
@@ -786,81 +762,8 @@ export function createAgniFaceTextures(baseSkinHex = '#c28e64'): {
     ctx.restore();
   };
 
-  // Viewer's RIGHT eye (character's left eye): glowing purple concentric Rinnegan
-  const drawRinneganEye = (cx: number, cy: number) => {
-    ctx.save();
-    ctx.translate(cx, cy);
-
-    const definePath = (g: CanvasRenderingContext2D) => {
-      g.beginPath();
-      g.moveTo(-27, -2);
-      g.quadraticCurveTo(2, -19, 29, -8);
-      g.lineTo(24, 8);
-      g.quadraticCurveTo(2, 16, -24, 11);
-      g.closePath();
-    };
-
-    ctx.fillStyle = '#ede9fe';
-    definePath(ctx);
-    ctx.fill();
-
-    const paintRings = (g: CanvasRenderingContext2D, base: string, ringCol: string, isEmissive: boolean) => {
-      g.save();
-      definePath(g);
-      g.clip();
-      const rg = g.createRadialGradient(-1, 2, 2, -1, 2, 18);
-      rg.addColorStop(0, isEmissive ? '#e9d5ff' : '#d8b4fe');
-      rg.addColorStop(0.55, base);
-      rg.addColorStop(1, '#581c87');
-      g.fillStyle = rg;
-      g.beginPath();
-      g.arc(-1, 2, 24, 0, Math.PI * 2);
-      g.fill();
-
-      g.strokeStyle = ringCol;
-      g.lineWidth = isEmissive ? 2 : 1.9;
-      for (const r of [6, 11, 16, 21]) {
-        g.beginPath();
-        g.arc(-1, 2, r, 0, Math.PI * 2);
-        g.stroke();
-      }
-      g.fillStyle = '#1e0b36';
-      g.beginPath();
-      g.arc(-1, 2, 2.8, 0, Math.PI * 2);
-      g.fill();
-
-      if (!isEmissive) {
-        g.fillStyle = '#ffffff';
-        g.beginPath();
-        g.arc(-5, -3.5, 2.8, 0, Math.PI * 2);
-        g.fill();
-      }
-      g.restore();
-    };
-
-    paintRings(ctx, '#a855f7', '#3b0764', false);
-    ectx.save();
-    ectx.translate(cx, cy);
-    paintRings(ectx, '#9333ea', '#12031f', true);
-    ectx.restore();
-
-    ctx.strokeStyle = '#0f0b12';
-    ctx.lineWidth = 5.4;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(-29, -1);
-    ctx.quadraticCurveTo(2, -20, 31, -8);
-    ctx.stroke();
-    ctx.lineWidth = 2.6;
-    ctx.beginPath();
-    ctx.moveTo(-22, 11);
-    ctx.quadraticCurveTo(1, 15, 21, 9);
-    ctx.stroke();
-    ctx.restore();
-  };
-
-  drawFireEye(82, 118);
-  drawRinneganEye(s - 82, 118);
+  drawBlackEye(82, 118, -1);
+  drawBlackEye(s - 82, 118, 1);
 
   // Sharp confident angled black eyebrows
   const drawBrow = (side: -1 | 1) => {
