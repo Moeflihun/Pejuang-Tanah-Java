@@ -3,6 +3,8 @@ import type { BossDefinition, CharacterDefinition, ElementId, WeaponStyle } from
 import { BEAST_SPECIES, clampWeaponTier, type BeastSpeciesDef } from '../data/weapons';
 import {
   createAgniFaceTextures,
+  createAryaFaceTexture,
+  createBambooCapingTexture,
   createBatikTexture,
   createBimaFaceTexture,
   createContactShadowTexture,
@@ -125,7 +127,118 @@ export function buildWeapon(style: WeaponStyle, accent: number, rawTier = 0): TH
     g.add(haloGroup);
   };
 
-  if (style === 'keris_katana' || style === 'pedang_angin') {
+  if (style === 'pedang_angin') {
+    // Arya Bayu: Pedang Angin Kembar (Wind Trench Knife / Chakra Blade) bergagang knuckle guard gelap & bilah perak + aura angin putih-hijau
+    const lenScale = 1 + tier * 0.085;
+    const shinySilverMat = new THREE.MeshStandardMaterial({
+      color: 0xf1f5f9,
+      metalness: 0.92,
+      roughness: 0.16,
+      flatShading: true,
+    });
+    const windAuraMat = new THREE.MeshStandardMaterial({
+      color: 0xd1fae5,
+      emissive: 0xa7f3d0,
+      emissiveIntensity: 0.9 + tier * 0.12,
+      transparent: true,
+      opacity: 0.62,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const windCoreMat = new THREE.MeshBasicMaterial({
+      color: 0xecfdf5,
+      transparent: true,
+      opacity: 0.56,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+
+    // Gagang trench knife gelap berlilit kulit & pommel cincin logam
+    const hilt = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.04, 0.34, 8), darkMetal);
+    hilt.rotation.x = Math.PI / 2;
+    g.add(hilt);
+    const gripBand1 = new THREE.Mesh(new THREE.TorusGeometry(0.04, 0.009, 5, 10), gold);
+    gripBand1.position.z = -0.07;
+    const gripBand2 = gripBand1.clone();
+    gripBand2.position.z = 0.07;
+    const pommel = new THREE.Mesh(new THREE.OctahedronGeometry(0.052, 0), darkMetal);
+    pommel.position.z = -0.2;
+    const pommelSpike = new THREE.Mesh(new THREE.ConeGeometry(0.03, 0.1, 4), shinySilverMat);
+    pommelSpike.rotation.x = -Math.PI / 2;
+    pommelSpike.position.z = -0.26;
+    g.add(gripBand1, gripBand2, pommel, pommelSpike);
+
+    // Knuckle guard khas trench knife di sisi depan tangan (4 cincin jari & batang pelindung gelap)
+    const knuckleBar = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.036, 0.34), darkMetal);
+    knuckleBar.position.set(0, -0.098, 0.0);
+    g.add(knuckleBar);
+    const knuckleTrim = new THREE.Mesh(new THREE.BoxGeometry(0.038, 0.014, 0.32), gold);
+    knuckleTrim.position.set(0, -0.115, 0.0);
+    g.add(knuckleTrim);
+    for (const kz of [-0.115, -0.04, 0.035, 0.11]) {
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.032, 0.01, 5, 8), darkMetal);
+      ring.rotation.y = Math.PI / 2;
+      ring.position.set(0, -0.068, kz);
+      g.add(ring);
+    }
+    const guardFront = new THREE.Mesh(new THREE.BoxGeometry(0.064, 0.15, 0.05), darkMetal);
+    guardFront.position.set(0, -0.015, 0.175);
+    const guardGold = new THREE.Mesh(new THREE.BoxGeometry(0.074, 0.036, 0.064), gold);
+    guardGold.position.set(0, 0.052, 0.18);
+    g.add(guardFront, guardGold);
+
+    // Bilah perak tajam melengkung ke depan (trench blade + bevel ridge)
+    const bladeLen = 0.72 * lenScale;
+    const blade = new THREE.Mesh(new THREE.BoxGeometry(0.026, 0.135, bladeLen), shinySilverMat);
+    blade.position.set(0, 0.018, 0.19 + bladeLen * 0.5);
+    g.add(blade);
+    const spine = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.034, bladeLen * 0.88), darkMetal);
+    spine.position.set(0, 0.072, 0.19 + bladeLen * 0.44);
+    g.add(spine);
+    const tip = new THREE.Mesh(new THREE.ConeGeometry(0.078, 0.28 * lenScale, 4), shinySilverMat);
+    tip.rotation.x = Math.PI / 2;
+    tip.scale.set(0.22, 1.15, 1.15);
+    tip.position.set(0, 0.012, 0.19 + bladeLen + 0.12 * lenScale);
+    g.add(tip);
+
+    // Aura aliran angin putih-hijau tipis (emissive #A7F3D0, AdditiveBlending) menyelimuti tepi bilah
+    const auraEdge = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.088, bladeLen * 1.16), windAuraMat);
+    auraEdge.position.set(0, -0.032, 0.22 + bladeLen * 0.54);
+    auraEdge.userData.windAura = true;
+    auraEdge.userData.auraPhase = 0;
+
+    const auraJet = new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.48 * lenScale, 4), windCoreMat);
+    auraJet.rotation.x = Math.PI / 2;
+    auraJet.scale.set(0.32, 1.25, 1.0);
+    auraJet.position.set(0, 0.012, 0.24 + bladeLen + 0.22 * lenScale);
+    auraJet.userData.windAura = true;
+    auraJet.userData.auraPhase = 1.4;
+
+    const auraSheath = new THREE.Mesh(new THREE.PlaneGeometry(bladeLen * 1.18, 0.22), windCoreMat);
+    auraSheath.rotation.y = Math.PI / 2;
+    auraSheath.position.set(0, 0.01, 0.22 + bladeLen * 0.55);
+    auraSheath.userData.windAura = true;
+    auraSheath.userData.auraPhase = 2.6;
+    g.add(auraEdge, auraJet, auraSheath);
+
+    if (tier >= 2) {
+      const sideFin = new THREE.Mesh(new THREE.ConeGeometry(0.04, 0.44 * lenScale, 4), windAuraMat);
+      sideFin.rotation.x = Math.PI / 2;
+      sideFin.scale.set(0.28, 1.1, 1);
+      sideFin.position.set(0, -0.082, 0.2 + bladeLen * 0.62);
+      sideFin.userData.windAura = true;
+      sideFin.userData.auraPhase = 3.5;
+      g.add(sideFin);
+    }
+    if (tier >= 3) {
+      addPommelCrystal(0.22, 1.0);
+    }
+    if (tier >= 4) {
+      addOrbitHalo(0.24, 0.22);
+    }
+  } else if (style === 'keris_katana') {
     const lenScale = 1 + tier * 0.085;
     // Gagang kayu cokelat gelap dengan cincin emas & pommel oktahedron
     const hilt = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.048, 0.36, 8), wood);
@@ -158,7 +271,7 @@ export function buildWeapon(style: WeaponStyle, accent: number, rawTier = 0): TH
       g.add(wing);
     }
 
-    if (style === 'keris_katana' && tier >= 2) {
+    if (tier >= 2) {
       // Bilah keris luk berfaset tajam + ujung meruncing
       for (let i = 0; i < 4; i++) {
         const seg = new THREE.Mesh(
@@ -194,12 +307,6 @@ export function buildWeapon(style: WeaponStyle, accent: number, rawTier = 0): TH
     const edge = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.032, 1.06 * lenScale), glow);
     edge.position.set(0, 0.078, 0.72 * lenScale);
     g.add(edge);
-
-    if (style === 'pedang_angin') {
-      const fin = new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.072, (tier >= 2 ? 0.82 : 0.56) * lenScale), glow);
-      fin.position.set(0, -0.052, 0.62 * lenScale);
-      g.add(fin);
-    }
 
     if (tier >= 3) {
       addPommelCrystal(0.24, 1.15);
@@ -1221,24 +1328,31 @@ function buildElementalBodyEffect(
   }
 
   if (element === 'udara') {
-    // Arya Bayu: 3 busur angin topan tajam berputar cepat + helai hembusan angin naik
-    const arcMat = makeBasic(0x6ee7b7, 0.72, true);
-    const arc2Mat = makeBasic(0xd1fae5, 0.64, true);
-    const arcs: Array<{ m: THREE.Mesh; speed: number; baseY: number }> = [];
-    for (let i = 0; i < 3; i++) {
+    // Arya Bayu: 3 pita pusaran angin semi-transparan (#CCFBF1, opacity 0.45, AdditiveBlending) + helai hembusan angin
+    const arcMat = makeBasic(0xccfbf1, 0.45, true);
+    const arc2Mat = makeBasic(0xa7f3d0, 0.42, true);
+    const arcs: Array<{ m: THREE.Mesh; speed: number; baseY: number; baseR: number }> = [];
+    const ribbonSpecs = [
+      { r: 0.78, tube: 0.044, arcLen: Math.PI * 1.48, y: 0.36, tiltX: Math.PI * 0.47, tiltY: 0.14, speed: 3.1 },
+      { r: 0.92, tube: 0.042, arcLen: Math.PI * 1.38, y: 0.96, tiltX: Math.PI * 0.56, tiltY: -0.26, speed: -3.7 },
+      { r: 0.84, tube: 0.034, arcLen: Math.PI * 1.32, y: 1.46, tiltX: Math.PI * 0.44, tiltY: 0.28, speed: 4.2 },
+    ];
+    for (let i = 0; i < ribbonSpecs.length; i++) {
+      const rs = ribbonSpecs[i];
       const m = new THREE.Mesh(
-        new THREE.TorusGeometry(0.72 + i * 0.14, 0.028, 4, 20, Math.PI * 1.15),
+        new THREE.TorusGeometry(rs.r, rs.tube, 5, 24, rs.arcLen),
         i % 2 === 0 ? arcMat : arc2Mat,
       );
-      m.rotation.x = Math.PI * (0.45 + (i - 1) * 0.09);
-      m.position.y = 0.55 + i * 0.52;
+      m.rotation.set(rs.tiltX, rs.tiltY, i * 2.1);
+      m.position.y = rs.y;
+      m.scale.set(1, 1, 0.45);
       group.add(m);
-      arcs.push({ m, speed: 3.8 + i * 0.95, baseY: 0.55 + i * 0.5 });
+      arcs.push({ m, speed: rs.speed, baseY: rs.y, baseR: rs.r });
     }
-    const wispGeo = new THREE.BoxGeometry(0.04, 0.04, 0.34);
+    const wispGeo = new THREE.BoxGeometry(0.035, 0.025, 0.36);
     const wisps: Array<{ m: THREE.Mesh; phase: number; cycle: number }> = [];
     for (let i = 0; i < 6; i++) {
-      const w = new THREE.Mesh(wispGeo, arc2Mat);
+      const w = new THREE.Mesh(wispGeo, arcMat);
       group.add(w);
       wisps.push({ m: w, phase: (i / 6) * Math.PI * 2, cycle: i / 6 });
     }
@@ -1247,23 +1361,25 @@ function buildElementalBodyEffect(
       group,
       update: (t, dt, boost = 0) => {
         const b = Math.max(0, Math.min(1.5, boost));
-        const speedMult = 1 + b * 2.1;
+        const speedMult = 1 + b * 2.4;
         windAngle += dt * speedMult;
-        arcMat.opacity = Math.min(1, 0.72 + b * 0.25);
-        arc2Mat.opacity = Math.min(1, 0.64 + b * 0.3);
+        arcMat.opacity = Math.min(0.88, 0.45 + b * 0.28);
+        arc2Mat.opacity = Math.min(0.82, 0.42 + b * 0.26);
         for (let i = 0; i < arcs.length; i++) {
-          arcs[i].m.rotation.z = windAngle * arcs[i].speed + i * 2.1;
-          arcs[i].m.position.y = arcs[i].baseY + Math.sin(t * 3.0 + i) * 0.12;
-          arcs[i].m.scale.setScalar(1 + b * 0.14);
+          const ar = arcs[i];
+          ar.m.rotation.z = windAngle * ar.speed + i * 2.1;
+          ar.m.position.y = ar.baseY + Math.sin(t * 2.8 + i * 1.3) * 0.12;
+          const sc = 1 + b * 0.24;
+          ar.m.scale.set(sc, sc, 0.45 * (1 + b * 0.3));
         }
         for (let i = 0; i < wisps.length; i++) {
           const w = wisps[i];
-          w.cycle = (w.cycle + dt * 1.35 * (1 + b * 0.9)) % 1;
+          w.cycle = (w.cycle + dt * 1.35 * (1 + b * 1.15)) % 1;
           const a = windAngle * 4.4 + w.phase;
-          const r = 0.68 + w.cycle * 0.36 + b * 0.1;
-          w.m.position.set(Math.cos(a) * r, 0.3 + w.cycle * 1.85, Math.sin(a) * r);
+          const r = 0.68 + w.cycle * 0.38 + b * 0.22;
+          w.m.position.set(Math.cos(a) * r, 0.24 + w.cycle * 1.85, Math.sin(a) * r);
           w.m.rotation.y = -a;
-          w.m.scale.setScalar((Math.sin(w.cycle * Math.PI) * 1.15 + 0.05) * (1 + b * 0.28));
+          w.m.scale.setScalar((Math.sin(w.cycle * Math.PI) * 1.05 + 0.08) * (1 + b * 0.32));
         }
       },
     };
@@ -1528,18 +1644,19 @@ export function createHeroModel(char: CharacterDefinition, weaponTier = 0): Arti
   const isAgni = char.id === 'raden-agni';
   const isBima = char.id === 'ki-bima-bhumi';
   const isTirta = char.id === 'sari-tirta';
+  const isArya = char.id === 'arya-bayu';
   const isKilat = char.id === 'kilat-jaya';
   const isKarsa = char.id === 'karsa-bayangan';
 
   // Global PBR material standard untuk seluruh 10 karakter
   const primaryMat = new THREE.MeshStandardMaterial({
-    color: char.colorPrimary,
-    roughness: isKilat ? 0.56 : isKarsa ? 0.38 : isRaksa ? 0.36 : 0.3,
-    metalness: isKilat ? 0.28 : isKarsa ? 0.55 : isRaksa ? 0.62 : 0.78,
+    color: isArya ? 0x166534 : char.colorPrimary,
+    roughness: isKilat ? 0.56 : isKarsa ? 0.38 : isRaksa ? 0.36 : isArya ? 0.42 : 0.3,
+    metalness: isKilat ? 0.28 : isKarsa ? 0.55 : isRaksa ? 0.62 : isArya ? 0.48 : 0.78,
     flatShading: true,
   });
   const batikTex = createBatikTexture(
-    isRaksa ? '#6E2C1B' : char.colorHex,
+    isRaksa ? '#6E2C1B' : isArya ? '#14532D' : char.colorHex,
     isRaksa ? '#F59E0B' : '#D4AF37',
   );
   const clothMat = new THREE.MeshStandardMaterial({
@@ -2148,14 +2265,33 @@ export function createHeroModel(char: CharacterDefinition, weaponTier = 0): Arti
     collar.position.y = 0.74;
     upperBody.add(topBevel, bottomBevel, leftBevel, rightBevel, chestPlateFront, chestFrameGem, chestEmblem, backPlate, collar);
 
+    const aryaLeatherMat = isArya
+      ? new THREE.MeshStandardMaterial({
+          color: 0x4b2e19,
+          roughness: 0.82,
+          metalness: 0.06,
+        })
+      : goldMat;
+    const aryaDeepGreenMat = isArya
+      ? new THREE.MeshStandardMaterial({
+          color: 0x14532d,
+          roughness: 0.48,
+          metalness: 0.36,
+          flatShading: true,
+        })
+      : blackSteelMat;
+
     const waistBelt = new THREE.Mesh(
       new THREE.BoxGeometry(isRaksa ? 0.82 : 0.78, isRaksa ? 0.17 : 0.16, isRaksa ? 0.52 : 0.49),
-      goldMat,
+      isArya ? aryaLeatherMat : goldMat,
     );
     waistBelt.position.y = 0.06;
     upperBody.add(waistBelt);
 
-    const buckle = new THREE.Mesh(new THREE.OctahedronGeometry(0.095, 0), blackSteelMat);
+    const buckle = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.095, 0),
+      isArya ? goldMat : blackSteelMat,
+    );
     buckle.position.set(0, 0.06, isRaksa ? 0.28 : 0.26);
     buckle.scale.set(1.2, 0.9, 0.45);
     upperBody.add(buckle);
@@ -2178,7 +2314,10 @@ export function createHeroModel(char: CharacterDefinition, weaponTier = 0): Arti
       const pg = new THREE.Group();
       pg.position.set(side * (isRaksa ? 0.5 : 0.47), isRaksa ? 0.67 : 0.65, 0);
       pg.rotation.z = -side * (isRaksa ? 0.22 : 0.24);
-      const joint = new THREE.Mesh(new THREE.SphereGeometry(isRaksa ? 0.14 : 0.125, 10, 8), blackSteelMat);
+      const joint = new THREE.Mesh(
+        new THREE.SphereGeometry(isRaksa ? 0.14 : 0.125, 10, 8),
+        isArya ? aryaDeepGreenMat : blackSteelMat,
+      );
       joint.position.set(-side * 0.05, -0.06, 0);
       const upper = new THREE.Mesh(
         new THREE.BoxGeometry(isRaksa ? 0.32 : 0.28, isRaksa ? 0.14 : 0.13, isRaksa ? 0.42 : 0.38),
@@ -2187,7 +2326,7 @@ export function createHeroModel(char: CharacterDefinition, weaponTier = 0): Arti
       upper.position.y = 0.05;
       const lower = new THREE.Mesh(
         new THREE.BoxGeometry(isRaksa ? 0.28 : 0.25, isRaksa ? 0.14 : 0.125, isRaksa ? 0.36 : 0.33),
-        blackSteelMat,
+        isArya ? aryaDeepGreenMat : blackSteelMat,
       );
       lower.position.set(side * 0.055, -0.055, 0);
       const goldRim = new THREE.Mesh(
@@ -2199,6 +2338,18 @@ export function createHeroModel(char: CharacterDefinition, weaponTier = 0): Arti
       crest.position.set(side * 0.075, 0.195, 0);
       crest.rotation.z = -side * 0.35;
       pg.add(joint, upper, lower, goldRim, crest);
+
+      // Paku-paku keling emas kecil untuk Arya Bayu
+      if (isArya) {
+        const rivetGeo = new THREE.OctahedronGeometry(0.022, 0);
+        for (const rz of [-0.13, 0, 0.13]) {
+          const rFront = new THREE.Mesh(rivetGeo, goldMat);
+          rFront.position.set(side * 0.145, 0.045, rz);
+          const rLow = new THREE.Mesh(rivetGeo, goldMat);
+          rLow.position.set(side * 0.185, -0.055, rz * 0.85);
+          pg.add(rFront, rLow);
+        }
+      }
       return pg;
     };
     upperBody.add(buildPauldron(-1), buildPauldron(1));
@@ -2974,6 +3125,107 @@ export function createHeroModel(char: CharacterDefinition, weaponTier = 0): Arti
       backSpike.rotation.set(Math.PI + 0.25, 0, -side * 0.3);
       head.add(cheekLock, flareSide, backSpike);
     }
+  } else if (isArya) {
+    // Arya Bayu — Gaya Asuma Sarutobi: wajah tegas dewasa berewok tipis, rambut hitam berduri,
+    // ikat kepala hitam-perak beremblem emas Surya Jawa, & topi caping anyaman bambu (#C29B61) berlist hitam
+    const aryaFaceTex = createAryaFaceTexture('#c8956c');
+    const aryaFaceMat = new THREE.MeshStandardMaterial({
+      map: aryaFaceTex,
+      roughness: 0.62,
+      metalness: 0.02,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    });
+    const facePlate = new THREE.Mesh(new THREE.PlaneGeometry(0.456, 0.448), aryaFaceMat);
+    facePlate.position.set(0, 0.24, 0.2215);
+    head.add(facePlate);
+
+    for (const side of [-1, 1] as const) {
+      const ear = new THREE.Mesh(new THREE.BoxGeometry(0.048, 0.12, 0.075), skinMat);
+      ear.position.set(side * 0.238, 0.22, 0.005);
+      head.add(ear);
+    }
+
+    // Ikat kepala hitam-perak + emblem wajik / Surya Majapahit emas di dahi
+    const bandMat = new THREE.MeshStandardMaterial({
+      color: 0x111827,
+      roughness: 0.72,
+      metalness: 0.18,
+    });
+    const silverPlateMat = new THREE.MeshStandardMaterial({
+      color: 0xcbd5e1,
+      metalness: 0.86,
+      roughness: 0.22,
+      flatShading: true,
+    });
+    const band = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.105, 0.48), bandMat);
+    band.position.set(0, 0.37, 0.005);
+    const silverPlate = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.088, 0.028), silverPlateMat);
+    silverPlate.position.set(0, 0.37, 0.246);
+    const suryaDiamond = new THREE.Mesh(new THREE.OctahedronGeometry(0.048, 0), goldMat);
+    suryaDiamond.position.set(0, 0.37, 0.264);
+    suryaDiamond.scale.set(1.22, 1.05, 0.42);
+    const suryaGem = new THREE.Mesh(new THREE.OctahedronGeometry(0.022, 0), accentMat);
+    suryaGem.position.set(0, 0.37, 0.278);
+    // 4 sinar kecil Surya Majapahit di sudut wajik
+    for (const a of [0, Math.PI / 2, Math.PI, Math.PI * 1.5]) {
+      const ray = new THREE.Mesh(new THREE.ConeGeometry(0.014, 0.044, 4), goldMat);
+      ray.position.set(Math.cos(a) * 0.056, 0.37 + Math.sin(a) * 0.046, 0.262);
+      ray.rotation.z = a - Math.PI / 2;
+      head.add(ray);
+    }
+    head.add(band, silverPlate, suryaDiamond, suryaGem);
+
+    // Rambut hitam pekat (#1E293B) berduri pendek menyembul di belakang dan samping
+    const aryaHairMat = new THREE.MeshStandardMaterial({
+      color: 0x1e293b,
+      roughness: 0.72,
+      metalness: 0.14,
+      flatShading: true,
+    });
+    const hairBack = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.32, 0.13), aryaHairMat);
+    hairBack.position.set(0, 0.25, -0.22);
+    head.add(hairBack);
+
+    const aryaSideBackSpikes: Array<[number, number, number, number, number, number, number]> = [
+      [-0.27, 0.32, 0.02, 0.08, 1.18, 0.068, 0.22],
+      [0.27, 0.32, 0.02, 0.08, -1.18, 0.068, 0.22],
+      [-0.28, 0.2, -0.09, -0.18, 1.38, 0.066, 0.21],
+      [0.28, 0.2, -0.09, -0.18, -1.38, 0.066, 0.21],
+      [0, 0.28, -0.3, -1.25, 0, 0.095, 0.24],
+      [-0.14, 0.26, -0.28, -1.22, 0.34, 0.082, 0.22],
+      [0.14, 0.26, -0.28, -1.22, -0.34, 0.082, 0.22],
+      [-0.1, 0.14, -0.26, Math.PI + 0.3, 0.26, 0.078, 0.22],
+      [0.1, 0.14, -0.26, Math.PI + 0.3, -0.26, 0.078, 0.22],
+    ];
+    for (const [x, y, z, rx, rz, rad, h] of aryaSideBackSpikes) {
+      const sp = new THREE.Mesh(new THREE.ConeGeometry(rad, h, 4), aryaHairMat);
+      sp.position.set(x, y, z);
+      sp.rotation.set(rx, 0, rz);
+      head.add(sp);
+    }
+
+    // Topi Caping anyaman bambu kerucut lebar (#C29B61) berlist hitam rapi di headGroup
+    const capingMat = new THREE.MeshStandardMaterial({
+      map: createBambooCapingTexture(),
+      roughness: 0.86,
+      metalness: 0.04,
+      side: THREE.DoubleSide,
+    });
+    const capBase = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.29, 0.08, 10), bandMat);
+    capBase.position.y = 0.445;
+    const hat = new THREE.Mesh(new THREE.ConeGeometry(0.68, 0.31, 18), capingMat);
+    hat.position.y = 0.56;
+    const hatBlackRim = new THREE.Mesh(new THREE.TorusGeometry(0.675, 0.026, 6, 20), bandMat);
+    hatBlackRim.rotation.x = Math.PI / 2;
+    hatBlackRim.position.y = 0.415;
+    const hatGoldRing = new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.016, 6, 14), goldMat);
+    hatGoldRing.rotation.x = Math.PI / 2;
+    hatGoldRing.position.y = 0.625;
+    const finial = new THREE.Mesh(new THREE.ConeGeometry(0.068, 0.15, 4), goldMat);
+    finial.position.y = 0.745;
+    head.add(capBase, hat, hatBlackRim, hatGoldRing, finial);
   } else {
     // Armored headband + faceted gold forehead emblem
     const band = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.13, 0.48), isRaksa ? blackSteelMat : primaryMat);
@@ -3313,9 +3565,9 @@ export function createHeroModel(char: CharacterDefinition, weaponTier = 0): Arti
     weaponPivot.add(bladePoints);
   }
 
-  // Karsa Bayangan memegang tongkat energi hitam-emas kedua di tangan kiri
+  // Karsa Bayangan & Arya Bayu memegang senjata kedua di tangan kiri
   let offhandWeaponPivot: THREE.Group | undefined;
-  if (isKarsa) {
+  if (isKarsa || isArya) {
     offhandWeaponPivot = new THREE.Group();
     offhandWeaponPivot.position.set(0.02, -0.6, 0.08);
     offhandWeaponPivot.rotation.set(0.06, 0.14, 0.08);
@@ -3625,7 +3877,37 @@ export function createHeroModel(char: CharacterDefinition, weaponTier = 0): Arti
               bAttr.needsUpdate = true;
             }
           }
-        : elementalEffect.update;
+        : isArya
+          ? (elapsed: number, dt: number, boost = 0) => {
+              elementalEffect.update(elapsed, dt, boost);
+              const b = Math.max(0, Math.min(1.5, boost));
+              const pulseBladeWind = (pivot: THREE.Group, phaseOffset: number) => {
+                const weaponGroup = pivot.children[0];
+                if (!weaponGroup) return;
+                for (let i = 0; i < weaponGroup.children.length; i++) {
+                  const child = weaponGroup.children[i];
+                  if (child.userData.windAura) {
+                    const phase = ((child.userData.auraPhase as number) || 0) + phaseOffset;
+                    const wave = Math.sin(elapsed * 8.5 + phase) * 0.5 + 0.5;
+                    const mat = (child as THREE.Mesh).material as THREE.MeshStandardMaterial | THREE.MeshBasicMaterial;
+                    if ('emissiveIntensity' in mat) {
+                      mat.emissiveIntensity = 0.72 + wave * 0.45 + b * 0.5;
+                    }
+                    mat.opacity = Math.min(0.95, 0.48 + wave * 0.24 + b * 0.22);
+                    const sc = 0.94 + wave * 0.12 + b * 0.18;
+                    if (child.userData.baseScaleX === undefined) {
+                      child.userData.baseScaleX = child.scale.x;
+                    }
+                    child.scale.x = (child.userData.baseScaleX as number) * sc;
+                  }
+                }
+              };
+              pulseBladeWind(weaponPivot, 0);
+              if (offhandWeaponPivot) {
+                pulseBladeWind(offhandWeaponPivot, 1.5);
+              }
+            }
+          : elementalEffect.update;
 
   return {
     root,

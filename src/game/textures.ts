@@ -1491,4 +1491,267 @@ export function createSoftSandDotTexture(): THREE.CanvasTexture {
   return tex;
 }
 
+/**
+ * Tekstur wajah anime dewasa tegas bergaya Asuma Sarutobi untuk Arya Bayu (256x256):
+ * mata hitam/gelap tajam, alis tebal penuh percaya diri, serta berewok tipis
+ * (jenggot & jambang pendek) hitam-abu di rahang dan dagu.
+ */
+export function createAryaFaceTexture(baseSkinHex = '#c8956c'): THREE.CanvasTexture {
+  const key = `face_arya_${baseSkinHex}`;
+  const existing = textureCache.get(key) as THREE.CanvasTexture | undefined;
+  if (existing) return existing;
+
+  const s = 256;
+  const c = document.createElement('canvas');
+  c.width = s;
+  c.height = s;
+  const ctx = c.getContext('2d')!;
+
+  // Warm mature Javanese skin tone
+  ctx.fillStyle = baseSkinHex;
+  ctx.fillRect(0, 0, s, s);
+  const grad = ctx.createRadialGradient(s * 0.5, s * 0.48, s * 0.08, s * 0.5, s * 0.5, s * 0.6);
+  grad.addColorStop(0, '#e2b289');
+  grad.addColorStop(0.62, '#cc9970');
+  grad.addColorStop(1, baseSkinHex);
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, s, s);
+
+  // Broad shadow cast by the wide bamboo caping & headband
+  const capShadow = ctx.createLinearGradient(0, 26, 0, 102);
+  capShadow.addColorStop(0, 'rgba(20, 24, 28, 0.5)');
+  capShadow.addColorStop(1, 'rgba(20, 24, 28, 0)');
+  ctx.fillStyle = capShadow;
+  ctx.fillRect(0, 26, s, 76);
+
+  // Subtle short beard, sideburns & jaw stubble (berewok tipis hitam-abu)
+  ctx.save();
+  const beardGrad = ctx.createLinearGradient(0, 152, 0, s);
+  beardGrad.addColorStop(0, 'rgba(30, 41, 59, 0.14)');
+  beardGrad.addColorStop(0.45, 'rgba(24, 32, 46, 0.52)');
+  beardGrad.addColorStop(1, 'rgba(15, 23, 42, 0.72)');
+  ctx.fillStyle = beardGrad;
+  ctx.beginPath();
+  ctx.moveTo(0, 134);
+  ctx.lineTo(24, 134);
+  ctx.quadraticCurveTo(38, 174, 72, 198);
+  ctx.quadraticCurveTo(100, 206, 128, 206);
+  ctx.quadraticCurveTo(156, 206, 184, 198);
+  ctx.quadraticCurveTo(218, 174, 232, 134);
+  ctx.lineTo(s, 134);
+  ctx.lineTo(s, s);
+  ctx.lineTo(0, s);
+  ctx.closePath();
+  ctx.fill();
+
+  // Sharp short sideburns (jambang pendek) descending cleanly down both edges
+  ctx.fillStyle = '#1e293b';
+  for (const side of [-1, 1] as const) {
+    ctx.beginPath();
+    if (side === -1) {
+      ctx.moveTo(0, 96);
+      ctx.lineTo(24, 102);
+      ctx.lineTo(26, 166);
+      ctx.lineTo(14, 184);
+      ctx.lineTo(0, 178);
+    } else {
+      ctx.moveTo(s, 96);
+      ctx.lineTo(s - 24, 102);
+      ctx.lineTo(s - 26, 166);
+      ctx.lineTo(s - 14, 184);
+      ctx.lineTo(s, 178);
+    }
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  // Mustache stubble strip & subtle chin soul-patch
+  ctx.fillStyle = 'rgba(20, 28, 40, 0.42)';
+  ctx.beginPath();
+  ctx.ellipse(128, 180, 34, 8, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = 'rgba(17, 24, 39, 0.56)';
+  ctx.beginPath();
+  ctx.moveTo(116, 202);
+  ctx.lineTo(140, 202);
+  ctx.lineTo(132, 224);
+  ctx.lineTo(124, 224);
+  ctx.closePath();
+  ctx.fill();
+
+  // Deterministic stubble micro-dots for authentic texture
+  let seed = 8123;
+  const rand = () => {
+    seed = (seed * 16807) % 2147483647;
+    return (seed - 1) / 2147483646;
+  };
+  for (let i = 0; i < 240; i++) {
+    const x = 16 + rand() * (s - 32);
+    const y = 186 + rand() * (s - 196);
+    if (y < 208 && Math.abs(x - 128) < 42) continue;
+    ctx.fillStyle = rand() < 0.7 ? 'rgba(15, 23, 42, 0.58)' : 'rgba(71, 85, 105, 0.48)';
+    ctx.fillRect(x, y, 2.2, 2.2);
+  }
+  for (let i = 0; i < 70; i++) {
+    const side = i % 2 === 0 ? -1 : 1;
+    const x = side === -1 ? 14 + rand() * 34 : s - 48 + rand() * 34;
+    const y = 148 + rand() * 58;
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.5)';
+    ctx.fillRect(x, y, 2.2, 2.2);
+  }
+  ctx.restore();
+
+  // Sharp mature dark anime eyes
+  const drawEye = (cx: number, cy: number, side: -1 | 1) => {
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.scale(side === 1 ? -1 : 1, 1);
+
+    const definePath = () => {
+      ctx.beginPath();
+      ctx.moveTo(-29, -6);
+      ctx.quadraticCurveTo(-1, -17, 26, -3);
+      ctx.lineTo(23, 10);
+      ctx.quadraticCurveTo(-1, 14, -24, 8);
+      ctx.closePath();
+    };
+
+    ctx.fillStyle = '#f1f5f9';
+    definePath();
+    ctx.fill();
+
+    ctx.save();
+    definePath();
+    ctx.clip();
+    const iris = ctx.createRadialGradient(1, 2, 1.5, 1, 2, 12);
+    iris.addColorStop(0, '#090d16');
+    iris.addColorStop(0.55, '#1e293b');
+    iris.addColorStop(1, '#334155');
+    ctx.fillStyle = iris;
+    ctx.beginPath();
+    ctx.arc(1, 2, 11, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Small crisp highlight
+    ctx.fillStyle = '#e2e8f0';
+    ctx.beginPath();
+    ctx.arc(-3, -2, 2.4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    ctx.strokeStyle = '#0f172a';
+    ctx.lineWidth = 5.4;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-31, -6);
+    ctx.quadraticCurveTo(-1, -18, 28, -2);
+    ctx.stroke();
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.moveTo(-22, 9);
+    ctx.quadraticCurveTo(-1, 14, 21, 10);
+    ctx.stroke();
+    ctx.restore();
+  };
+
+  drawEye(82, 120, -1);
+  drawEye(s - 82, 120, 1);
+
+  // Thick confident dark eyebrows
+  const drawBrow = (side: -1 | 1) => {
+    ctx.fillStyle = '#111827';
+    ctx.beginPath();
+    if (side === -1) {
+      ctx.moveTo(42, 87);
+      ctx.lineTo(114, 98);
+      ctx.lineTo(111, 108);
+      ctx.lineTo(44, 98);
+    } else {
+      ctx.moveTo(s - 42, 87);
+      ctx.lineTo(s - 114, 98);
+      ctx.lineTo(s - 111, 108);
+      ctx.lineTo(s - 44, 98);
+    }
+    ctx.closePath();
+    ctx.fill();
+  };
+  drawBrow(-1);
+  drawBrow(1);
+
+  // Sculpted mature anime nose
+  ctx.fillStyle = 'rgba(72, 42, 24, 0.34)';
+  ctx.beginPath();
+  ctx.moveTo(126, 126);
+  ctx.lineTo(132, 158);
+  ctx.lineTo(119, 160);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = '#402517';
+  ctx.lineWidth = 2.4;
+  ctx.beginPath();
+  ctx.moveTo(120, 160);
+  ctx.lineTo(133, 158);
+  ctx.stroke();
+
+  // Calm confident slight smirk
+  ctx.strokeStyle = '#1e1410';
+  ctx.lineWidth = 3.4;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(101, 191);
+  ctx.quadraticCurveTo(130, 193, 156, 184);
+  ctx.stroke();
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.userData.sharedCache = true;
+  textureCache.set(key, tex);
+  return tex;
+}
+
+/**
+ * Tekstur anyaman bambu krem-emas (#C29B61) untuk topi caping Arya Bayu (128x128).
+ */
+export function createBambooCapingTexture(): THREE.CanvasTexture {
+  const key = 'bamboo_caping_weave_tex';
+  const existing = textureCache.get(key) as THREE.CanvasTexture | undefined;
+  if (existing) return existing;
+
+  const s = 128;
+  const c = document.createElement('canvas');
+  c.width = s;
+  c.height = s;
+  const ctx = c.getContext('2d')!;
+
+  ctx.fillStyle = '#c29b61';
+  ctx.fillRect(0, 0, s, s);
+
+  // Horizontal woven ring slats
+  for (let y = 0; y < s; y += 8) {
+    ctx.fillStyle = y % 16 === 0 ? 'rgba(222, 189, 128, 0.55)' : 'rgba(138, 102, 50, 0.45)';
+    ctx.fillRect(0, y, s, 4);
+  }
+  // Vertical alternating bamboo ribs
+  for (let x = 0; x < s; x += 12) {
+    ctx.fillStyle = 'rgba(110, 78, 36, 0.36)';
+    ctx.fillRect(x, 0, 2.5, s);
+    for (let y = (x % 24 === 0 ? 0 : 8); y < s; y += 16) {
+      ctx.fillStyle = 'rgba(244, 219, 166, 0.42)';
+      ctx.fillRect(x + 2, y, 8, 4);
+    }
+  }
+  // Dark outer brim accent stripe at bottom UV edge
+  ctx.fillStyle = '#111827';
+  ctx.fillRect(0, s - 10, s, 10);
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.repeat.set(4, 1);
+  tex.userData.sharedCache = true;
+  textureCache.set(key, tex);
+  return tex;
+}
+
 

@@ -3988,7 +3988,17 @@ export class PejuangEngine {
             : this.buffTimer > 0
               ? 0.65
               : 0
-        : 0;
+        : this.character.id === 'arya-bayu'
+          ? this.playerSwingTimer > 0
+            ? 1.35
+            : this.cdJutsu > 0 && this.cdJutsu > resolveCharacterSkill(this.character, this.globalConfig).jutsuCooldown - 0.85
+              ? 1.45
+              : this.buffTimer > 0
+                ? 0.85
+                : this.dashTimer > 0
+                  ? 0.95
+                  : 0
+          : 0;
     this.playerModel.updateEffect?.(this.clockTime, dt, playerEffectBoost);
 
     this.playerModel.hitMeshes.forEach((m) => {
