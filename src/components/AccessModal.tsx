@@ -50,7 +50,7 @@ export function AccessModal({
 
   const handleRedeem = async (e: FormEvent) => {
     e.preventDefault();
-    const raw = codeInput.trim().toUpperCase();
+    const raw = codeInput.trim().toUpperCase().replace(/[^A-Z0-9-]/g, '');
     if (!raw) {
       setCodeFeedback({ ok: false, msg: 'Masukkan kode akses terlebih dahulu.' });
       return;

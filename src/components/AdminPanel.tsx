@@ -68,20 +68,20 @@ function normalizeBuyerWa(raw: string): string {
 }
 
 function buildOrderReplyText(order: PurchaseOrder): string {
+  const code = (order.issuedCode ?? '').trim();
   return [
     `Assalamu'alaikum ${order.buyerName},`,
     '',
     `Terima kasih! Pesanan akses penuh *Pejuang Tanah Java* Anda telah *TERVERIFIKASI*.`,
-    `• ID Pesanan: ${order.id}`,
-    `• Nominal: ${order.amount}`,
-    `• Kode Akses: *${order.issuedCode ?? ''}*`,
+    `ID Pesanan: ${order.id}`,
+    `Nominal: ${order.amount}`,
     '',
     `Cara mengaktifkan:`,
     `1. Buka game *Pejuang Tanah Java*.`,
     `2. Masuk ke menu *Kode Akses*.`,
-    `3. Masukkan kode *${order.issuedCode ?? ''}* lalu tekan *Aktifkan*.`,
+    `3. Salin kode unik di bawah ini (atau dari pesan kode terpisah), lalu tempel dan tekan *Aktifkan*.`,
     '',
-    `Selamat bermain & semoga bermanfaat!`,
+    code,
   ].join('\n');
 }
 
@@ -89,6 +89,13 @@ function buildOrderWaUrl(order: PurchaseOrder): string {
   const phone = normalizeBuyerWa(order.whatsapp);
   if (phone.length < 8) return '';
   return `https://wa.me/${phone}?text=${encodeURIComponent(buildOrderReplyText(order))}`;
+}
+
+function buildOrderCodeWaUrl(order: PurchaseOrder): string {
+  const phone = normalizeBuyerWa(order.whatsapp);
+  const code = (order.issuedCode ?? '').trim();
+  if (phone.length < 8 || !code) return '';
+  return `https://wa.me/${phone}?text=${encodeURIComponent(code)}`;
 }
 
 export function AdminPanel({
@@ -185,10 +192,41 @@ export function AdminPanel({
     }
   };
 
-  const handleCopy = (text: string) => {
-    navigator.clipboard?.writeText(text).catch(() => {});
-    setCopied(text);
-    window.setTimeout(() => setCopied(''), 1600);
+  const handleCopy = (text: string, feedbackMsg?: string, key?: string) => {
+    const clean = text.trim();
+    const markCopied = () => {
+      const copyKey = key ?? clean;
+      setCopied(copyKey);
+      window.setTimeout(() => {
+        setCopied((curr) => (curr === copyKey ? '' : curr));
+      }, 1600);
+      if (feedbackMsg) flash(feedbackMsg);
+    };
+
+    const fallbackCopy = () => {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = clean;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.left = '-9999px';
+        ta.style.top = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        ta.setSelectionRange(0, clean.length);
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+      } catch {
+        // ignore fallback failure
+      }
+      markCopied();
+    };
+
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      navigator.clipboard.writeText(clean).then(markCopied).catch(fallbackCopy);
+    } else {
+      fallbackCopy();
+    }
   };
 
   const handleToggleTestMode = () => {
@@ -1192,15 +1230,17 @@ export function AdminPanel({
                       >
                         <div>
                           <div className="flex items-center gap-2">
-                            <span className="font-mono-tab text-sm font-bold text-[#F0C96F]">
+                            <span className="font-mono-tab text-sm font-bold text-[#F0C96F] select-all tracking-wider">
                               {c.code}
                             </span>
                             <button
-                              onClick={() => handleCopy(c.code)}
+                              type="button"
+                              onClick={() => handleCopy(c.code, `Kode ${c.code} disalin.`, `list:${c.code}`)}
                               className="p-0.5 text-[#C9BFA9] hover:text-white"
                               aria-label="Salin kode"
+                              title="Salin kode saja"
                             >
-                              {copied === c.code ? (
+                              {copied === `list:${c.code}` ? (
                                 <Check className="w-3.5 h-3.5 text-[#7DD196]" />
                               ) : (
                                 <Copy className="w-3.5 h-3.5" />
@@ -1266,26 +1306,50 @@ export function AdminPanel({
                           <div className="text-[#C9BFA9]">
                             WA: {o.whatsapp} · {o.amount}
                           </div>
-                          {o.issuedCode && (
-                            <div className="flex items-center gap-1.5 text-[#F0C96F] font-mono-tab">
-                              <span>Kode: {o.issuedCode}</span>
-                              <button
-                                onClick={() => handleCopy(o.issuedCode!)}
-                                className="p-0.5 hover:text-white"
-                              >
-                                {copied === o.issuedCode ? (
-                                  <Check className="w-3.5 h-3.5" />
-                                ) : (
-                                  <Copy className="w-3.5 h-3.5" />
-                                )}
-                              </button>
-                            </div>
-                          )}
+                          {o.issuedCode && (() => {
+                            const cleanCode = o.issuedCode.trim();
+                            const codeKey = `code:${o.id}`;
+                            return (
+                              <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                                <span className="text-[#C9BFA9] select-none">Kode:</span>
+                                <code className="select-all px-2 py-0.5 rounded bg-[#0F0D0C] border border-[#D4A243]/45 text-[#F0C96F] font-mono-tab font-bold tracking-wider">
+                                  {cleanCode}
+                                </code>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleCopy(
+                                      cleanCode,
+                                      `Kode ${cleanCode} disalin — siap ditempel ke game.`,
+                                      codeKey,
+                                    )
+                                  }
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#2B2421] hover:bg-[#3A302C] text-[#F0C96F] border border-[#D4A243]/35 select-none whitespace-nowrap"
+                                  title="Salin kode saja tanpa teks lain"
+                                  aria-label={`Salin kode ${cleanCode}`}
+                                >
+                                  {copied === codeKey ? (
+                                    <>
+                                      <Check className="w-3 h-3 text-[#7DD196]" />
+                                      <span className="text-[#7DD196]">Tersalin</span>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <Copy className="w-3 h-3" />
+                                      <span>Salin Kode</span>
+                                    </>
+                                  )}
+                                </button>
+                              </div>
+                            );
+                          })()}
                         </div>
                         <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                           {o.status === 'terverifikasi' && o.issuedCode && (() => {
                             const waUrl = buildOrderWaUrl(o);
+                            const waCodeUrl = buildOrderCodeWaUrl(o);
                             const msgText = buildOrderReplyText(o);
+                            const msgKey = `msg:${o.id}`;
                             return (
                               <>
                                 {waUrl && (
@@ -1294,22 +1358,34 @@ export function AdminPanel({
                                     target="_blank"
                                     rel="noopener noreferrer"
                                     className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold bg-[#2E7D4A] hover:bg-[#359457] text-white rounded border border-[#7DD196]/50 whitespace-nowrap"
-                                    aria-label={`Kirim kode ke WhatsApp ${o.buyerName}`}
+                                    aria-label={`Kirim pesan verifikasi ke WhatsApp ${o.buyerName}`}
                                   >
                                     <MessageCircle className="w-3.5 h-3.5 shrink-0" />
                                     <span>Kirim WA</span>
                                   </a>
                                 )}
+                                {waCodeUrl && (
+                                  <a
+                                    href={waCodeUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold bg-[#3E3115] hover:bg-[#52411C] text-[#F0C96F] rounded border border-[#D4A243]/55 whitespace-nowrap"
+                                    title="Kirim kode saja lewat WhatsApp agar mudah disalin pembeli"
+                                    aria-label={`Kirim kode saja ke WhatsApp ${o.buyerName}`}
+                                  >
+                                    <KeyRound className="w-3.5 h-3.5 shrink-0" />
+                                    <span>Kirim Kode</span>
+                                  </a>
+                                )}
                                 <button
                                   type="button"
-                                  onClick={() => {
-                                    handleCopy(msgText);
-                                    flash('Pesan balasan WA disalin.');
-                                  }}
+                                  onClick={() =>
+                                    handleCopy(msgText, 'Pesan balasan WA disalin.', msgKey)
+                                  }
                                   className="inline-flex items-center gap-1 px-2 py-1.5 text-xs bg-white/5 hover:bg-white/10 text-[#F0C96F] rounded border border-white/10 whitespace-nowrap"
                                   title="Salin pesan balasan WhatsApp"
                                 >
-                                  {copied === msgText ? (
+                                  {copied === msgKey ? (
                                     <Check className="w-3.5 h-3.5 text-[#7DD196]" />
                                   ) : (
                                     <Copy className="w-3.5 h-3.5" />

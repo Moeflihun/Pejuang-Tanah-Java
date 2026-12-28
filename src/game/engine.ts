@@ -493,6 +493,9 @@ export class PejuangEngine {
   private kilatChain: KilatChainState | null = null;
   private kilatSkyUlt: KilatSkyUltState | null = null;
   private kilatLandingTimer = 0;
+  private agniBreathPoseTimer = 0;
+  private agniSusanooPoseTimer = 0;
+  private agniBreathDot: { ticksLeft: number; timer: number; tickDmg: number; radMult: number } | null = null;
   private playerWeaponFamily: CombatWeaponFamily;
   private playerSwingTimer = 0;
   private playerSwingDuration = 0.26;
@@ -1360,6 +1363,9 @@ export class PejuangEngine {
     this.kilatChain = null;
     this.kilatSkyUlt = null;
     this.kilatLandingTimer = 0;
+    this.agniBreathPoseTimer = 0;
+    this.agniSusanooPoseTimer = 0;
+    this.agniBreathDot = null;
     this.playerSwingTimer = 0;
     this.heroSkillVfx?.clearPending();
     this.playerModel.root.visible = true;
@@ -2293,6 +2299,9 @@ export class PejuangEngine {
       this.kilatChain = null;
       this.kilatSkyUlt = null;
       this.kilatLandingTimer = 0;
+      this.agniBreathPoseTimer = 0;
+      this.agniSusanooPoseTimer = 0;
+      this.agniBreathDot = null;
       this.playerSwingTimer = 0;
       this.heroSkillVfx?.clearPending();
       this.playerModel.root.visible = false;
@@ -2505,16 +2514,19 @@ export class PejuangEngine {
     }
 
     if (el === 'api') {
-      // Melesat pendek saat Tebasan Naga Api
-      const fx = Math.sin(this.pYaw);
-      const fz = Math.cos(this.pYaw);
-      this.pVel.x = fx * 16;
-      this.pVel.z = fz * 16;
-      for (const e of unlocked()) {
-        if (Math.hypot(e.pos.x - this.pPos.x, e.pos.z - this.pPos.z) < 10.5 * radMult) {
-          this.damageEnemy(e, power + Math.round(18 * dmgMult), 15, this.pPos, true);
-        }
-      }
+      // Semburan Bara Merapi: pose segel & semburan kerucut api multi-hit (DOT 4 tick ~0.72s)
+      const totalDmg = power + Math.round(18 * dmgMult);
+      const tickDmg = Math.max(1, Math.round(totalDmg / 4));
+      this.agniBreathPoseTimer = 0.72;
+      this.pVel.x *= 0.25;
+      this.pVel.z *= 0.25;
+      this.applyAgniBreathTick(tickDmg, radMult);
+      this.agniBreathDot = {
+        ticksLeft: 3,
+        timer: 0.18,
+        tickDmg,
+        radMult,
+      };
     } else if (el === 'tanah') {
       this.pVel.y = Math.max(this.pVel.y, 4.2); // lompatan kecil sebelum hentakan seismik
       for (const e of unlocked()) {
@@ -2714,6 +2726,8 @@ export class PejuangEngine {
         this.damageBoost = 1.45;
         this.buffLabel = 'Murka Merapi';
         this.buffTimer = 8.5;
+        this.agniSusanooPoseTimer = 0.38;
+        this.shakeAmp = Math.max(this.shakeAmp, 0.24);
         ultRadius = 22 * radMult;
         applyImpact = () => {
           for (const e of [...this.enemies.filter((x) => x.postNumber <= this.currentPost)]) {
@@ -2874,8 +2888,35 @@ export class PejuangEngine {
         sfx.hit(true);
         applyImpact();
       },
-      { radMult, scale: this.giantScale },
+      { radMult, scale: this.giantScale, yaw: this.pYaw, origin: this.pPos.clone() },
     );
+  }
+
+  private applyAgniBreathTick(tickDmg: number, radMult: number): void {
+    const fx = Math.sin(this.pYaw);
+    const fz = Math.cos(this.pYaw);
+    const coneLen = 6.5 * radMult;
+    const closeRadius = 2.6 * radMult;
+    let hitAny = false;
+    for (const e of [...this.enemies]) {
+      if (e.hp <= 0 || e.postNumber > this.currentPost) continue;
+      const dx = e.pos.x - this.pPos.x;
+      const dz = e.pos.z - this.pPos.z;
+      const dist = Math.hypot(dx, dz);
+      const inCloseRange = dist <= closeRadius;
+      const inCone =
+        dist <= coneLen &&
+        dist > 0.001 &&
+        (dx / dist) * fx + (dz / dist) * fz >= 0.68;
+      if (inCloseRange || inCone) {
+        this.damageEnemy(e, tickDmg, 6, this.pPos, false);
+        this.spawnParticles(e.pos, 0xff9e2c, 4, 6.5, 1.0, 4);
+        hitAny = true;
+      }
+    }
+    if (hitAny) {
+      this.shakeAmp = Math.max(this.shakeAmp, 0.14);
+    }
   }
 
   private spawnShadowClone(spreadIndex = 0, spreadTotal = 1): void {
@@ -3215,7 +3256,7 @@ export class PejuangEngine {
       () => {
         this.shakeAmp = Math.max(this.shakeAmp, 0.52);
       },
-      { radMult, scale: this.partnerGiantScale },
+      { radMult, scale: this.partnerGiantScale, yaw: this.partnerYaw, origin: origin.clone() },
     );
   }
 
@@ -3712,6 +3753,24 @@ export class PejuangEngine {
     if (this.kilatLandingTimer > 0) {
       this.kilatLandingTimer = Math.max(0, this.kilatLandingTimer - dt);
     }
+    if (this.agniBreathPoseTimer > 0) {
+      this.agniBreathPoseTimer = Math.max(0, this.agniBreathPoseTimer - dt);
+    }
+    if (this.agniSusanooPoseTimer > 0) {
+      this.agniSusanooPoseTimer = Math.max(0, this.agniSusanooPoseTimer - dt);
+    }
+    if (this.agniBreathDot) {
+      this.agniBreathDot.timer -= dt;
+      if (this.agniBreathDot.timer <= 0) {
+        this.applyAgniBreathTick(this.agniBreathDot.tickDmg, this.agniBreathDot.radMult);
+        this.agniBreathDot.ticksLeft -= 1;
+        if (this.agniBreathDot.ticksLeft <= 0) {
+          this.agniBreathDot = null;
+        } else {
+          this.agniBreathDot.timer += 0.18;
+        }
+      }
+    }
     if (this.kilatChain) {
       this.kilatChain.hopTimer -= dt;
       if (this.kilatChain.hopTimer <= 0) {
@@ -3831,6 +3890,34 @@ export class PejuangEngine {
       }
       this.playerModel.sash.rotation.x = 0.65 * k + Math.sin(this.clockTime * 16) * 0.14;
       this.playerModel.body.position.y = 0.95 - 0.16 * k;
+    } else if (this.agniSusanooPoseTimer > 0) {
+      const k = Math.min(1, this.agniSusanooPoseTimer / 0.14);
+      const pulse = Math.sin(this.clockTime * 28) * 0.04;
+      this.playerModel.legL.rotation.x = -0.18 * k;
+      this.playerModel.legR.rotation.x = 0.18 * k;
+      this.playerModel.armL.rotation.set(-1.18 * k + pulse, 0.72 * k, -0.45 * k);
+      this.playerModel.armR.rotation.set(-1.18 * k - pulse, -0.72 * k, 0.45 * k);
+      this.playerModel.weaponPivot.rotation.set(0.35 * k, 0, -0.42 * k);
+      if (this.playerModel.upperBody) {
+        this.playerModel.upperBody.rotation.set(-0.08 * k, 0, 0);
+      }
+      this.playerModel.head.rotation.set(0.08 * k, 0, 0);
+      this.playerModel.sash.rotation.x = 0.52 * k + Math.sin(this.clockTime * 18) * 0.18;
+      this.playerModel.body.position.y = 0.95 - 0.06 * k;
+    } else if (this.agniBreathPoseTimer > 0) {
+      const k = Math.min(1, this.agniBreathPoseTimer / 0.14);
+      const breathTremor = Math.sin(this.clockTime * 36) * 0.035;
+      this.playerModel.legL.rotation.x = -0.26 * k;
+      this.playerModel.legR.rotation.x = 0.24 * k;
+      this.playerModel.armL.rotation.set(-1.28 * k + breathTremor, 0.56 * k, -0.28 * k);
+      this.playerModel.armR.rotation.set(-1.24 * k - breathTremor, -0.56 * k, 0.28 * k);
+      this.playerModel.weaponPivot.rotation.set(0.42 * k, 0, -0.28 * k);
+      if (this.playerModel.upperBody) {
+        this.playerModel.upperBody.rotation.set(0.14 * k, 0, 0);
+      }
+      this.playerModel.head.rotation.set(-0.22 * k + breathTremor * 0.5, 0, 0);
+      this.playerModel.sash.rotation.x = 0.48 * k + Math.sin(this.clockTime * 16) * 0.16;
+      this.playerModel.body.position.y = 0.95 - 0.08 * k;
     } else if (this.playerSwingTimer > 0) {
       this.playerSwingTimer = Math.max(0, this.playerSwingTimer - dt);
       const swingProg = 1 - this.playerSwingTimer / Math.max(0.001, this.playerSwingDuration);
@@ -3892,7 +3979,17 @@ export class PejuangEngine {
     (this.playerModel.shieldDome.material as THREE.MeshBasicMaterial).opacity =
       this.shieldFactor < 0.9 ? 0.34 : 0;
     this.playerModel.shieldDome.rotation.y += dt * 1.5;
-    this.playerModel.updateEffect?.(this.clockTime, dt);
+    const playerEffectBoost =
+      this.character.id === 'ki-bima-bhumi'
+        ? this.playerSwingTimer > 0
+          ? 1.3
+          : !this.grounded && this.pVel.y > 0.8
+            ? 1.0
+            : this.buffTimer > 0
+              ? 0.65
+              : 0
+        : 0;
+    this.playerModel.updateEffect?.(this.clockTime, dt, playerEffectBoost);
 
     this.playerModel.hitMeshes.forEach((m) => {
       const mat = m.material as THREE.MeshStandardMaterial;

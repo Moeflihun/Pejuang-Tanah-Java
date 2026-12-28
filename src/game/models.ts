@@ -2,12 +2,18 @@ import * as THREE from 'three';
 import type { BossDefinition, CharacterDefinition, ElementId, WeaponStyle } from '../types/game';
 import { BEAST_SPECIES, clampWeaponTier, type BeastSpeciesDef } from '../data/weapons';
 import {
+  createAgniFaceTextures,
   createBatikTexture,
+  createBimaFaceTexture,
   createContactShadowTexture,
   createKarsaSarungTexture,
   createKunaiRuneGripTexture,
   createParangBatikTexture,
+  createRaksaFaceTexture,
+  createSandGrainTexture,
+  createSoftSandDotTexture,
   createStripedSarungTexture,
+  createTirtaFaceTextures,
 } from './textures';
 
 export interface ArticulatedFighter {
@@ -321,18 +327,56 @@ export function buildWeapon(style: WeaponStyle, accent: number, rawTier = 0): TH
       addOrbitHalo(centerZ + 0.18, 0.2);
     }
   } else if (style === 'tombak_cadas' || style === 'tombak_kayu') {
+    const isSandSpear = style === 'tombak_cadas';
+    const sandTex = isSandSpear ? createSandGrainTexture() : undefined;
+    const sandShaftMat = isSandSpear
+      ? new THREE.MeshStandardMaterial({
+          color: 0xd4b483,
+          map: sandTex,
+          roughness: 0.9,
+          metalness: 0.05,
+          emissive: 0x92623a,
+          emissiveIntensity: 0.25,
+          flatShading: true,
+        })
+      : wood;
+    const sandBladeMat = isSandSpear
+      ? new THREE.MeshStandardMaterial({
+          color: 0xdcb982,
+          map: sandTex,
+          roughness: 0.9,
+          metalness: 0.05,
+          emissive: 0x92623a,
+          emissiveIntensity: 0.28,
+          flatShading: true,
+        })
+      : style === 'tombak_kayu' && tier < 2
+        ? glow
+        : metal;
+    const sandCoreMat = isSandSpear
+      ? new THREE.MeshStandardMaterial({
+          color: 0xc8a165,
+          roughness: 0.86,
+          metalness: 0.06,
+          emissive: 0xb07437,
+          emissiveIntensity: 0.34,
+          flatShading: true,
+        })
+      : glow;
+    const sandTrimMat = isSandSpear ? sandCoreMat : darkMetal;
+
     const shaftLen = 2.04 + tier * 0.08;
-    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.052, shaftLen, 8), wood);
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.052, shaftLen, 8), sandShaftMat);
     shaft.rotation.x = Math.PI / 2;
     shaft.position.z = 0.56;
     g.add(shaft);
 
-    // Ujung bawah besi (buttcap) & cincin pegangan emas
-    const buttCap = new THREE.Mesh(new THREE.CylinderGeometry(0.054, 0.042, 0.14, 8), darkMetal);
+    // Ujung bawah & cincin pegangan emas (untuk tombak pasir: lilitan aliran pasir emas)
+    const buttCap = new THREE.Mesh(new THREE.CylinderGeometry(0.054, 0.042, 0.14, 8), sandTrimMat);
     buttCap.rotation.x = Math.PI / 2;
     buttCap.position.z = -0.44;
     g.add(buttCap);
-    const buttTip = new THREE.Mesh(new THREE.ConeGeometry(0.046, 0.18 + tier * 0.02, 4), gold);
+    const buttTip = new THREE.Mesh(new THREE.ConeGeometry(0.046, 0.18 + tier * 0.02, 4), isSandSpear ? sandBladeMat : gold);
     buttTip.rotation.x = -Math.PI / 2;
     buttTip.position.z = -0.58;
     g.add(buttTip);
@@ -340,15 +384,31 @@ export function buildWeapon(style: WeaponStyle, accent: number, rawTier = 0): TH
     gripBand.position.z = 0.22;
     g.add(gripBand);
 
+    if (isSandSpear) {
+      // Lilitan aliran pasir halus membalut gagang hingga kepala tombak
+      for (const zBand of [-0.12, 0.62, 1.05]) {
+        const sandRing = new THREE.Mesh(new THREE.TorusGeometry(0.058, 0.014, 5, 10), sandCoreMat);
+        sandRing.position.z = zBand;
+        sandRing.rotation.x = 0.36;
+        g.add(sandRing);
+      }
+    }
+
     // Ferrule emas bertingkat & pelindung silang
-    const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.082 + tier * 0.01, 0.068, 0.2 + tier * 0.03, 6), darkMetal);
+    const collar = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.082 + tier * 0.01, 0.068, 0.2 + tier * 0.03, 6),
+      sandTrimMat,
+    );
     collar.rotation.x = Math.PI / 2;
     collar.position.z = 1.48 + tier * 0.04;
     g.add(collar);
     const collarRing = new THREE.Mesh(new THREE.TorusGeometry(0.086 + tier * 0.01, 0.018, 6, 10), gold);
     collarRing.position.z = 1.54 + tier * 0.04;
     g.add(collarRing);
-    const crossbar = new THREE.Mesh(new THREE.BoxGeometry(0.28 + tier * 0.06, 0.052, 0.065), gold);
+    const crossbar = new THREE.Mesh(
+      new THREE.BoxGeometry(0.28 + tier * 0.06, 0.052, 0.065),
+      isSandSpear ? sandCoreMat : gold,
+    );
     crossbar.position.z = 1.55 + tier * 0.04;
     g.add(crossbar);
 
@@ -356,13 +416,13 @@ export function buildWeapon(style: WeaponStyle, accent: number, rawTier = 0): TH
     const tipZ = 1.84 + tier * 0.06;
     const head = new THREE.Mesh(
       new THREE.ConeGeometry(0.145 + tier * 0.018, 0.6 + tier * 0.08, 4),
-      style === 'tombak_kayu' && tier < 2 ? glow : metal,
+      sandBladeMat,
     );
     head.rotation.x = Math.PI / 2;
     head.scale.set(0.58, 1, 1.15);
     head.position.z = tipZ;
     g.add(head);
-    const ridge = new THREE.Mesh(new THREE.ConeGeometry(0.065, 0.42 + tier * 0.06, 4), glow);
+    const ridge = new THREE.Mesh(new THREE.ConeGeometry(0.065, 0.42 + tier * 0.06, 4), sandCoreMat);
     ridge.rotation.x = Math.PI / 2;
     ridge.position.z = tipZ - 0.08;
     g.add(ridge);
@@ -370,7 +430,7 @@ export function buildWeapon(style: WeaponStyle, accent: number, rawTier = 0): TH
     if (tier >= 2) {
       // Trisula side prongs!
       for (const dir of [-1, 1]) {
-        const prong = new THREE.Mesh(new THREE.ConeGeometry(0.062, 0.44 + tier * 0.04, 4), glow);
+        const prong = new THREE.Mesh(new THREE.ConeGeometry(0.062, 0.44 + tier * 0.04, 4), sandBladeMat);
         prong.rotation.x = Math.PI / 2;
         prong.position.set(dir * (0.17 + tier * 0.02), 0, tipZ - 0.1);
         g.add(prong);
@@ -904,26 +964,56 @@ function buildElementalBodyEffect(
   }
 
   if (element === 'air') {
-    // Sari Tirta: dua pita pusaran air miring + 7 butiran air mengorbit bergelombang
-    const ribbonMat = makeBasic(0x38bdf8, 0.62, true);
-    const ribbon2Mat = makeBasic(0xbae6fd, 0.56, true);
-    const dropMat = makeBasic(0x7dd3fc, 0.86, true);
-    const ring1 = new THREE.Mesh(new THREE.TorusGeometry(0.88, 0.045, 5, 24, Math.PI * 1.45), ribbonMat);
-    ring1.position.y = 1.05;
-    ring1.rotation.set(Math.PI * 0.44, 0.28, 0);
-    const ring2 = new THREE.Mesh(new THREE.TorusGeometry(0.76, 0.036, 5, 24, Math.PI * 1.35), ribbon2Mat);
-    ring2.position.y = 1.25;
-    ring2.rotation.set(Math.PI * 0.56, -0.32, 0.8);
-    group.add(ring1, ring2);
+    // Sari Tirta: 3 lengkungan pita pusaran air biru muda (AdditiveBlending) + 10 tetesan air & kabut berkilau
+    const ribbonMat = makeBasic(0x38bdf8, 0.56, true);
+    const ribbon2Mat = makeBasic(0xbae6fd, 0.5, true);
+    const ribbon3Mat = makeBasic(0x7dd3fc, 0.46, true);
+    const dropMat = makeBasic(0xe0f2fe, 0.88, true);
 
-    const dropGeo = new THREE.SphereGeometry(0.075, 6, 6);
-    const drops: Array<{ m: THREE.Mesh; phase: number; r: number }> = [];
-    for (let i = 0; i < 7; i++) {
-      const m = new THREE.Mesh(dropGeo, dropMat);
-      m.scale.set(0.85, 1.35, 0.85);
+    const ring1 = new THREE.Mesh(new THREE.TorusGeometry(0.9, 0.048, 5, 28, Math.PI * 1.48), ribbonMat);
+    ring1.position.y = 1.02;
+    ring1.rotation.set(Math.PI * 0.43, 0.3, 0);
+    const ring2 = new THREE.Mesh(new THREE.TorusGeometry(0.76, 0.038, 5, 24, Math.PI * 1.38), ribbon2Mat);
+    ring2.position.y = 1.32;
+    ring2.rotation.set(Math.PI * 0.56, -0.34, 0.8);
+    const ring3 = new THREE.Mesh(new THREE.TorusGeometry(0.98, 0.03, 5, 24, Math.PI * 1.2), ribbon3Mat);
+    ring3.position.y = 0.64;
+    ring3.rotation.set(Math.PI * 0.5, 0.16, 1.6);
+    group.add(ring1, ring2, ring3);
+
+    const dropGeo = new THREE.SphereGeometry(0.068, 6, 6);
+    const drops: Array<{ m: THREE.Mesh; phase: number; r: number; yOff: number }> = [];
+    for (let i = 0; i < 10; i++) {
+      const m = new THREE.Mesh(dropGeo, i % 3 === 0 ? dropMat : ribbon3Mat);
+      m.scale.set(0.8, 1.45, 0.8);
       group.add(m);
-      drops.push({ m, phase: (i / 7) * Math.PI * 2, r: 0.78 + (i % 2) * 0.18 });
+      drops.push({
+        m,
+        phase: (i / 10) * Math.PI * 2,
+        r: 0.74 + (i % 3) * 0.14,
+        yOff: 0.48 + (i % 4) * 0.32,
+      });
     }
+
+    // Mist droplet points ringan di sekeliling tubuh
+    const mistCount = 20;
+    const mistPos = new Float32Array(mistCount * 3);
+    const mistGeo = new THREE.BufferGeometry();
+    mistGeo.setAttribute('position', new THREE.BufferAttribute(mistPos, 3));
+    const mistMat = new THREE.PointsMaterial({
+      color: 0xbae6fd,
+      map: createSoftSandDotTexture(),
+      size: 0.14,
+      transparent: true,
+      opacity: 0.72,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      sizeAttenuation: true,
+    });
+    const mistPoints = new THREE.Points(mistGeo, mistMat);
+    mistPoints.frustumCulled = false;
+    group.add(mistPoints);
+
     let waterAngle = 0;
     return {
       group,
@@ -931,24 +1021,44 @@ function buildElementalBodyEffect(
         const b = Math.max(0, Math.min(1.5, boost));
         const speedMult = 1 + b * 1.95;
         waterAngle += dt * speedMult;
-        ribbonMat.opacity = Math.min(0.96, 0.62 + b * 0.24);
-        ribbon2Mat.opacity = Math.min(0.94, 0.56 + b * 0.26);
-        dropMat.opacity = Math.min(1, 0.84 + b * 0.16);
-        ring1.rotation.z = waterAngle * 2.8;
-        ring1.position.y = 0.98 + Math.sin(t * 2.2) * 0.18;
+        ribbonMat.opacity = Math.min(0.92, 0.56 + b * 0.24);
+        ribbon2Mat.opacity = Math.min(0.9, 0.5 + b * 0.26);
+        ribbon3Mat.opacity = Math.min(0.88, 0.46 + b * 0.24);
+        dropMat.opacity = Math.min(1, 0.86 + b * 0.14);
+        mistMat.opacity = Math.min(0.95, 0.68 + b * 0.22);
+
+        ring1.rotation.z = waterAngle * 2.7;
+        ring1.position.y = 0.98 + Math.sin(t * 2.2) * 0.16;
         ring1.scale.setScalar(1 + b * 0.14);
-        ring2.rotation.z = -waterAngle * 3.2;
-        ring2.position.y = 1.28 + Math.cos(t * 2.6) * 0.16;
+        ring2.rotation.z = -waterAngle * 3.1;
+        ring2.position.y = 1.32 + Math.cos(t * 2.6) * 0.14;
         ring2.scale.setScalar(1 + b * 0.16);
+        ring3.rotation.z = waterAngle * 2.1;
+        ring3.position.y = 0.62 + Math.sin(t * 1.9 + 1.2) * 0.14;
+        ring3.scale.setScalar(1 + b * 0.12);
+
         for (let i = 0; i < drops.length; i++) {
           const d = drops[i];
-          const a = waterAngle * 2.5 + d.phase;
+          const a = waterAngle * 2.4 + d.phase;
           const dr = d.r + b * 0.12;
-          d.m.position.set(Math.cos(a) * dr, 0.95 + Math.sin(t * 3.6 + d.phase * 2) * (0.52 + b * 0.1), Math.sin(a) * dr);
-          const sc = 1 + b * 0.28;
-          d.m.scale.set(0.85 * sc, 1.35 * sc, 0.85 * sc);
+          d.m.position.set(
+            Math.cos(a) * dr,
+            d.yOff + Math.sin(t * 3.6 + d.phase * 2) * (0.28 + b * 0.08),
+            Math.sin(a) * dr,
+          );
+          const sc = 0.92 + b * 0.28;
+          d.m.scale.set(0.8 * sc, 1.45 * sc, 0.8 * sc);
           d.m.rotation.z = Math.sin(t * 3 + i) * 0.35;
         }
+
+        const attr = mistGeo.getAttribute('position') as THREE.BufferAttribute;
+        for (let i = 0; i < mistCount; i++) {
+          const cyc = (t * 0.55 + i / mistCount) % 1;
+          const a = waterAngle * 1.85 + i * 2.399;
+          const r = 0.62 + Math.sin(cyc * Math.PI) * 0.44 + b * 0.16;
+          attr.setXYZ(i, Math.cos(a) * r, 0.22 + cyc * 1.85, Math.sin(a) * r);
+        }
+        attr.needsUpdate = true;
       },
     };
   }
@@ -1013,40 +1123,99 @@ function buildElementalBodyEffect(
   }
 
   if (element === 'tanah') {
-    // Ki Bima Bhumi: serpihan batu basalt berurat emas mengorbit + cincin retakan tanah berputar
-    const rockMat = new THREE.MeshStandardMaterial({ color: 0x735235, roughness: 0.9, metalness: 0.08, flatShading: true });
-    const veinMat = makeBasic(0xd4af37, 0.62, true);
-    const groundRing = new THREE.Mesh(new THREE.RingGeometry(0.82, 0.96, 8), veinMat);
+    // Ki Bima Bhumi: pita pusaran pasir cokelat-emas (#C8A165) + partikel pasir lembut & serpihan basalt
+    const rockMat = new THREE.MeshStandardMaterial({ color: 0x8b6743, roughness: 0.92, metalness: 0.05, flatShading: true });
+    const sandRibbonMat = makeBasic(0xc8a165, 0.56, false);
+    const sandRibbon2Mat = makeBasic(0xe5c996, 0.42, true);
+    const veinMat = makeBasic(0xd4af37, 0.55, true);
+
+    const groundRing = new THREE.Mesh(new THREE.RingGeometry(0.78, 0.96, 12), veinMat);
     groundRing.rotation.x = -Math.PI / 2;
     groundRing.position.y = 0.09;
     group.add(groundRing);
 
-    const shardGeo = new THREE.DodecahedronGeometry(0.145, 0);
+    const sandSwirlLow = new THREE.Mesh(
+      new THREE.TorusGeometry(0.84, 0.048, 5, 24, Math.PI * 1.48),
+      sandRibbonMat,
+    );
+    sandSwirlLow.position.y = 0.36;
+    sandSwirlLow.rotation.set(Math.PI * 0.46, 0.18, 0);
+
+    const sandSwirlMid = new THREE.Mesh(
+      new THREE.TorusGeometry(0.78, 0.036, 5, 22, Math.PI * 1.25),
+      sandRibbon2Mat,
+    );
+    sandSwirlMid.position.y = 0.95;
+    sandSwirlMid.rotation.set(Math.PI * 0.54, -0.28, 1.1);
+    group.add(sandSwirlLow, sandSwirlMid);
+
+    const shardGeo = new THREE.DodecahedronGeometry(0.11, 0);
     const shards: Array<{ m: THREE.Mesh; phase: number; r: number; y: number }> = [];
-    for (let i = 0; i < 6; i++) {
+    for (let i = 0; i < 4; i++) {
       const m = new THREE.Mesh(shardGeo, rockMat);
-      m.scale.set(0.95, 1.25, 0.75);
+      m.scale.set(0.95, 1.18, 0.72);
       group.add(m);
-      shards.push({ m, phase: (i / 6) * Math.PI * 2, r: 0.9 + (i % 2) * 0.14, y: 0.65 + (i % 3) * 0.34 });
+      shards.push({ m, phase: (i / 4) * Math.PI * 2, r: 0.94 + (i % 2) * 0.12, y: 0.55 + (i % 2) * 0.42 });
     }
+
+    // Partikel pasir lembut berputar di sekitar tubuh dan kaki (THREE.Points ringan)
+    const sandCount = 28;
+    const sandPos = new Float32Array(sandCount * 3);
+    const sandGeo = new THREE.BufferGeometry();
+    sandGeo.setAttribute('position', new THREE.BufferAttribute(sandPos, 3));
+    const sandPtsMat = new THREE.PointsMaterial({
+      color: 0xc8a165,
+      map: createSoftSandDotTexture(),
+      size: 0.18,
+      transparent: true,
+      opacity: 0.85,
+      depthWrite: false,
+      sizeAttenuation: true,
+    });
+    const sandPoints = new THREE.Points(sandGeo, sandPtsMat);
+    sandPoints.frustumCulled = false;
+    group.add(sandPoints);
+
     let earthAngle = 0;
     return {
       group,
       update: (t, dt, boost = 0) => {
         const b = Math.max(0, Math.min(1.5, boost));
-        earthAngle += dt * (1 + b * 2.0);
-        veinMat.opacity = Math.min(1, 0.62 + b * 0.34);
-        groundRing.rotation.z = earthAngle * 0.9;
-        groundRing.scale.setScalar(1 + b * 0.22);
+        earthAngle += dt * (1 + b * 2.1);
+        veinMat.opacity = Math.min(0.92, 0.5 + b * 0.3);
+        sandRibbonMat.opacity = Math.min(0.84, 0.54 + b * 0.24);
+        sandRibbon2Mat.opacity = Math.min(0.82, 0.42 + b * 0.28);
+        sandPtsMat.size = 0.17 + b * 0.08;
+
+        groundRing.rotation.z = earthAngle * 0.95;
+        groundRing.scale.setScalar(1 + b * 0.2);
+
+        sandSwirlLow.rotation.z = earthAngle * 2.2;
+        sandSwirlLow.position.y = 0.34 + Math.sin(t * 2.1) * 0.12;
+        sandSwirlLow.scale.setScalar(1 + b * 0.16);
+
+        sandSwirlMid.rotation.z = -earthAngle * 1.9;
+        sandSwirlMid.position.y = 0.96 + Math.cos(t * 1.8) * 0.14;
+        sandSwirlMid.scale.setScalar(1 + b * 0.18);
+
         for (let i = 0; i < shards.length; i++) {
           const s = shards[i];
           const a = earthAngle * 1.15 + s.phase;
-          const sr = s.r + b * 0.18;
+          const sr = s.r + b * 0.22;
           s.m.position.set(Math.cos(a) * sr, s.y + Math.sin(t * 2.0 + s.phase) * 0.14 + b * 0.2, Math.sin(a) * sr);
           s.m.rotation.set(earthAngle * 0.8 + i, earthAngle * 1.1, i * 0.5);
           const sc = 1 + b * 0.18;
-          s.m.scale.set(0.95 * sc, 1.25 * sc, 0.75 * sc);
+          s.m.scale.set(0.95 * sc, 1.18 * sc, 0.72 * sc);
         }
+
+        const attr = sandGeo.getAttribute('position') as THREE.BufferAttribute;
+        for (let i = 0; i < sandCount; i++) {
+          const cyc = (t * (0.36 + b * 0.28) + i / sandCount) % 1;
+          const a = earthAngle * 2.25 + i * 2.399;
+          const r = 0.64 + Math.sin(cyc * Math.PI) * (0.34 + b * 0.22) + (i % 3) * 0.08;
+          attr.setXYZ(i, Math.cos(a) * r, 0.12 + cyc * 1.85, Math.sin(a) * r);
+        }
+        attr.needsUpdate = true;
       },
     };
   }
@@ -1356,6 +1525,9 @@ export function createHeroModel(char: CharacterDefinition, weaponTier = 0): Arti
   const shadowPlane = addShadowDisc(root, 0.95);
 
   const isRaksa = char.id === 'raksa-agung';
+  const isAgni = char.id === 'raden-agni';
+  const isBima = char.id === 'ki-bima-bhumi';
+  const isTirta = char.id === 'sari-tirta';
   const isKilat = char.id === 'kilat-jaya';
   const isKarsa = char.id === 'karsa-bayangan';
 
@@ -2305,6 +2477,503 @@ export function createHeroModel(char: CharacterDefinition, weaponTier = 0): Arti
       templeSpike.rotation.set(Math.PI * 0.85, 0, side * 0.42);
       head.add(sideburn, templeSpike);
     }
+  } else if (isRaksa) {
+    // Raksa Agung — Wajah anime Choji (CanvasTexture + spiral merah pipi), rambut cokelat berduri tebal,
+    // serta ikat kepala merah-emas beremblem wajik emas & tanduk Kala Trowulan
+    const raksaFaceTex = createRaksaFaceTexture('#9e623d');
+    const raksaFaceMat = new THREE.MeshStandardMaterial({
+      map: raksaFaceTex,
+      roughness: 0.64,
+      metalness: 0.02,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    });
+    const facePlate = new THREE.Mesh(new THREE.PlaneGeometry(0.456, 0.448), raksaFaceMat);
+    facePlate.position.set(0, 0.24, 0.2215);
+    head.add(facePlate);
+
+    // Telinga & anting kecil di samping kepala
+    for (const side of [-1, 1] as const) {
+      const ear = new THREE.Mesh(new THREE.BoxGeometry(0.052, 0.125, 0.085), skinMat);
+      ear.position.set(side * 0.242, 0.225, 0.0);
+      const stud = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.024, 0.02), goldMat);
+      stud.position.set(side * 0.252, 0.175, 0.015);
+      head.add(ear, stud);
+    }
+
+    // Ikat kepala merah-emas kerajaan Jawa + emblem wajik emas di dahi
+    const band = new THREE.Mesh(new THREE.BoxGeometry(0.51, 0.105, 0.48), primaryMat);
+    band.position.set(0, 0.39, 0.0);
+    const bandRimTop = new THREE.Mesh(new THREE.BoxGeometry(0.518, 0.018, 0.488), goldMat);
+    bandRimTop.position.set(0, 0.442, 0.0);
+    const bandRimBot = new THREE.Mesh(new THREE.BoxGeometry(0.518, 0.018, 0.488), goldMat);
+    bandRimBot.position.set(0, 0.338, 0.0);
+    const wajikEmblem = new THREE.Mesh(new THREE.OctahedronGeometry(0.072, 0), goldMat);
+    wajikEmblem.position.set(0, 0.39, 0.256);
+    wajikEmblem.scale.set(1.22, 0.96, 0.48);
+    head.add(band, bandRimTop, bandRimBot, wajikEmblem);
+
+    // Mahkota tanduk Kala emas Trowulan yang sudah ada (tetap menyatu dengan ikat kepala & rambut)
+    for (const side of [-1, 1] as const) {
+      const hornAnchor = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.12, 0.13), goldMat);
+      hornAnchor.position.set(side * 0.255, 0.405, 0.06);
+      const hornBase = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.078, 0.22, 6), goldMat);
+      hornBase.position.set(side * 0.3, 0.47, 0.04);
+      hornBase.rotation.z = -side * 1.05;
+      const hornTip = new THREE.Mesh(new THREE.ConeGeometry(0.052, 0.34, 6), accentMat);
+      hornTip.position.set(side * 0.41, 0.65, 0.06);
+      hornTip.rotation.z = -side * 0.32;
+      const cheekGuard = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.25, 0.16), goldMat);
+      cheekGuard.position.set(side * 0.285, 0.26, -0.02);
+      cheekGuard.rotation.z = -side * 0.16;
+      head.add(hornAnchor, hornBase, hornTip, cheekGuard);
+    }
+
+    // Rambut cokelat tebal berduri lebat (Choji-style spiky mane) — material dibagi agar ringan di HP
+    const raksaHairMat = new THREE.MeshStandardMaterial({
+      color: 0x7c4a2d,
+      roughness: 0.78,
+      metalness: 0.06,
+      flatShading: true,
+    });
+    const raksaHairDarkMat = new THREE.MeshStandardMaterial({
+      color: 0x57311b,
+      roughness: 0.82,
+      metalness: 0.04,
+      flatShading: true,
+    });
+
+    const hairCap = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.15, 0.46), raksaHairMat);
+    hairCap.position.set(0, 0.48, -0.03);
+    const hairBackBlock = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.44, 0.14), raksaHairDarkMat);
+    hairBackBlock.position.set(0, 0.23, -0.23);
+    head.add(hairCap, hairBackBlock);
+
+    // Susunan duri rambut atas (menyebar seperti surai tebal di atas ikat kepala)
+    const raksaCrownSpikes: Array<[number, number, number, number, number, number, number, number, boolean]> = [
+      [0, 0.7, 0.02, -0.08, 0, 0.125, 0.36, 0.2, false],
+      [-0.13, 0.67, 0.04, -0.05, 0.34, 0.11, 0.33, 0.3, false],
+      [0.13, 0.67, 0.04, -0.05, -0.34, 0.11, 0.33, -0.3, false],
+      [-0.25, 0.6, 0.0, -0.04, 0.68, 0.105, 0.3, 0.15, false],
+      [0.25, 0.6, 0.0, -0.04, -0.68, 0.105, 0.3, -0.15, false],
+      [0, 0.66, -0.13, -0.44, 0, 0.12, 0.34, 0.4, true],
+      [-0.17, 0.62, -0.13, -0.36, 0.48, 0.105, 0.32, 0.25, true],
+      [0.17, 0.62, -0.13, -0.36, -0.48, 0.105, 0.32, -0.25, true],
+      [-0.08, 0.59, 0.14, 0.34, 0.22, 0.085, 0.22, 0.1, false],
+      [0.08, 0.59, 0.14, 0.34, -0.22, 0.085, 0.22, -0.1, false],
+    ];
+    for (const [x, y, z, rx, rz, rad, h, ry, dark] of raksaCrownSpikes) {
+      const sp = new THREE.Mesh(
+        new THREE.ConeGeometry(rad, h, 4),
+        dark ? raksaHairDarkMat : raksaHairMat,
+      );
+      sp.position.set(x, y, z);
+      sp.rotation.set(rx, ry, rz);
+      head.add(sp);
+    }
+
+    // Duri samping & surai belakang mengembang ke arah bahu
+    for (const side of [-1, 1] as const) {
+      const sideSpecs: Array<[number, number, number, number, number, number, number, boolean]> = [
+        [side * 0.31, 0.47, -0.08, -0.15, -side * 1.05, 0.1, 0.29, false],
+        [side * 0.35, 0.31, -0.1, -0.18, -side * 1.32, 0.11, 0.33, true],
+        [side * 0.34, 0.15, -0.14, 0.1, -side * 2.18, 0.11, 0.34, false],
+        [side * 0.26, 0.04, -0.2, 0.22, -side * 2.6, 0.115, 0.36, true],
+      ];
+      for (const [x, y, z, rx, rz, rad, h, dark] of sideSpecs) {
+        const sp = new THREE.Mesh(
+          new THREE.ConeGeometry(rad, h, 4),
+          dark ? raksaHairDarkMat : raksaHairMat,
+        );
+        sp.position.set(x, y, z);
+        sp.rotation.set(rx, 0, rz);
+        head.add(sp);
+      }
+    }
+    const backManeSpecs: Array<[number, number, number, number, number, number, number, boolean]> = [
+      [0, 0.46, -0.29, -0.92, 0, 0.12, 0.32, false],
+      [-0.16, 0.4, -0.29, -0.98, 0.32, 0.11, 0.31, true],
+      [0.16, 0.4, -0.29, -0.98, -0.32, 0.11, 0.31, true],
+      [0, 0.05, -0.29, -2.72, 0, 0.13, 0.36, false],
+      [-0.15, 0.06, -0.28, -2.65, 0.22, 0.115, 0.34, true],
+      [0.15, 0.06, -0.28, -2.65, -0.22, 0.115, 0.34, true],
+    ];
+    for (const [x, y, z, rx, rz, rad, h, dark] of backManeSpecs) {
+      const sp = new THREE.Mesh(
+        new THREE.ConeGeometry(rad, h, 4),
+        dark ? raksaHairDarkMat : raksaHairMat,
+      );
+      sp.position.set(x, y, z);
+      sp.rotation.set(rx, 0, rz);
+      head.add(sp);
+    }
+  } else if (isAgni) {
+    // Raden Agni — Wajah anime Madara (CanvasTexture + emissiveMap: seringai tipis, mata kanan merah-oranye bara,
+    // mata kiri ungu Rinnegan), rambut hitam panjang berduri liar, & udheng batik merah-emas di dahi
+    const agniFace = createAgniFaceTextures('#c28e64');
+    const agniFaceMat = new THREE.MeshStandardMaterial({
+      map: agniFace.map,
+      emissive: 0xffffff,
+      emissiveMap: agniFace.emissiveMap,
+      emissiveIntensity: 0.95,
+      roughness: 0.58,
+      metalness: 0.04,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    });
+    const facePlate = new THREE.Mesh(new THREE.PlaneGeometry(0.456, 0.448), agniFaceMat);
+    facePlate.position.set(0, 0.24, 0.2215);
+    head.add(facePlate);
+
+    // Telinga ramping di balik helaian rambut samping
+    for (const side of [-1, 1] as const) {
+      const ear = new THREE.Mesh(new THREE.BoxGeometry(0.046, 0.115, 0.075), skinMat);
+      ear.position.set(side * 0.236, 0.22, 0.005);
+      head.add(ear);
+    }
+
+    // Udheng batik merah-emas Jawa + lipatan simpul depan & emblem Surya Majapahit emas di dahi
+    const udhengBand = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.105, 0.48), clothMat);
+    udhengBand.position.set(0, 0.395, 0.005);
+    const udhengRimTop = new THREE.Mesh(new THREE.BoxGeometry(0.51, 0.016, 0.488), goldMat);
+    udhengRimTop.position.set(0, 0.448, 0.005);
+    const udhengRimBot = new THREE.Mesh(new THREE.BoxGeometry(0.51, 0.016, 0.488), goldMat);
+    udhengRimBot.position.set(0, 0.342, 0.005);
+    head.add(udhengBand, udhengRimTop, udhengRimBot);
+
+    // Lipatan ikatan udheng menyilang di tengah dahi
+    const knotFoldL = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.078, 0.042), clothMat);
+    knotFoldL.position.set(-0.072, 0.405, 0.246);
+    knotFoldL.rotation.z = -0.26;
+    const knotFoldR = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.078, 0.042), clothMat);
+    knotFoldR.position.set(0.072, 0.405, 0.246);
+    knotFoldR.rotation.z = 0.26;
+    const udhengCrest = new THREE.Mesh(new THREE.OctahedronGeometry(0.068, 0), goldMat);
+    udhengCrest.position.set(0, 0.415, 0.268);
+    udhengCrest.scale.set(1.18, 1.18, 0.42);
+    const udhengGem = new THREE.Mesh(new THREE.OctahedronGeometry(0.032, 0), accentMat);
+    udhengGem.position.set(0, 0.415, 0.285);
+    const udhengTip = new THREE.Mesh(new THREE.ConeGeometry(0.065, 0.14, 4), clothMat);
+    udhengTip.position.set(-0.09, 0.48, 0.21);
+    udhengTip.rotation.set(0.25, 0.2, 0.48);
+    head.add(knotFoldL, knotFoldR, udhengCrest, udhengGem, udhengTip);
+
+    // Rambut hitam pekat (#111827) panjang berduri liar (Madara-style) — material dibagi agar ringan di HP
+    const agniHairMat = new THREE.MeshStandardMaterial({
+      color: 0x111827,
+      roughness: 0.72,
+      metalness: 0.12,
+      flatShading: true,
+    });
+    const agniHairHiMat = new THREE.MeshStandardMaterial({
+      color: 0x1f2937,
+      roughness: 0.68,
+      metalness: 0.16,
+      flatShading: true,
+    });
+
+    const hairCap = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.14, 0.47), agniHairMat);
+    hairCap.position.set(0, 0.478, -0.028);
+    const hairBackCurtain = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.56, 0.13), agniHairMat);
+    hairBackCurtain.position.set(0, 0.15, -0.23);
+    head.add(hairCap, hairBackCurtain);
+
+    // Mahkota duri liar atas & belakang
+    const agniCrownSpikes: Array<[number, number, number, number, number, number, number, number, boolean]> = [
+      [0, 0.72, 0.01, -0.14, 0, 0.12, 0.39, 0.22, false],
+      [-0.14, 0.67, 0.02, -0.1, 0.38, 0.105, 0.35, 0.35, true],
+      [0.14, 0.67, 0.02, -0.1, -0.38, 0.105, 0.35, -0.35, true],
+      [-0.25, 0.59, -0.02, -0.08, 0.72, 0.102, 0.33, 0.15, false],
+      [0.25, 0.59, -0.02, -0.08, -0.72, 0.102, 0.33, -0.15, false],
+      [0, 0.65, -0.15, -0.5, 0, 0.12, 0.36, 0.4, false],
+      [-0.18, 0.6, -0.15, -0.42, 0.54, 0.102, 0.34, 0.25, true],
+      [0.18, 0.6, -0.15, -0.42, -0.54, 0.102, 0.34, -0.25, true],
+      [-0.07, 0.58, 0.14, 0.38, 0.18, 0.075, 0.22, 0.05, true],
+      [0.08, 0.58, 0.14, 0.38, -0.22, 0.075, 0.22, -0.05, false],
+    ];
+    for (const [x, y, z, rx, rz, rad, h, ry, hi] of agniCrownSpikes) {
+      const sp = new THREE.Mesh(
+        new THREE.ConeGeometry(rad, h, 4),
+        hi ? agniHairHiMat : agniHairMat,
+      );
+      sp.position.set(x, y, z);
+      sp.rotation.set(rx, ry, rz);
+      head.add(sp);
+    }
+
+    // Helaian poni tajam di dahi (rapi di sela udheng tanpa menutupi kedua mata bercahaya)
+    const bangSpecs: Array<[number, number, number, number, number]> = [
+      [0.0, 0.295, 0.236, 0.05, 0.15],
+      [-0.185, 0.295, 0.23, 0.18, 0.17],
+      [0.185, 0.295, 0.23, -0.18, 0.17],
+    ];
+    for (const [bx, by, bz, brz, bh] of bangSpecs) {
+      const bang = new THREE.Mesh(new THREE.ConeGeometry(0.036, bh, 4), agniHairMat);
+      bang.position.set(bx, by, bz);
+      bang.rotation.set(Math.PI - 0.12, 0, brz);
+      head.add(bang);
+    }
+
+    // Helaian rambut panjang tajam membingkai kedua sisi pipi hingga melewati bahu
+    for (const side of [-1, 1] as const) {
+      const lockSpecs: Array<[number, number, number, number, number, number, number, boolean]> = [
+        [side * 0.26, 0.24, 0.12, Math.PI - 0.12, -side * 0.18, 0.068, 0.36, false],
+        [side * 0.31, 0.08, 0.03, Math.PI - 0.08, -side * 0.28, 0.085, 0.44, true],
+        [side * 0.33, 0.39, -0.06, -0.18, -side * 1.15, 0.095, 0.32, false],
+        [side * 0.34, 0.21, -0.12, -0.14, -side * 1.62, 0.098, 0.36, true],
+        [side * 0.29, -0.08, -0.16, Math.PI + 0.12, -side * 0.22, 0.105, 0.48, false],
+      ];
+      for (const [x, y, z, rx, rz, rad, h, hi] of lockSpecs) {
+        const lk = new THREE.Mesh(
+          new THREE.ConeGeometry(rad, h, 4),
+          hi ? agniHairHiMat : agniHairMat,
+        );
+        lk.position.set(x, y, z);
+        lk.rotation.set(rx, 0, rz);
+        head.add(lk);
+      }
+    }
+
+    // Surai belakang panjang menjuntai liar melewati punggung bahu
+    const agniBackSpecs: Array<[number, number, number, number, number, number, number, boolean]> = [
+      [0, -0.16, -0.25, Math.PI + 0.2, 0, 0.13, 0.48, false],
+      [-0.14, -0.12, -0.24, Math.PI + 0.22, 0.22, 0.115, 0.46, true],
+      [0.14, -0.12, -0.24, Math.PI + 0.22, -0.22, 0.115, 0.46, true],
+      [-0.24, -0.06, -0.23, Math.PI + 0.18, 0.4, 0.105, 0.44, false],
+      [0.24, -0.06, -0.23, Math.PI + 0.18, -0.4, 0.105, 0.44, false],
+      [-0.11, 0.32, -0.3, -1.12, 0.28, 0.105, 0.33, false],
+      [0.11, 0.32, -0.3, -1.12, -0.28, 0.105, 0.33, true],
+    ];
+    for (const [x, y, z, rx, rz, rad, h, hi] of agniBackSpecs) {
+      const bm = new THREE.Mesh(
+        new THREE.ConeGeometry(rad, h, 4),
+        hi ? agniHairHiMat : agniHairMat,
+      );
+      bm.position.set(x, y, z);
+      bm.rotation.set(rx, 0, rz);
+      head.add(bm);
+    }
+  } else if (isBima) {
+    // Ki Bima Bhumi — Gaya Gaara: wajah tegas/tenang berlingkar mata gelap, rambut hitam berduri pendek, & udheng cokelat-emas
+    const bimaFaceTex = createBimaFaceTexture('#b68158');
+    const bimaFaceMat = new THREE.MeshStandardMaterial({
+      map: bimaFaceTex,
+      roughness: 0.64,
+      metalness: 0.02,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    });
+    const facePlate = new THREE.Mesh(new THREE.PlaneGeometry(0.456, 0.448), bimaFaceMat);
+    facePlate.position.set(0, 0.24, 0.2215);
+    head.add(facePlate);
+
+    for (const side of [-1, 1] as const) {
+      const ear = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.12, 0.08), skinMat);
+      ear.position.set(side * 0.238, 0.23, 0.005);
+      head.add(ear);
+    }
+
+    // Udheng batik cokelat-emas Jawa menyatu rapi di dahi
+    const udhengBand = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.11, 0.48), clothMat);
+    udhengBand.position.set(0, 0.4, 0.005);
+    const udhengRimTop = new THREE.Mesh(new THREE.BoxGeometry(0.51, 0.016, 0.488), goldMat);
+    udhengRimTop.position.set(0, 0.455, 0.005);
+    const udhengRimBot = new THREE.Mesh(new THREE.BoxGeometry(0.51, 0.016, 0.488), goldMat);
+    udhengRimBot.position.set(0, 0.345, 0.005);
+    const knotFoldL = new THREE.Mesh(new THREE.BoxGeometry(0.135, 0.075, 0.042), clothMat);
+    knotFoldL.position.set(-0.07, 0.408, 0.246);
+    knotFoldL.rotation.z = -0.25;
+    const knotFoldR = new THREE.Mesh(new THREE.BoxGeometry(0.135, 0.075, 0.042), clothMat);
+    knotFoldR.position.set(0.07, 0.408, 0.246);
+    knotFoldR.rotation.z = 0.25;
+    const udhengCrest = new THREE.Mesh(new THREE.OctahedronGeometry(0.064, 0), goldMat);
+    udhengCrest.position.set(0, 0.415, 0.268);
+    udhengCrest.scale.set(1.18, 1.12, 0.42);
+    const udhengGem = new THREE.Mesh(new THREE.OctahedronGeometry(0.03, 0), accentMat);
+    udhengGem.position.set(0, 0.415, 0.285);
+    head.add(udhengBand, udhengRimTop, udhengRimBot, knotFoldL, knotFoldR, udhengCrest, udhengGem);
+
+    // Rambut hitam pekat (#111827) berduri pendek mengarah ke atas, samping, dan belakang
+    const bimaHairMat = new THREE.MeshStandardMaterial({
+      color: 0x111827,
+      roughness: 0.74,
+      metalness: 0.12,
+      flatShading: true,
+    });
+    const bimaHairHiMat = new THREE.MeshStandardMaterial({
+      color: 0x1f2937,
+      roughness: 0.7,
+      metalness: 0.15,
+      flatShading: true,
+    });
+
+    const hairCap = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.145, 0.475), bimaHairMat);
+    hairCap.position.set(0, 0.485, -0.02);
+    const hairBack = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.34, 0.11), bimaHairMat);
+    hairBack.position.set(0, 0.28, -0.225);
+    head.add(hairCap, hairBack);
+
+    const bimaSpikes: Array<[number, number, number, number, number, number, number, boolean]> = [
+      [0, 0.65, 0.02, -0.1, 0, 0.105, 0.25, false],
+      [-0.13, 0.62, 0.03, -0.08, 0.36, 0.095, 0.23, true],
+      [0.13, 0.62, 0.03, -0.08, -0.36, 0.095, 0.23, true],
+      [-0.23, 0.56, -0.02, -0.06, 0.76, 0.092, 0.22, false],
+      [0.23, 0.56, -0.02, -0.06, -0.76, 0.092, 0.22, false],
+      [0, 0.61, -0.13, -0.45, 0, 0.105, 0.24, false],
+      [-0.16, 0.57, -0.14, -0.4, 0.52, 0.092, 0.22, true],
+      [0.16, 0.57, -0.14, -0.4, -0.52, 0.092, 0.22, true],
+      [-0.08, 0.56, 0.14, 0.42, 0.18, 0.072, 0.18, true],
+      [0.08, 0.56, 0.14, 0.42, -0.18, 0.072, 0.18, false],
+    ];
+    for (const [x, y, z, rx, rz, rad, h, hi] of bimaSpikes) {
+      const sp = new THREE.Mesh(
+        new THREE.ConeGeometry(rad, h, 4),
+        hi ? bimaHairHiMat : bimaHairMat,
+      );
+      sp.position.set(x, y, z);
+      sp.rotation.set(rx, 0, rz);
+      head.add(sp);
+    }
+
+    // Duri samping & poni pendek rapi di bawah udheng (tanpa menutupi mata Gaara)
+    for (const side of [-1, 1] as const) {
+      const sideSpike = new THREE.Mesh(new THREE.ConeGeometry(0.062, 0.21, 4), bimaHairMat);
+      sideSpike.position.set(side * 0.27, 0.36, 0.03);
+      sideSpike.rotation.set(0.05, 0, -side * 1.15);
+      const templeLock = new THREE.Mesh(new THREE.ConeGeometry(0.044, 0.16, 4), bimaHairHiMat);
+      templeLock.position.set(side * 0.22, 0.28, 0.19);
+      templeLock.rotation.set(Math.PI - 0.1, 0, -side * 0.16);
+      const backSpike = new THREE.Mesh(new THREE.ConeGeometry(0.082, 0.2, 4), bimaHairMat);
+      backSpike.position.set(side * 0.14, 0.36, -0.29);
+      backSpike.rotation.set(-1.15, 0, -side * 0.28);
+      head.add(sideSpike, templeLock, backSpike);
+    }
+    const centerBang = new THREE.Mesh(new THREE.ConeGeometry(0.036, 0.11, 4), bimaHairMat);
+    centerBang.position.set(0, 0.31, 0.232);
+    centerBang.rotation.set(Math.PI - 0.12, 0, 0.08);
+    head.add(centerBang);
+  } else if (isTirta) {
+    // Sari Tirta — Gaya Suigetsu: mata ungu terang menyala, seringai gigi runcing, rambut perak-biru es berduri, & udheng biru laut-emas
+    const tirtaFace = createTirtaFaceTextures('#d0a17c');
+    const tirtaFaceMat = new THREE.MeshStandardMaterial({
+      map: tirtaFace.map,
+      emissive: 0xffffff,
+      emissiveMap: tirtaFace.emissiveMap,
+      emissiveIntensity: 0.96,
+      roughness: 0.56,
+      metalness: 0.03,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    });
+    const facePlate = new THREE.Mesh(new THREE.PlaneGeometry(0.456, 0.448), tirtaFaceMat);
+    facePlate.position.set(0, 0.24, 0.2215);
+    head.add(facePlate);
+
+    for (const side of [-1, 1] as const) {
+      const ear = new THREE.Mesh(new THREE.BoxGeometry(0.044, 0.11, 0.072), skinMat);
+      ear.position.set(side * 0.236, 0.22, 0.005);
+      head.add(ear);
+    }
+
+    // Udheng/ikat kepala batik biru laut bermotif emas di dahi
+    const udhengBand = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.105, 0.48), clothMat);
+    udhengBand.position.set(0, 0.398, 0.005);
+    const udhengRimTop = new THREE.Mesh(new THREE.BoxGeometry(0.51, 0.015, 0.488), goldMat);
+    udhengRimTop.position.set(0, 0.45, 0.005);
+    const udhengRimBot = new THREE.Mesh(new THREE.BoxGeometry(0.51, 0.015, 0.488), goldMat);
+    udhengRimBot.position.set(0, 0.346, 0.005);
+    const knotL = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.072, 0.04), clothMat);
+    knotL.position.set(-0.07, 0.405, 0.246);
+    knotL.rotation.z = -0.25;
+    const knotR = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.072, 0.04), clothMat);
+    knotR.position.set(0.07, 0.405, 0.246);
+    knotR.rotation.z = 0.25;
+    const crest = new THREE.Mesh(new THREE.OctahedronGeometry(0.062, 0), goldMat);
+    crest.position.set(0, 0.412, 0.268);
+    crest.scale.set(1.16, 1.1, 0.42);
+    const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.028, 0), accentMat);
+    gem.position.set(0, 0.412, 0.285);
+    head.add(udhengBand, udhengRimTop, udhengRimBot, knotL, knotR, crest, gem);
+
+    // Rambut berduri putih-perak / biru es pucat (#E2E8F0 / #CBD5E1)
+    const tirtaHairMat = new THREE.MeshStandardMaterial({
+      color: 0xe2e8f0,
+      roughness: 0.58,
+      metalness: 0.16,
+      flatShading: true,
+    });
+    const tirtaHairShadeMat = new THREE.MeshStandardMaterial({
+      color: 0xcbd5e1,
+      roughness: 0.62,
+      metalness: 0.18,
+      flatShading: true,
+    });
+
+    const hairCap = new THREE.Mesh(new THREE.BoxGeometry(0.51, 0.145, 0.48), tirtaHairMat);
+    hairCap.position.set(0, 0.485, -0.024);
+    const hairBack = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.42, 0.13), tirtaHairShadeMat);
+    hairBack.position.set(0, 0.24, -0.225);
+    head.add(hairCap, hairBack);
+
+    const tirtaCrownSpikes: Array<[number, number, number, number, number, number, number, boolean]> = [
+      [0, 0.68, 0.0, -0.18, 0, 0.115, 0.31, false],
+      [-0.14, 0.64, 0.02, -0.14, 0.42, 0.102, 0.29, true],
+      [0.14, 0.64, 0.02, -0.14, -0.42, 0.102, 0.29, false],
+      [-0.25, 0.57, -0.03, -0.12, 0.84, 0.098, 0.28, false],
+      [0.25, 0.57, -0.03, -0.12, -0.84, 0.098, 0.28, true],
+      [0, 0.62, -0.15, -0.58, 0, 0.11, 0.3, true],
+      [-0.18, 0.58, -0.15, -0.48, 0.58, 0.095, 0.28, false],
+      [0.18, 0.58, -0.15, -0.48, -0.58, 0.095, 0.28, true],
+      [-0.08, 0.56, 0.15, 0.48, 0.22, 0.078, 0.21, false],
+      [0.09, 0.56, 0.15, 0.48, -0.24, 0.078, 0.21, true],
+    ];
+    for (const [x, y, z, rx, rz, rad, h, shade] of tirtaCrownSpikes) {
+      const sp = new THREE.Mesh(
+        new THREE.ConeGeometry(rad, h, 4),
+        shade ? tirtaHairShadeMat : tirtaHairMat,
+      );
+      sp.position.set(x, y, z);
+      sp.rotation.set(rx, 0, rz);
+      head.add(sp);
+    }
+
+    // Poni tajam perak-biru es menutupi sedikit dahi & bingkai pipi samping (tanpa menutup mata ungu/smirk)
+    const bangSpecs: Array<[number, number, number, number, number, boolean]> = [
+      [-0.04, 0.298, 0.236, 0.16, 0.16, false],
+      [0.075, 0.305, 0.235, -0.2, 0.14, true],
+      [-0.19, 0.275, 0.226, 0.14, 0.22, true],
+      [0.19, 0.275, 0.226, -0.14, 0.22, false],
+    ];
+    for (const [bx, by, bz, brz, bh, shade] of bangSpecs) {
+      const b = new THREE.Mesh(
+        new THREE.ConeGeometry(0.04, bh, 4),
+        shade ? tirtaHairShadeMat : tirtaHairMat,
+      );
+      b.position.set(bx, by, bz);
+      b.rotation.set(Math.PI - 0.12, 0, brz);
+      head.add(b);
+    }
+
+    // Helai rambut samping & belakang runcing
+    for (const side of [-1, 1] as const) {
+      const cheekLock = new THREE.Mesh(
+        new THREE.ConeGeometry(0.068, 0.32, 4),
+        side === -1 ? tirtaHairMat : tirtaHairShadeMat,
+      );
+      cheekLock.position.set(side * 0.27, 0.16, 0.08);
+      cheekLock.rotation.set(Math.PI - 0.1, 0, -side * 0.2);
+      const flareSide = new THREE.Mesh(new THREE.ConeGeometry(0.084, 0.28, 4), tirtaHairMat);
+      flareSide.position.set(side * 0.31, 0.36, -0.07);
+      flareSide.rotation.set(-0.18, 0, -side * 1.24);
+      const backSpike = new THREE.Mesh(new THREE.ConeGeometry(0.092, 0.28, 4), tirtaHairShadeMat);
+      backSpike.position.set(side * 0.15, 0.12, -0.26);
+      backSpike.rotation.set(Math.PI + 0.25, 0, -side * 0.3);
+      head.add(cheekLock, flareSide, backSpike);
+    }
   } else {
     // Armored headband + faceted gold forehead emblem
     const band = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.13, 0.48), isRaksa ? blackSteelMat : primaryMat);
@@ -2522,6 +3191,127 @@ export function createHeroModel(char: CharacterDefinition, weaponTier = 0): Arti
   weaponPivot.position.set(-0.02, -0.6, 0.08);
   weaponPivot.add(buildWeapon(char.weaponStyle, char.colorAccent, weaponTier));
   armR.add(weaponPivot);
+
+  // Ki Bima Bhumi: Guci Pasir besar di punggung + aliran partikel pasir dari guci menuju gagang & ujung bilah tombak
+  let bimaSandStreamGeo: THREE.BufferGeometry | undefined;
+  let bimaSandStreamMat: THREE.PointsMaterial | undefined;
+  let bimaBladeSandGeo: THREE.BufferGeometry | undefined;
+  let bimaBladeSandMat: THREE.PointsMaterial | undefined;
+  let bimaGourdSandRing: THREE.Mesh | undefined;
+  const _bimaGourdMouthLocal = new THREE.Vector3(-0.05, 0.96, -0.44);
+  const _bimaHandLocal = new THREE.Vector3();
+  const _bimaTipLocal = new THREE.Vector3();
+  const _bimaMidLocal = new THREE.Vector3();
+  const _bimaQuat = new THREE.Quaternion();
+  const _bimaWeapTipRef = new THREE.Vector3(0, 0, 2.08 + weaponTier * 0.06);
+
+  if (isBima) {
+    const gourdGroup = new THREE.Group();
+    gourdGroup.position.set(0.0, 0.44, -0.44);
+    gourdGroup.rotation.set(-0.06, 0, 0.14);
+    upperBody.add(gourdGroup);
+
+    const gourdMat = new THREE.MeshStandardMaterial({
+      color: 0xe6d2b1,
+      roughness: 0.84,
+      metalness: 0.04,
+      flatShading: true,
+    });
+    const corkMat = new THREE.MeshStandardMaterial({
+      color: 0x4b2e19,
+      roughness: 0.9,
+      metalness: 0.04,
+    });
+    const sandLipMat = new THREE.MeshStandardMaterial({
+      color: 0xc8a165,
+      emissive: 0x92623a,
+      emissiveIntensity: 0.25,
+      roughness: 0.92,
+      metalness: 0.05,
+    });
+
+    // Badan guci bawah (SphereGeometry besar) & atas (SphereGeometry kecil) + leher silinder
+    const lowerBulb = new THREE.Mesh(new THREE.SphereGeometry(0.32, 12, 10), gourdMat);
+    lowerBulb.position.set(0, -0.1, 0);
+    lowerBulb.scale.set(0.98, 1.08, 0.9);
+    const waistCollar = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.19, 0.14, 10), goldMat);
+    waistCollar.position.set(0, 0.21, 0);
+    const waistSash = new THREE.Mesh(new THREE.TorusGeometry(0.185, 0.026, 6, 12), clothMat);
+    waistSash.rotation.x = Math.PI / 2;
+    waistSash.position.set(0, 0.21, 0);
+    const upperBulb = new THREE.Mesh(new THREE.SphereGeometry(0.225, 12, 9), gourdMat);
+    upperBulb.position.set(0, 0.36, 0);
+    upperBulb.scale.set(0.98, 0.96, 0.92);
+    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.115, 0.105, 0.16, 10), gourdMat);
+    neck.position.set(0, 0.56, 0);
+    const neckBand = new THREE.Mesh(new THREE.TorusGeometry(0.116, 0.02, 6, 10), goldMat);
+    neckBand.rotation.x = Math.PI / 2;
+    neckBand.position.set(0, 0.55, 0);
+    const mouthRim = new THREE.Mesh(new THREE.CylinderGeometry(0.128, 0.112, 0.06, 10), corkMat);
+    mouthRim.position.set(0, 0.65, 0);
+    const sandCorePlug = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.075, 0.08, 8), sandLipMat);
+    sandCorePlug.position.set(0, 0.665, 0);
+    bimaGourdSandRing = new THREE.Mesh(
+      new THREE.TorusGeometry(0.135, 0.024, 5, 12),
+      new THREE.MeshBasicMaterial({ color: 0xc8a165, transparent: true, opacity: 0.72, depthWrite: false }),
+    );
+    bimaGourdSandRing.rotation.x = Math.PI / 2;
+    bimaGourdSandRing.position.set(0, 0.68, 0);
+    gourdGroup.add(lowerBulb, waistCollar, waistSash, upperBulb, neck, neckBand, mouthRim, sandCorePlug, bimaGourdSandRing);
+
+    // Sabuk & selempang emas penghubung guci ke torso agar menempel kuat
+    const lowerBand = new THREE.Mesh(new THREE.TorusGeometry(0.305, 0.022, 6, 12), goldMat);
+    lowerBand.rotation.x = Math.PI / 2;
+    lowerBand.position.set(0, -0.09, 0);
+    gourdGroup.add(lowerBand);
+
+    const strap = new THREE.Mesh(new THREE.TorusGeometry(0.46, 0.032, 6, 16), goldMat);
+    strap.position.set(0, 0.45, -0.06);
+    strap.rotation.set(0.28, Math.PI / 2, 0.78);
+    strap.scale.set(0.95, 1.05, 0.68);
+    upperBody.add(strap);
+
+    // Hitung titik mulut guci di ruang lokal upperBody (dipakai aliran partikel pasir)
+    _bimaGourdMouthLocal.set(0, 0.71, 0).applyEuler(gourdGroup.rotation).add(gourdGroup.position);
+
+    const dotTex = createSoftSandDotTexture();
+
+    // Pita partikel pasir ringan mengalir dari mulut guci -> tangan -> sepanjang bilah tombak
+    const streamCount = 26;
+    const streamPos = new Float32Array(streamCount * 3);
+    bimaSandStreamGeo = new THREE.BufferGeometry();
+    bimaSandStreamGeo.setAttribute('position', new THREE.BufferAttribute(streamPos, 3));
+    bimaSandStreamMat = new THREE.PointsMaterial({
+      color: 0xdcb982,
+      map: dotTex,
+      size: 0.145,
+      transparent: true,
+      opacity: 0.88,
+      depthWrite: false,
+      sizeAttenuation: true,
+    });
+    const streamPoints = new THREE.Points(bimaSandStreamGeo, bimaSandStreamMat);
+    streamPoints.frustumCulled = false;
+    upperBody.add(streamPoints);
+
+    // Partikel pasir berkilau di sekitar gagang & mata tombak (melebar/menyembur saat serangan/jurus!)
+    const bladeCount = 20;
+    const bladePos = new Float32Array(bladeCount * 3);
+    bimaBladeSandGeo = new THREE.BufferGeometry();
+    bimaBladeSandGeo.setAttribute('position', new THREE.BufferAttribute(bladePos, 3));
+    bimaBladeSandMat = new THREE.PointsMaterial({
+      color: 0xe5c996,
+      map: dotTex,
+      size: 0.155,
+      transparent: true,
+      opacity: 0.86,
+      depthWrite: false,
+      sizeAttenuation: true,
+    });
+    const bladePoints = new THREE.Points(bimaBladeSandGeo, bimaBladeSandMat);
+    bladePoints.frustumCulled = false;
+    weaponPivot.add(bladePoints);
+  }
 
   // Karsa Bayangan memegang tongkat energi hitam-emas kedua di tangan kiri
   let offhandWeaponPivot: THREE.Group | undefined;
@@ -2763,7 +3553,79 @@ export function createHeroModel(char: CharacterDefinition, weaponTier = 0): Arti
             em.mesh.rotation.y = elapsed * 3.2 + i;
           }
         }
-      : elementalEffect.update;
+      : isBima
+        ? (elapsed: number, dt: number, boost = 0) => {
+            elementalEffect.update(elapsed, dt, boost);
+            const b = Math.max(0, Math.min(1.5, boost));
+            if (bimaGourdSandRing) {
+              bimaGourdSandRing.rotation.z = elapsed * (2.6 + b * 2.5);
+              bimaGourdSandRing.scale.setScalar(1 + Math.sin(elapsed * 4.5) * 0.08 + b * 0.28);
+            }
+            if (bimaSandStreamGeo && bimaSandStreamMat) {
+              // Transform posisi tangan & ujung tombak ke ruang lokal upperBody (tanpa alokasi objek baru)
+              _bimaHandLocal.copy(weaponPivot.position).applyEuler(armR.rotation).add(armR.position);
+              _bimaQuat.setFromEuler(armR.rotation);
+              _bimaTipLocal
+                .copy(_bimaWeapTipRef)
+                .applyEuler(weaponPivot.rotation)
+                .add(weaponPivot.position)
+                .applyQuaternion(_bimaQuat)
+                .add(armR.position);
+              _bimaMidLocal.set(
+                (_bimaGourdMouthLocal.x + _bimaHandLocal.x) * 0.5 - 0.34,
+                Math.max(_bimaGourdMouthLocal.y, _bimaHandLocal.y) + 0.16,
+                (_bimaGourdMouthLocal.z + _bimaHandLocal.z) * 0.5 - 0.16,
+              );
+
+              const sAttr = bimaSandStreamGeo.getAttribute('position') as THREE.BufferAttribute;
+              const sc = sAttr.count;
+              const speed = 0.65 + b * 0.85;
+              const spread = 0.032 + b * 0.11;
+              bimaSandStreamMat.size = 0.135 + b * 0.065;
+              for (let i = 0; i < sc; i++) {
+                const u = (elapsed * speed + i / sc) % 1;
+                let px: number;
+                let py: number;
+                let pz: number;
+                if (u < 0.52) {
+                  // Kurva kuadratik Bezier dari mulut guci melewati bahu kanan ke gagang tombak
+                  const s = u / 0.52;
+                  const inv = 1 - s;
+                  px = inv * inv * _bimaGourdMouthLocal.x + 2 * inv * s * _bimaMidLocal.x + s * s * _bimaHandLocal.x;
+                  py = inv * inv * _bimaGourdMouthLocal.y + 2 * inv * s * _bimaMidLocal.y + s * s * _bimaHandLocal.y;
+                  pz = inv * inv * _bimaGourdMouthLocal.z + 2 * inv * s * _bimaMidLocal.z + s * s * _bimaHandLocal.z;
+                } else {
+                  // Mengalir lurus dari gagang menuju ujung bilah pasir
+                  const s = (u - 0.52) / 0.48;
+                  px = THREE.MathUtils.lerp(_bimaHandLocal.x, _bimaTipLocal.x, s);
+                  py = THREE.MathUtils.lerp(_bimaHandLocal.y, _bimaTipLocal.y, s);
+                  pz = THREE.MathUtils.lerp(_bimaHandLocal.z, _bimaTipLocal.z, s);
+                }
+                const ang = elapsed * (5.2 + b * 4.5) + i * 1.9;
+                const amp = spread * (0.4 + Math.sin(u * Math.PI) * 0.9);
+                sAttr.setXYZ(i, px + Math.cos(ang) * amp, py + Math.sin(ang * 1.15) * amp, pz + Math.sin(ang) * amp);
+              }
+              sAttr.needsUpdate = true;
+            }
+            if (bimaBladeSandGeo && bimaBladeSandMat) {
+              const bAttr = bimaBladeSandGeo.getAttribute('position') as THREE.BufferAttribute;
+              const bc = bAttr.count;
+              // Saat menyerang/jurus (boost > 0), partikel pasir pada bilah melebar & menyembur mengikuti tebasan!
+              const flare = 0.065 + b * 0.34;
+              const tipSpan = 2.08 + weaponTier * 0.06;
+              bimaBladeSandMat.size = 0.14 + b * 0.11;
+              bimaBladeSandMat.opacity = Math.min(1, 0.78 + b * 0.22);
+              for (let i = 0; i < bc; i++) {
+                const cyc = (elapsed * (0.9 + b * 1.45) + i / bc) % 1;
+                const z = 0.05 + cyc * tipSpan + b * 0.22;
+                const a = elapsed * (4.4 + b * 5.8) + i * 2.399;
+                const rad = flare * (0.35 + cyc * 0.85);
+                bAttr.setXYZ(i, Math.cos(a) * rad, Math.sin(a) * rad * (1 - b * 0.25), z);
+              }
+              bAttr.needsUpdate = true;
+            }
+          }
+        : elementalEffect.update;
 
   return {
     root,

@@ -45,12 +45,12 @@ function getPaletteForHero(hero: CharacterDefinition, theme: HeroVfxTheme): Them
   switch (theme) {
     case 'api':
       return {
-        primary: 0xff5a1f,
-        secondary: 0xffb703,
-        highlight: 0xfff3b0,
+        primary: 0xef4444,
+        secondary: 0xf97316,
+        highlight: 0xfef08a,
         dark: 0x7c1d0a,
-        lightColor: 0xff7b29,
-        darkenArena: 0.28,
+        lightColor: 0xf97316,
+        darkenArena: 0.42,
       };
     case 'earth_candi':
       return {
@@ -149,7 +149,10 @@ interface PendingUltimate {
   pulseRing: THREE.Mesh;
   pulseMat: THREE.MeshBasicMaterial;
   ownedIndicatorGeos: THREE.BufferGeometry[];
+  yaw?: number;
+  origin?: THREE.Vector3;
   onImpact?: () => void;
+  deferImpactCallback?: boolean;
 }
 
 interface SparkItem {
@@ -203,6 +206,7 @@ export class HeroSkillVfxManager {
 
   private activeFx: DynamicFx[] = [];
   private pendingUlts: PendingUltimate[] = [];
+  private fireParticleTex: THREE.CanvasTexture;
   private activeDim = 0;
   private disposed = false;
 
@@ -214,6 +218,21 @@ export class HeroSkillVfxManager {
     this.arcRibbonGeo.rotateX(-Math.PI / 2);
     this.chakraGeo.rotateX(Math.PI / 2);
     this.tornadoRingGeo.rotateX(Math.PI / 2);
+
+    // Tekstur partikel api radial lembut ringan (64x64) untuk Semburan Bara & bara Susanoo
+    const c = document.createElement('canvas');
+    c.width = 64;
+    c.height = 64;
+    const ctx = c.getContext('2d')!;
+    const g = ctx.createRadialGradient(32, 32, 2, 32, 32, 30);
+    g.addColorStop(0, 'rgba(255, 255, 255, 1)');
+    g.addColorStop(0.35, 'rgba(255, 224, 150, 0.92)');
+    g.addColorStop(0.7, 'rgba(255, 120, 40, 0.45)');
+    g.addColorStop(1, 'rgba(255, 40, 10, 0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 64, 64);
+    this.fireParticleTex = new THREE.CanvasTexture(c);
+    this.fireParticleTex.colorSpace = THREE.SRGBColorSpace;
   }
 
   get skyDarkenFactor(): number {
@@ -238,7 +257,7 @@ export class HeroSkillVfxManager {
 
     switch (theme) {
       case 'api':
-        this.spawnFireDragonSlash(origin, yaw, targets, palette, radMult);
+        this.spawnAgniFireBreath(origin, yaw, targets, palette, radMult, scale);
         break;
       case 'earth_candi':
         this.spawnSeismicMaceSlam(origin, palette, radMult, scale);
@@ -267,14 +286,14 @@ export class HeroSkillVfxManager {
     centerPos: THREE.Vector3,
     radius: number,
     onImpact?: () => void,
-    opts?: { radMult?: number; scale?: number },
+    opts?: { radMult?: number; scale?: number; yaw?: number; origin?: THREE.Vector3 },
   ): void {
     if (this.disposed) return;
     const theme = resolveHeroVfxTheme(hero);
     const palette = getPaletteForHero(hero, theme);
     const gy = getGroundHeightAt(centerPos.x, centerPos.z);
     const scale = opts?.scale ?? 1;
-    const anticipation = 0.25;
+    const anticipation = theme === 'api' ? 0.35 : 0.25;
 
     const indicatorGroup = new THREE.Group();
     indicatorGroup.position.set(centerPos.x, gy + 0.14, centerPos.z);
@@ -350,7 +369,10 @@ export class HeroSkillVfxManager {
       pulseRing,
       pulseMat,
       ownedIndicatorGeos,
+      yaw: opts?.yaw,
+      origin: opts?.origin ? opts.origin.clone() : undefined,
       onImpact,
+      deferImpactCallback: theme === 'api',
     });
   }
 
@@ -401,7 +423,9 @@ export class HeroSkillVfxManager {
         this.disposePendingIndicator(u);
         this.pendingUlts.splice(i, 1);
         this.triggerUltimateImpact(u);
-        u.onImpact?.();
+        if (!u.deferImpactCallback) {
+          u.onImpact?.();
+        }
       }
     }
 
@@ -431,7 +455,7 @@ export class HeroSkillVfxManager {
   private triggerUltimateImpact(u: PendingUltimate): void {
     switch (u.theme) {
       case 'api':
-        this.spawnMerapiEruptionUlt(u.center, u.groundY, u.radius, u.palette);
+        this.spawnSusanooMerapiUlt(u);
         break;
       case 'earth_candi':
         this.spawnCandiCollapseUlt(u.center, u.groundY, u.radius, u.palette);
@@ -452,155 +476,478 @@ export class HeroSkillVfxManager {
     }
   }
 
-  // ==================== 1. API / BARA (Raden Agni) ====================
+  // ==================== 1. API / BARA (Raden Agni — Gaya Madara / Merapi) ====================
 
-  private spawnFireDragonSlash(
+  /**
+   * Jurus / Skill: "Semburan Bara Merapi" (Katon: Semburan Api dari Mulut)
+   * - Kerucut semburan api tebal dari arah mulut (~5.6 unit), 72 partikel THREE.Points
+   *   bergradasi kuning -> oranye -> merah menyala (AdditiveBlending)
+   * - Bola inti api ber-scale dinamis & PointLight oranye berkedip di depan wajah (~0.75s)
+   */
+  private spawnAgniFireBreath(
     origin: THREE.Vector3,
     yaw: number,
     targets: THREE.Vector3[],
     pal: ThemePalette,
     radMult: number,
+    scale: number,
   ): void {
     const gy = getGroundHeightAt(origin.x, origin.z);
     const fx = Math.sin(yaw);
     const fz = Math.cos(yaw);
+    const rx = Math.cos(yaw);
+    const rz = -Math.sin(yaw);
+    const mouthX = origin.x + fx * 0.42 * scale;
+    const mouthY = gy + 1.48 * scale;
+    const mouthZ = origin.z + fz * 0.42 * scale;
 
-    // Pita tebasan lidah api melengkung + bola gelombang api menyapu ke depan
     const group = new THREE.Group();
-    const arcMat = this.makeAddMat(pal.primary, 0.94);
+    const maxDist = 5.6 * radMult;
+    const duration = 0.76;
+
+    // 72 partikel api dinamis dalam kerucut meluas
+    const count = 72;
+    const positions = new Float32Array(count * 3);
+    const colors = new Float32Array(count * 3);
+    const seeds = new Float32Array(count * 4); // speedMult, spreadAngle, radFrac, phase
+
+    for (let i = 0; i < count; i++) {
+      seeds[i * 4 + 0] = 0.78 + Math.random() * 0.52;
+      seeds[i * 4 + 1] = Math.random() * Math.PI * 2;
+      seeds[i * 4 + 2] = Math.sqrt(Math.random());
+      seeds[i * 4 + 3] = Math.random(); // stagger spawn
+      positions[i * 3 + 0] = mouthX;
+      positions[i * 3 + 1] = mouthY;
+      positions[i * 3 + 2] = mouthZ;
+      colors[i * 3 + 0] = 1.0;
+      colors[i * 3 + 1] = 0.92;
+      colors[i * 3 + 2] = 0.35;
+    }
+
+    const ptGeo = new THREE.BufferGeometry();
+    const posAttr = new THREE.BufferAttribute(positions, 3);
+    const colAttr = new THREE.BufferAttribute(colors, 3);
+    ptGeo.setAttribute('position', posAttr);
+    ptGeo.setAttribute('color', colAttr);
+
+    const ptMat = new THREE.PointsMaterial({
+      size: 1.55 * radMult,
+      map: this.fireParticleTex,
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.94,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      sizeAttenuation: true,
+    });
+    const points = new THREE.Points(ptGeo, ptMat);
+    points.frustumCulled = false;
+    group.add(points);
+
+    // Inti kobaran kerucut (6 SphereGeometry bersama low-poly ber-scale dinamis)
     const coreMat = this.makeAddMat(pal.highlight, 0.92);
-    const outerMat = this.makeAddMat(pal.secondary, 0.78);
+    const midMat = this.makeAddMat(pal.secondary, 0.78);
+    const outerMat = this.makeAddMat(pal.primary, 0.62);
+    const puffs: { mesh: THREE.Mesh; frac: number; baseScale: number }[] = [];
+    for (let i = 0; i < 6; i++) {
+      const f = i / 5;
+      const m = new THREE.Mesh(
+        this.sphereGeo,
+        i < 2 ? coreMat : i < 4 ? midMat : outerMat,
+      );
+      m.position.set(mouthX, mouthY, mouthZ);
+      group.add(m);
+      puffs.push({ mesh: m, frac: f, baseScale: 0.55 + f * 2.15 });
+    }
 
-    const arcA = new THREE.Mesh(this.arcRibbonGeo, arcMat);
-    arcA.position.set(origin.x + fx * 1.4, gy + 1.15, origin.z + fz * 1.4);
-    arcA.rotation.y = yaw;
-    arcA.scale.setScalar(3.4 * radMult);
-    group.add(arcA);
-
-    const arcB = new THREE.Mesh(this.arcRibbonGeo, coreMat);
-    arcB.position.set(origin.x + fx * 1.6, gy + 1.25, origin.z + fz * 1.6);
-    arcB.rotation.set(0.28, yaw, 0);
-    arcB.scale.setScalar(2.6 * radMult);
-    group.add(arcB);
-
-    const fireBall = new THREE.Mesh(this.sphereGeo, outerMat);
-    fireBall.position.set(origin.x + fx * 1.8, gy + 1.1, origin.z + fz * 1.8);
-    fireBall.scale.setScalar(1.35 * radMult);
-    group.add(fireBall);
-
-    const light = new THREE.PointLight(pal.lightColor, 18, 16, 1.8);
-    light.position.set(origin.x + fx * 2.2, gy + 1.6, origin.z + fz * 2.2);
-    group.add(light);
+    // Cahaya oranye berkedip di depan wajah/mulut selama semburan
+    const mouthLight = new THREE.PointLight(0xff8c1a, 24, 15, 1.7);
+    mouthLight.position.set(mouthX + fx * 1.1, mouthY + 0.15, mouthZ + fz * 1.1);
+    group.add(mouthLight);
 
     this.pushFx({
       group,
-      ownedGeometries: [],
-      ownedMaterials: [arcMat, coreMat, outerMat],
-      life: 0.42,
-      maxLife: 0.42,
-      flashLight: light,
-      flashPeak: 18,
-      update: (t, dt, ratio) => {
-        const push = t * 6.8 * radMult;
-        arcA.scale.setScalar((3.4 + t * 4.4) * radMult);
-        arcA.position.set(origin.x + fx * (1.4 + push * 0.45), gy + 1.15, origin.z + fz * (1.4 + push * 0.45));
-        arcA.rotation.y += dt * 5.2;
-        arcB.scale.setScalar((2.6 + t * 3.8) * radMult);
-        arcB.rotation.y -= dt * 6.0;
-        fireBall.position.set(origin.x + fx * (1.8 + push), gy + 1.1 + Math.sin(t * Math.PI) * 0.5, origin.z + fz * (1.8 + push));
-        fireBall.scale.setScalar((1.35 + t * 1.4) * radMult * (0.5 + ratio * 0.5));
-        arcMat.opacity = ratio * 0.94;
-        coreMat.opacity = ratio * 0.92;
-        outerMat.opacity = ratio * 0.78;
+      ownedGeometries: [ptGeo],
+      ownedMaterials: [ptMat, coreMat, midMat, outerMat],
+      life: duration,
+      maxLife: duration,
+      update: (t, _dt, ratio) => {
+        const stopFade = ratio < 0.25 ? ratio / 0.25 : 1;
+        for (let i = 0; i < count; i++) {
+          const speedMult = seeds[i * 4 + 0];
+          const ang = seeds[i * 4 + 1];
+          const radFrac = seeds[i * 4 + 2];
+          const phase = seeds[i * 4 + 3];
+
+          // Siklus hidup partikel memancar cepat ke depan selama t < 0.78
+          const cycle = ((t * 2.35 * speedMult) + phase) % 1;
+          const dist = cycle * maxDist;
+          const coneRadius = (0.14 + cycle * 2.15) * radMult * radFrac;
+          const swirl = ang + t * 5.2 + cycle * 2.8;
+          const offR = Math.cos(swirl) * coneRadius;
+          const offY = Math.sin(swirl) * coneRadius * 0.72 + cycle * 0.35;
+
+          const px = mouthX + fx * dist + rx * offR;
+          const py = Math.max(gy + 0.2, mouthY + offY);
+          const pz = mouthZ + fz * dist + rz * offR;
+          positions[i * 3 + 0] = px;
+          positions[i * 3 + 1] = py;
+          positions[i * 3 + 2] = pz;
+
+          // Gradasi warna: kuning terang (mulut) -> oranye -> merah membara (ujung kerucut)
+          let rCol = 1.0;
+          let gCol = 0.95;
+          let bCol = 0.35;
+          if (cycle < 0.45) {
+            const k = cycle / 0.45;
+            rCol = 1.0;
+            gCol = THREE.MathUtils.lerp(0.95, 0.52, k);
+            bCol = THREE.MathUtils.lerp(0.38, 0.08, k);
+          } else {
+            const k = (cycle - 0.45) / 0.55;
+            rCol = THREE.MathUtils.lerp(1.0, 0.9, k);
+            gCol = THREE.MathUtils.lerp(0.52, 0.12, k);
+            bCol = THREE.MathUtils.lerp(0.08, 0.04, k);
+          }
+          const bright = (1 - cycle * 0.32) * stopFade;
+          colors[i * 3 + 0] = rCol * bright;
+          colors[i * 3 + 1] = gCol * bright;
+          colors[i * 3 + 2] = bCol * bright;
+        }
+        posAttr.needsUpdate = true;
+        colAttr.needsUpdate = true;
+        ptMat.opacity = 0.95 * stopFade;
+
+        // Dinamika inti kobaran kerucut
+        for (let i = 0; i < puffs.length; i++) {
+          const pf = puffs[i];
+          const reach = Math.min(1, t / 0.22);
+          const d = (0.35 + pf.frac * (maxDist * 0.78)) * reach;
+          const pulse = 0.85 + Math.sin(t * 42 + i * 1.4) * 0.22;
+          pf.mesh.position.set(
+            mouthX + fx * d + rx * Math.sin(t * 28 + i) * 0.18 * pf.frac,
+            mouthY + Math.cos(t * 24 + i) * 0.14 * pf.frac,
+            mouthZ + fz * d + rz * Math.sin(t * 28 + i) * 0.18 * pf.frac,
+          );
+          pf.mesh.scale.setScalar(pf.baseScale * radMult * pulse * stopFade);
+        }
+        coreMat.opacity = 0.86 * stopFade;
+        midMat.opacity = 0.68 * stopFade;
+        outerMat.opacity = 0.52 * stopFade;
+
+        // Kedipan cepat cahaya oranye di depan mulut
+        const flick = 0.72 + Math.sin(t * 58) * 0.28;
+        mouthLight.intensity = 24 * flick * stopFade;
       },
     });
 
-    this.spawnShockwaveRing(origin, gy, pal.primary, 0.7, 6.8 * radMult, 0.36);
-    this.spawnSparkBurst(origin, 14, 12.5, pal.secondary, 0.42, 1.0, 4);
-    for (const tp of targets.slice(0, 4)) {
-      this.spawnSparkBurst(tp, 7, 9.5, pal.highlight, 0.32, 0.95, 6);
+    // Percikan api kecil pada musuh awal yang langsung terkena di area kerucut
+    for (const tp of targets.slice(0, 5)) {
+      this.spawnSparkBurst(tp, 6, 8.5, pal.highlight, 0.34, 0.88, 6);
     }
   }
 
-  private spawnMerapiEruptionUlt(
-    center: THREE.Vector3,
-    gy: number,
-    radius: number,
-    pal: ThemePalette,
-  ): void {
+  /**
+   * Ultimate: "Bangkitnya Susanoo Merapi" (~1.15s setelah 0.35s antisipasi = total ~1.50s)
+   * - Tahap 2: Siluet raksasa ksatria berzirah bersayap energi (~11 unit, #EF4444/#F97316, AdditiveBlending)
+   *   bangkit tepat di belakang/di atas Raden Agni.
+   * - Tahap 3: Pedang energi raksasa diangkat tinggi lalu menebas/menghantam tanah dengan keras.
+   * - Tahap 4: Saat menyentuh tanah -> onImpact() (damage masif + knockback + camera shake),
+   *   PointLight besar meredup cepat, shockwave ring melebar, bara naik ke atas, lalu Susanoo fade-out ~0.4s.
+   */
+  private spawnSusanooMerapiUlt(u: PendingUltimate): void {
+    const { center, groundY: gy, radius, palette: pal } = u;
+    const yaw = u.yaw ?? 0;
+    const fx = Math.sin(yaw);
+    const fz = Math.cos(yaw);
+    const anchorX = (u.origin ? u.origin.x : center.x) - fx * 1.45;
+    const anchorZ = (u.origin ? u.origin.z : center.z) - fz * 1.45;
+
     const group = new THREE.Group();
-    const magmaMat = this.makeAddMat(pal.primary, 0.95);
-    const goldMat = this.makeAddMat(pal.secondary, 0.9);
-    const coreMat = this.makeAddMat(pal.highlight, 0.96);
+    const ownedGeos: THREE.BufferGeometry[] = [];
+    const trackGeo = <T extends THREE.BufferGeometry>(g: T): T => {
+      ownedGeos.push(g);
+      return g;
+    };
 
-    // 7 pilar semburan magma di dalam radius
-    const pillars: { mesh: THREE.Mesh; maxH: number; delay: number }[] = [];
-    for (let i = 0; i < 7; i++) {
-      const a = (i / 7) * Math.PI * 2 + 0.25;
-      const r = i === 0 ? 0 : radius * (0.36 + (i % 2) * 0.34);
-      const px = center.x + Math.cos(a) * r;
-      const pz = center.z + Math.sin(a) * r;
-      const pgy = getGroundHeightAt(px, pz);
-      const m = new THREE.Mesh(this.pillarGeo, i % 2 === 0 ? magmaMat : goldMat);
-      const maxH = i === 0 ? 11.5 : 6.8 + (i % 3) * 1.6;
-      m.position.set(px, pgy, pz);
-      m.scale.set(i === 0 ? 1.55 : 0.95, 0.1, i === 0 ? 1.55 : 0.95);
-      group.add(m);
-      pillars.push({ mesh: m, maxH, delay: i * 0.025 });
+    // Material transparan membara (merah-oranye Susanoo Merapi, ringan tanpa post-processing)
+    const armorMat = new THREE.MeshStandardMaterial({
+      color: 0xef4444,
+      emissive: 0xf97316,
+      emissiveIntensity: 0.92,
+      transparent: true,
+      opacity: 0.0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      flatShading: true,
+      roughness: 0.32,
+      metalness: 0.25,
+    });
+    const wingMat = new THREE.MeshBasicMaterial({
+      color: 0xf97316,
+      transparent: true,
+      opacity: 0.0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const swordMat = new THREE.MeshBasicMaterial({
+      color: 0xfef08a,
+      transparent: true,
+      opacity: 0.0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const edgeMat = new THREE.MeshBasicMaterial({
+      color: 0xef4444,
+      transparent: true,
+      opacity: 0.0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const slashArcMat = this.makeAddMat(0xf97316, 0.0);
+
+    // Avatar raksasa Susanoo Merapi (tinggi ~11 unit) menghadap arah yaw Raden Agni
+    const avatar = new THREE.Group();
+    avatar.position.set(anchorX, gy, anchorZ);
+    avatar.rotation.y = yaw;
+    group.add(avatar);
+
+    // Torso berzirah + tulang rusuk energi & inti dada berlian
+    const chest = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(3.8, 4.1, 2.5)), armorMat);
+    chest.position.set(0, 5.2, 0);
+    avatar.add(chest);
+
+    const waist = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(1.4, 1.9, 2.4, 6)), armorMat);
+    waist.position.set(0, 2.3, 0);
+    avatar.add(waist);
+
+    // Rusuk energi samping
+    for (let r = 0; r < 3; r++) {
+      const rib = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(2.1 + r * 0.14, 0.16, 5, 12, Math.PI * 1.45)), edgeMat);
+      rib.position.set(0, 3.6 + r * 0.85, 0.15);
+      rib.rotation.set(Math.PI / 2, 0, Math.PI * 0.78);
+      avatar.add(rib);
     }
 
-    // 5 meteor bara api jatuh dari langit (y = 20 -> tanah)
-    const meteors: { mesh: THREE.Mesh; start: THREE.Vector3; end: THREE.Vector3 }[] = [];
-    for (let i = 0; i < 5; i++) {
-      const a = (i / 5) * Math.PI * 2 + 0.5;
-      const r = radius * (0.2 + Math.random() * 0.62);
-      const ex = center.x + Math.cos(a) * r;
-      const ez = center.z + Math.sin(a) * r;
-      const egy = getGroundHeightAt(ex, ez);
-      const start = new THREE.Vector3(ex + 5.5, egy + 20, ez - 3.2);
-      const end = new THREE.Vector3(ex, egy + 0.3, ez);
-      const meteor = new THREE.Mesh(this.sphereGeo, i === 0 ? coreMat : magmaMat);
-      meteor.position.copy(start);
-      meteor.scale.setScalar(1.35);
-      group.add(meteor);
-      meteors.push({ mesh: meteor, start, end });
+    const coreGem = new THREE.Mesh(trackGeo(new THREE.OctahedronGeometry(0.95, 0)), swordMat);
+    coreGem.position.set(0, 5.3, 1.35);
+    coreGem.scale.set(0.85, 1.25, 0.45);
+    avatar.add(coreGem);
+
+    // Bahu besar berzirah bertanduk
+    for (const side of [-1, 1] as const) {
+      const pauldron = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.1, 1.5, 2.7)), armorMat);
+      pauldron.position.set(side * 2.85, 6.75, 0.05);
+      pauldron.rotation.z = -side * 0.25;
+      const pSpike = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.55, 2.1, 4)), edgeMat);
+      pSpike.position.set(side * 3.7, 7.65, 0.05);
+      pSpike.rotation.z = -side * 0.58;
+      avatar.add(pauldron, pSpike);
     }
 
-    const light = new THREE.PointLight(pal.lightColor, 46, Math.max(28, radius * 2.6), 1.8);
-    light.position.set(center.x, gy + 4.5, center.z);
-    group.add(light);
+    // Kepala ksatria kabuto-kala bertanduk besar + mata menyala kuning-putih
+    const headGrp = new THREE.Group();
+    headGrp.position.set(0, 8.35, 0.15);
+    const skull = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.15, 2.25, 2.05)), armorMat);
+    const crownCrest = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.5, 1.9, 4)), edgeMat);
+    crownCrest.position.set(0, 1.85, 0.5);
+    crownCrest.rotation.x = 0.22;
+    const helmRim = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.5, 0.35, 2.2)), edgeMat);
+    helmRim.position.set(0, 0.95, 0);
+    headGrp.add(skull, crownCrest, helmRim);
+
+    for (const side of [-1, 1] as const) {
+      const horn = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.32, 2.8, 4)), wingMat);
+      horn.position.set(side * 1.45, 1.65, 0.25);
+      horn.rotation.z = -side * 0.62;
+      const eye = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.62, 0.22, 0.12)), swordMat);
+      eye.position.set(side * 0.52, 0.15, 1.04);
+      eye.rotation.z = -side * 0.22;
+      headGrp.add(horn, eye);
+    }
+    avatar.add(headGrp);
+
+    // Sepasang sayap energi raksasa membara di punggung
+    const wingPivots: { pivot: THREE.Group; side: -1 | 1 }[] = [];
+    for (const side of [-1, 1] as const) {
+      const wp = new THREE.Group();
+      wp.position.set(side * 1.5, 6.2, -1.35);
+      const bladeA = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(1.75, 7.6, 4)), wingMat);
+      bladeA.position.set(side * 3.1, 2.2, -0.45);
+      bladeA.rotation.set(-0.22, side * 0.25, -side * 1.08);
+      bladeA.scale.set(1, 1, 0.22);
+      const bladeB = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(1.25, 6.0, 4)), edgeMat);
+      bladeB.position.set(side * 2.8, 0.0, -0.65);
+      bladeB.rotation.set(-0.18, side * 0.2, -side * 1.48);
+      bladeB.scale.set(1, 1, 0.22);
+      wp.add(bladeA, bladeB);
+      avatar.add(wp);
+      wingPivots.push({ pivot: wp, side });
+    }
+
+    // Lengan kanan raksasa memegang Pedang Energi Merapi raksasa (~9.5 unit)
+    const armPivot = new THREE.Group();
+    armPivot.position.set(-2.95, 6.2, 0.25);
+    const armMesh = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.35, 3.8, 1.35)), armorMat);
+    armMesh.position.set(0, -1.6, 0.45);
+    armPivot.add(armMesh);
+
+    const swordGrp = new THREE.Group();
+    swordGrp.position.set(0, -3.3, 0.85);
+    const hilt = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.24, 0.24, 1.8, 6)), edgeMat);
+    hilt.rotation.x = Math.PI / 2;
+    const guard = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.1, 0.35, 0.55)), edgeMat);
+    guard.position.set(0, 0, 0.9);
+    const bladeOuter = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.15, 0.26, 9.6)), edgeMat);
+    bladeOuter.position.set(0, 0, 5.75);
+    const bladeCore = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.62, 0.32, 9.9)), swordMat);
+    bladeCore.position.set(0, 0, 5.85);
+    const bladeTip = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.68, 2.2, 4)), swordMat);
+    bladeTip.rotation.x = Math.PI / 2;
+    bladeTip.position.set(0, 0, 11.45);
+    swordGrp.add(hilt, guard, bladeOuter, bladeCore, bladeTip);
+    armPivot.add(swordGrp);
+    avatar.add(armPivot);
+
+    // Lengan kiri penyeimbang
+    const armL = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.25, 3.6, 1.25)), armorMat);
+    armL.position.set(3.0, 4.9, 0.55);
+    armL.rotation.set(-0.45, 0, 0.35);
+    avatar.add(armL);
+
+    // Jejak tebasan vertikal raksasa saat pedang menghantam tanah
+    const slashArc = new THREE.Mesh(this.arcRibbonGeo, slashArcMat);
+    slashArc.position.set(anchorX + fx * 3.8, gy + 4.8, anchorZ + fz * 3.8);
+    slashArc.rotation.set(0, yaw, Math.PI / 2);
+    slashArc.scale.setScalar(6.4);
+    slashArc.visible = false;
+    group.add(slashArc);
+
+    // Kilatan cahaya merah-oranye besar (muncul kuat tepat saat pedang menyentuh tanah)
+    const impactLight = new THREE.PointLight(0xff4d1a, 0, Math.max(30, radius * 2.8), 1.6);
+    impactLight.position.set(center.x, gy + 3.8, center.z);
+    group.add(impactLight);
+
+    // Partikel bara meluncur ke atas saat hantaman (48 titik)
+    const emberCount = 48;
+    const emPos = new Float32Array(emberCount * 3);
+    const emCol = new Float32Array(emberCount * 3);
+    const emVel = new Float32Array(emberCount * 3);
+    for (let i = 0; i < emberCount; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const r = Math.random() * radius * 0.65;
+      emPos[i * 3 + 0] = center.x + Math.cos(a) * r;
+      emPos[i * 3 + 1] = gy + 0.3;
+      emPos[i * 3 + 2] = center.z + Math.sin(a) * r;
+      emVel[i * 3 + 0] = Math.cos(a) * (2.5 + Math.random() * 8.5);
+      emVel[i * 3 + 1] = 8 + Math.random() * 16;
+      emVel[i * 3 + 2] = Math.sin(a) * (2.5 + Math.random() * 8.5);
+      const hot = i % 3 === 0;
+      emCol[i * 3 + 0] = 1.0;
+      emCol[i * 3 + 1] = hot ? 0.92 : 0.38;
+      emCol[i * 3 + 2] = hot ? 0.35 : 0.08;
+    }
+    const emGeo = trackGeo(new THREE.BufferGeometry());
+    const emPosAttr = new THREE.BufferAttribute(emPos, 3);
+    emGeo.setAttribute('position', emPosAttr);
+    emGeo.setAttribute('color', new THREE.BufferAttribute(emCol, 3));
+    const emMat = new THREE.PointsMaterial({
+      size: 1.35,
+      map: this.fireParticleTex,
+      vertexColors: true,
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const embers = new THREE.Points(emGeo, emMat);
+    embers.frustumCulled = false;
+    embers.visible = false;
+    group.add(embers);
+
+    const totalDur = 1.18; // + 0.35s antisipasi = ~1.53s total
+    let impactFired = false;
 
     this.pushFx({
       group,
-      ownedGeometries: [],
-      ownedMaterials: [magmaMat, goldMat, coreMat],
-      life: 0.56,
-      maxLife: 0.56,
-      flashLight: light,
-      flashPeak: 46,
-      update: (t, _dt, ratio) => {
-        for (const pl of pillars) {
-          const lt = Math.max(0, Math.min(1, (t - pl.delay) / 0.85));
-          const h = lt < 0.25 ? (lt / 0.25) * pl.maxH : pl.maxH * (1 - (lt - 0.25) / 0.75 * 0.55);
-          pl.mesh.scale.y = Math.max(0.1, h);
-          pl.mesh.position.y = gy + h * 0.45;
+      ownedGeometries: ownedGeos,
+      ownedMaterials: [armorMat, wingMat, swordMat, edgeMat, slashArcMat, emMat],
+      life: totalDur,
+      maxLife: totalDur,
+      update: (t, dt) => {
+        const elapsedSec = t * totalDur;
+
+        // Fase kebangkitan (0.00 -> 0.30s), angkat pedang (0.00 -> 0.34s), hantaman (0.34 -> 0.56s), fade-out (0.76 -> 1.18s)
+        const riseP = Math.min(1, elapsedSec / 0.30);
+        const riseEase = 1 - Math.pow(1 - riseP, 3);
+        const fadeOutP = elapsedSec > 0.76 ? Math.min(1, (elapsedSec - 0.76) / 0.42) : 0;
+        const alphaScale = riseEase * (1 - fadeOutP);
+
+        avatar.scale.setScalar(0.55 + riseEase * 0.48);
+        avatar.position.y = gy - (1 - riseEase) * 2.2;
+
+        // Kepakan sayap energi membuka gagah
+        for (const w of wingPivots) {
+          w.pivot.rotation.y = w.side * (0.48 - riseEase * 0.38 + Math.sin(elapsedSec * 6.5) * 0.05);
         }
-        for (const mt of meteors) {
-          const mtT = Math.min(1, t / 0.38);
-          mt.mesh.position.lerpVectors(mt.start, mt.end, mtT * mtT);
-          const sc = mtT < 1 ? 1.35 : 1.35 * (1 + (t - 0.38) * 3.0) * Math.max(0.05, ratio);
-          mt.mesh.scale.setScalar(sc);
+
+        // Animasi lengan pedang: angkat tinggi lalu tebas keras ke tanah
+        if (elapsedSec < 0.34) {
+          const wP = elapsedSec / 0.34;
+          const wEase = 1 - Math.pow(1 - wP, 2);
+          armPivot.rotation.set(THREE.MathUtils.lerp(-0.9, -2.25, wEase), 0, -0.15);
+          armPivot.rotation.y = THREE.MathUtils.lerp(0.1, -0.25, wEase);
+        } else if (elapsedSec < 0.56) {
+          const sP = (elapsedSec - 0.34) / 0.22;
+          const snap = sP * sP * sP; // akselerasi hantaman keras ke tanah
+          armPivot.rotation.set(THREE.MathUtils.lerp(-2.25, 0.42, snap), THREE.MathUtils.lerp(-0.25, 0.08, snap), 0);
+          slashArc.visible = true;
+          slashArcMat.opacity = Math.sin(sP * Math.PI) * 0.9;
+        } else {
+          const holdP = Math.min(1, (elapsedSec - 0.56) / 0.25);
+          armPivot.rotation.set(0.42 + Math.sin(holdP * Math.PI) * 0.04, 0.08, 0);
+          slashArcMat.opacity = Math.max(0, 0.55 * (1 - (elapsedSec - 0.56) / 0.22));
+          if (slashArcMat.opacity <= 0.01) slashArc.visible = false;
         }
-        magmaMat.opacity = ratio * 0.95;
-        goldMat.opacity = ratio * 0.9;
-        coreMat.opacity = ratio * 0.96;
+
+        // Picu dampak tepat saat pedang raksasa menyentuh tanah!
+        if (elapsedSec >= 0.56 && !impactFired) {
+          impactFired = true;
+          embers.visible = true;
+          impactLight.intensity = 65;
+          this.spawnShockwaveRing(center, gy, pal.primary, 1.0, radius * 1.24, 0.56);
+          this.spawnShockwaveRing(center, gy, pal.highlight, 0.7, radius * 0.92, 0.44, true);
+          this.spawnSparkBurst(center, 18, 16.5, pal.secondary, 0.48, 0.95, 11);
+          u.onImpact?.();
+        }
+
+        if (impactFired) {
+          const postT = Math.max(0, elapsedSec - 0.56);
+          const lFade = Math.max(0, 1 - postT / 0.48);
+          impactLight.intensity = 65 * lFade * lFade;
+
+          emMat.opacity = Math.max(0, 1 - postT / 0.62);
+          for (let i = 0; i < emberCount; i++) {
+            emPos[i * 3 + 0] += emVel[i * 3 + 0] * dt;
+            emPos[i * 3 + 1] += emVel[i * 3 + 1] * dt;
+            emPos[i * 3 + 2] += emVel[i * 3 + 2] * dt;
+            emVel[i * 3 + 1] -= 11.5 * dt;
+          }
+          emPosAttr.needsUpdate = true;
+        } else {
+          impactLight.intensity = riseEase * 18;
+        }
+
+        armorMat.opacity = 0.65 * alphaScale;
+        wingMat.opacity = 0.54 * alphaScale;
+        edgeMat.opacity = 0.72 * alphaScale;
+        swordMat.opacity = 0.92 * alphaScale;
       },
     });
-
-    this.spawnShockwaveRing(center, gy, pal.primary, 0.9, radius * 1.16, 0.52);
-    this.spawnShockwaveRing(center, gy, pal.secondary, 0.6, radius * 0.86, 0.42, true);
-    this.spawnSparkBurst(center, 22, 16, pal.secondary, 0.5, 0.8, 10);
-    this.spawnSparkBurst(center, 12, 13, pal.highlight, 0.4, 1.2, 6);
   }
 
   // ==================== 2. RAKSASA / BUMI / CANDI ====================
@@ -1452,6 +1799,7 @@ export class HeroSkillVfxManager {
     this.ghostHeadGeo.dispose();
     this.ghostLimbGeo.dispose();
     this.ghostSashGeo.dispose();
+    this.fireParticleTex.dispose();
   }
 }
 
@@ -1472,7 +1820,7 @@ export function executeHeroUltimateVFX(
   centerPos: THREE.Vector3,
   radius: number,
   onImpact?: () => void,
-  opts?: { radMult?: number; scale?: number },
+  opts?: { radMult?: number; scale?: number; yaw?: number; origin?: THREE.Vector3 },
 ): void {
   manager.executeHeroUltimateVFX(hero, centerPos, radius, onImpact, opts);
 }
