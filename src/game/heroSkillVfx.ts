@@ -247,7 +247,7 @@ export class HeroSkillVfxManager {
     origin: THREE.Vector3,
     yaw: number,
     targets: THREE.Vector3[],
-    opts?: { radMult?: number; scale?: number },
+    opts?: { radMult?: number; scale?: number; clonePos?: THREE.Vector3 },
   ): void {
     if (this.disposed) return;
     const theme = resolveHeroVfxTheme(hero);
@@ -269,7 +269,7 @@ export class HeroSkillVfxManager {
         this.spawnWindArrowBarrage(origin, yaw, targets, palette, radMult);
         break;
       case 'shadow':
-        this.spawnShadowStepDash(origin, yaw, targets, palette, scale);
+        this.spawnShadowRasenganSlam(origin, yaw, targets, palette, radMult, scale, opts?.clonePos);
         break;
       case 'gold_keraton':
       default:
@@ -1353,27 +1353,348 @@ export class HeroSkillVfxManager {
 
   // ==================== 5. BAYANGAN / MALAM (Karsa Bayangan) ====================
 
-  private spawnShadowStepDash(
+  /**
+   * Jurus / Skill Karsa Bayangan:
+   * - Tahap 1 (0.00 - 0.30s): Kepulan asap bayangan ungu-hitam saat klon muncul +
+   *   bola energi berputar (Shadow Rasengan) terbentuk di tangan kanan Karsa & bayangannya.
+   * - Tahap 2 (0.30 - 0.50s): Karsa melompat ringan lalu menghujamkan Rasengan lurus ke tanah,
+   *   diikuti hantaman serentak dari klon bayangan.
+   * - Tahap 3 (0.50 - 0.98s): Ledakan AoE: kilatan PointLight ungu-emas, double shockwave ring,
+   *   kubah energi transparan melebar hingga radius serangan, dan 36 partikel energi/bayangan.
+   */
+  private spawnShadowRasenganSlam(
     origin: THREE.Vector3,
     yaw: number,
-    targets: THREE.Vector3[],
+    _targets: THREE.Vector3[],
     pal: ThemePalette,
+    radMult: number,
     scale: number,
+    clonePos?: THREE.Vector3,
   ): void {
     const gy = getGroundHeightAt(origin.x, origin.z);
-    this.spawnAfterimage(origin, yaw, pal.dark, pal.primary, scale, 0.36);
-    this.spawnSparkBurst(origin, 12, 9.5, pal.primary, 0.36, 0.9, -2);
-    this.spawnShockwaveRing(origin, gy, pal.primary, 0.5, 4.4, 0.32, true);
+    const fx = Math.sin(yaw);
+    const fz = Math.cos(yaw);
+    const rx = Math.cos(yaw);
+    const rz = -Math.sin(yaw);
 
-    const strikeList = targets.slice(0, 3);
-    for (let i = 0; i < strikeList.length; i++) {
-      const tp = strikeList[i];
-      const ang = Math.atan2(origin.x - tp.x, origin.z - tp.z) + Math.PI;
-      const behind = new THREE.Vector3(tp.x + Math.sin(ang) * 1.1, getGroundHeightAt(tp.x, tp.z), tp.z + Math.cos(ang) * 1.1);
-      this.spawnAfterimage(behind, ang + Math.PI, pal.dark, pal.secondary, scale, 0.38);
-      this.spawnCrossSlash(tp, pal.secondary, pal.highlight);
-      this.spawnSparkBurst(tp, 8, 10, pal.highlight, 0.3, 1.0, 2);
+    const impactX = origin.x + fx * 1.15 * scale;
+    const impactZ = origin.z + fz * 1.15 * scale;
+    const impactGy = getGroundHeightAt(impactX, impactZ);
+    const impactCenter = new THREE.Vector3(impactX, impactGy, impactZ);
+    const blastRadius = 9.0 * radMult;
+
+    const cOrigin = clonePos
+      ? clonePos.clone()
+      : new THREE.Vector3(origin.x - rx * 1.85 * scale, gy, origin.z - rz * 1.85 * scale);
+    const cGy = getGroundHeightAt(cOrigin.x, cOrigin.z);
+
+    const group = new THREE.Group();
+    const ownedGeos: THREE.BufferGeometry[] = [];
+    const ownedMats: THREE.Material[] = [];
+    const trackGeo = <T extends THREE.BufferGeometry>(g: T): T => {
+      ownedGeos.push(g);
+      return g;
+    };
+    const trackMat = <T extends THREE.Material>(m: T): T => {
+      ownedMats.push(m);
+      return m;
+    };
+
+    // --- Helper membuat bola energi Rasengan berlapis ---
+    const coreGeo = trackGeo(new THREE.SphereGeometry(0.32, 12, 10));
+    const shellGeo = trackGeo(new THREE.SphereGeometry(0.56, 12, 10));
+    const ribbonGeo = trackGeo(new THREE.TorusGeometry(0.68, 0.048, 6, 22));
+    const ribbonThinGeo = trackGeo(new THREE.TorusGeometry(0.84, 0.032, 5, 22));
+
+    const coreMat = trackMat(this.makeAddMat(0xfef08a, 0.96)); // inti putih-kuning terang
+    const outerPurpleMat = trackMat(this.makeAddMat(0xa855f7, 0.72)); // cangkang luar ungu
+    const ribbonGoldMat = trackMat(this.makeAddMat(0xfacc15, 0.92)); // pita energi emas
+    const ribbonVioletMat = trackMat(this.makeAddMat(0xc084fc, 0.85)); // pita energi ungu muda
+
+    const buildRasenganOrb = (ribbonCount: number) => {
+      const orb = new THREE.Group();
+      const core = new THREE.Mesh(coreGeo, coreMat);
+      const shell = new THREE.Mesh(shellGeo, outerPurpleMat);
+      orb.add(core, shell);
+      const ribbons: THREE.Mesh[] = [];
+      for (let i = 0; i < ribbonCount; i++) {
+        const rm = new THREE.Mesh(
+          i === ribbonCount - 1 ? ribbonThinGeo : ribbonGeo,
+          i % 2 === 0 ? ribbonGoldMat : ribbonVioletMat,
+        );
+        rm.rotation.set(i * 1.15, i * 0.9, i * 0.6);
+        orb.add(rm);
+        ribbons.push(rm);
+      }
+      group.add(orb);
+      return { orb, shell, ribbons };
+    };
+
+    const heroOrb = buildRasenganOrb(3);
+    const cloneOrb = buildRasenganOrb(2);
+
+    const heroHandStart = new THREE.Vector3(
+      origin.x + fx * 0.62 * scale + rx * 0.44 * scale,
+      gy + 1.32 * scale,
+      origin.z + fz * 0.62 * scale + rz * 0.44 * scale,
+    );
+    const heroHandPeak = new THREE.Vector3(
+      origin.x + fx * 0.82 * scale + rx * 0.34 * scale,
+      gy + 2.15 * scale,
+      origin.z + fz * 0.82 * scale + rz * 0.34 * scale,
+    );
+    const orbImpactPos = new THREE.Vector3(impactX, impactGy + 0.18, impactZ);
+
+    const cYaw = Math.atan2(impactX - cOrigin.x, impactZ - cOrigin.z);
+    const cloneHandStart = new THREE.Vector3(
+      cOrigin.x + Math.sin(cYaw) * 0.55 * scale,
+      cGy + 1.25 * scale,
+      cOrigin.z + Math.cos(cYaw) * 0.55 * scale,
+    );
+    const cloneHandPeak = new THREE.Vector3(
+      THREE.MathUtils.lerp(cOrigin.x, impactX, 0.35),
+      Math.max(cGy, impactGy) + 1.85 * scale,
+      THREE.MathUtils.lerp(cOrigin.z, impactZ, 0.35),
+    );
+
+    heroOrb.orb.position.copy(heroHandStart);
+    cloneOrb.orb.position.copy(cloneHandStart);
+
+    // --- Kepulan asap bayangan ungu-hitam saat klon muncul (~0.00 - 0.36s) ---
+    const smokeDarkMat = trackMat(
+      new THREE.MeshBasicMaterial({
+        color: 0x1e1038,
+        transparent: true,
+        opacity: 0.78,
+        depthWrite: false,
+      }),
+    );
+    const smokePurpleMat = trackMat(
+      new THREE.MeshBasicMaterial({
+        color: 0x7e22ce,
+        transparent: true,
+        opacity: 0.58,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+    );
+    const smokePuffs: { mesh: THREE.Mesh; start: THREE.Vector3; drift: THREE.Vector3; base: number }[] = [];
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2;
+      const src = i < 4 ? cOrigin : origin;
+      const sgy = i < 4 ? cGy : gy;
+      const pm = new THREE.Mesh(this.sphereGeo, i % 2 === 0 ? smokeDarkMat : smokePurpleMat);
+      const start = new THREE.Vector3(src.x + Math.cos(a) * 0.38, sgy + 0.55 + (i % 3) * 0.34, src.z + Math.sin(a) * 0.38);
+      pm.position.copy(start);
+      group.add(pm);
+      smokePuffs.push({
+        mesh: pm,
+        start,
+        drift: new THREE.Vector3(Math.cos(a) * 1.45, 0.9 + (i % 2) * 0.5, Math.sin(a) * 1.45),
+        base: i < 4 ? 0.95 + (i % 2) * 0.45 : 0.72,
+      });
     }
+
+    // --- Kubah energi transparan (muncul di Tahap 3 saat impact) ---
+    const domeGeo = trackGeo(new THREE.SphereGeometry(1, 18, 10, 0, Math.PI * 2, 0, Math.PI * 0.5));
+    const domeMat = trackMat(this.makeAddMat(0xa855f7, 0.0));
+    const domeMesh = new THREE.Mesh(domeGeo, domeMat);
+    domeMesh.position.set(impactX, impactGy + 0.05, impactZ);
+    domeMesh.visible = false;
+    group.add(domeMesh);
+
+    const innerDomeMat = trackMat(this.makeAddMat(0xfacc15, 0.0));
+    const innerDomeMesh = new THREE.Mesh(domeGeo, innerDomeMat);
+    innerDomeMesh.position.set(impactX, impactGy + 0.06, impactZ);
+    innerDomeMesh.visible = false;
+    group.add(innerDomeMesh);
+
+    // --- 36 partikel percikan energi & bayangan ungu-emas (THREE.Points) ---
+    const sparkCount = 36;
+    const spPos = new Float32Array(sparkCount * 3);
+    const spCol = new Float32Array(sparkCount * 3);
+    const spVel = new Float32Array(sparkCount * 3);
+    for (let i = 0; i < sparkCount; i++) {
+      const a = (i / sparkCount) * Math.PI * 2 + (Math.random() - 0.5) * 0.35;
+      const spd = 7.5 + Math.random() * 14.5;
+      spPos[i * 3 + 0] = impactX;
+      spPos[i * 3 + 1] = impactGy + 0.25;
+      spPos[i * 3 + 2] = impactZ;
+      spVel[i * 3 + 0] = Math.cos(a) * spd;
+      spVel[i * 3 + 1] = 2.8 + Math.random() * 10.5;
+      spVel[i * 3 + 2] = Math.sin(a) * spd;
+      const tone = i % 3;
+      if (tone === 0) {
+        // Kuning emas terang
+        spCol[i * 3 + 0] = 0.99;
+        spCol[i * 3 + 1] = 0.85;
+        spCol[i * 3 + 2] = 0.28;
+      } else if (tone === 1) {
+        // Ungu energi
+        spCol[i * 3 + 0] = 0.72;
+        spCol[i * 3 + 1] = 0.34;
+        spCol[i * 3 + 2] = 0.98;
+      } else {
+        // Putih-ungu kilau inti
+        spCol[i * 3 + 0] = 0.98;
+        spCol[i * 3 + 1] = 0.92;
+        spCol[i * 3 + 2] = 0.8;
+      }
+    }
+    const spGeo = trackGeo(new THREE.BufferGeometry());
+    const spPosAttr = new THREE.BufferAttribute(spPos, 3);
+    spGeo.setAttribute('position', spPosAttr);
+    spGeo.setAttribute('color', new THREE.BufferAttribute(spCol, 3));
+    const spMat = trackMat(
+      new THREE.PointsMaterial({
+        size: 1.05 * radMult,
+        map: this.fireParticleTex,
+        vertexColors: true,
+        transparent: true,
+        opacity: 0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+    );
+    const sparkPoints = new THREE.Points(spGeo, spMat);
+    sparkPoints.frustumCulled = false;
+    sparkPoints.visible = false;
+    group.add(sparkPoints);
+
+    // --- Cahaya PointLight dinamis ungu-emas ---
+    const flashLight = new THREE.PointLight(0xd8b4fe, 0, Math.max(24, blastRadius * 2.4), 1.7);
+    flashLight.position.copy(heroHandStart);
+    group.add(flashLight);
+
+    const totalDur = 0.98; // 0.30s bentuk + 0.20s slam + 0.48s ledakan AoE
+    let impactFired = false;
+
+    this.pushFx({
+      group,
+      ownedGeometries: ownedGeos,
+      ownedMaterials: ownedMats,
+      life: totalDur,
+      maxLife: totalDur,
+      update: (t, dt) => {
+        const elapsed = t * totalDur;
+
+        // 1. Kepulan asap bayangan (0.00 - 0.36s)
+        const smokeRatio = Math.max(0, 1 - elapsed / 0.36);
+        for (const p of smokePuffs) {
+          if (smokeRatio <= 0) {
+            p.mesh.visible = false;
+          } else {
+            const grow = 1 - smokeRatio;
+            p.mesh.position.copy(p.start).addScaledVector(p.drift, grow);
+            p.mesh.scale.setScalar(p.base * (0.45 + grow * 1.45));
+          }
+        }
+        smokeDarkMat.opacity = smokeRatio * 0.72;
+        smokePurpleMat.opacity = smokeRatio * 0.56;
+
+        // 2. Rotasi cepat bola Rasengan & pita energi
+        const spinSpeed = elapsed < 0.3 ? 14 : 26;
+        heroOrb.shell.rotation.y += dt * spinSpeed;
+        heroOrb.shell.rotation.x += dt * (spinSpeed * 0.6);
+        for (let i = 0; i < heroOrb.ribbons.length; i++) {
+          const r = heroOrb.ribbons[i];
+          r.rotation.x += dt * (spinSpeed + i * 5.2);
+          r.rotation.y += dt * (spinSpeed * 0.85 - i * 3.4);
+          r.rotation.z += dt * (spinSpeed * 0.6 + i * 2.5);
+        }
+        cloneOrb.shell.rotation.y -= dt * spinSpeed;
+        for (let i = 0; i < cloneOrb.ribbons.length; i++) {
+          const r = cloneOrb.ribbons[i];
+          r.rotation.x -= dt * (spinSpeed + i * 4.5);
+          r.rotation.z += dt * (spinSpeed * 0.75);
+        }
+
+        if (elapsed < 0.3) {
+          // Tahap 1: Pembentukan Rasengan di telapak tangan
+          const fP = elapsed / 0.3;
+          const ease = 1 - Math.pow(1 - fP, 3);
+          const pulse = 1 + Math.sin(elapsed * 44) * 0.08;
+          heroOrb.orb.position.copy(heroHandStart);
+          heroOrb.orb.scale.setScalar((0.2 + ease * 0.88) * scale * pulse);
+          cloneOrb.orb.position.copy(cloneHandStart);
+          cloneOrb.orb.scale.setScalar((0.15 + ease * 0.68) * scale * pulse);
+          flashLight.color.setHex(0xc084fc);
+          flashLight.position.copy(heroHandStart);
+          flashLight.intensity = ease * 14;
+        } else if (elapsed < 0.5) {
+          // Tahap 2: Lompat ringan lalu hujamkan lurus ke tanah
+          const sP = (elapsed - 0.3) / 0.2;
+          if (sP < 0.34) {
+            const upT = sP / 0.34;
+            const upEase = 1 - Math.pow(1 - upT, 2);
+            heroOrb.orb.position.lerpVectors(heroHandStart, heroHandPeak, upEase);
+            cloneOrb.orb.position.lerpVectors(cloneHandStart, cloneHandPeak, upEase);
+          } else {
+            const downT = (sP - 0.34) / 0.66;
+            const slamEase = downT * downT * downT; // akselerasi hantaman keras ke tanah
+            heroOrb.orb.position.lerpVectors(heroHandPeak, orbImpactPos, slamEase);
+            cloneOrb.orb.position.lerpVectors(cloneHandPeak, orbImpactPos, slamEase);
+          }
+          const squeeze = sP > 0.75 ? 1 + (sP - 0.75) * 0.6 : 1;
+          heroOrb.orb.scale.set(1.08 * scale * squeeze, (1.08 * scale) / squeeze, 1.08 * scale * squeeze);
+          cloneOrb.orb.scale.setScalar(0.84 * scale);
+          flashLight.color.setHex(0xfacc15);
+          flashLight.position.copy(heroOrb.orb.position);
+          flashLight.intensity = 16 + sP * 14;
+        } else {
+          // Tahap 3: Ledakan AoE gelombang kejut tepat saat menyentuh tanah
+          if (!impactFired) {
+            impactFired = true;
+            heroOrb.orb.visible = false;
+            cloneOrb.orb.visible = false;
+            domeMesh.visible = true;
+            innerDomeMesh.visible = true;
+            sparkPoints.visible = true;
+            flashLight.position.set(impactX, impactGy + 1.8, impactZ);
+            flashLight.color.setHex(0xf5d0fe);
+            flashLight.intensity = 56;
+
+            // Double expanding shockwave ring (ungu luar + emas dalam)
+            this.spawnShockwaveRing(impactCenter, impactGy, pal.primary, 0.7, blastRadius * 1.08, 0.45);
+            this.spawnShockwaveRing(impactCenter, impactGy, 0xfacc15, 0.45, blastRadius * 0.85, 0.36, true);
+            // Pecahan serpihan energi ungu-emas rendah poligon
+            this.spawnSparkBurst(impactCenter, 12, 13.5, 0xfacc15, 0.4, 0.32, 16);
+          }
+
+          const postT = Math.min(1, (elapsed - 0.5) / 0.48);
+          const easeOut = 1 - Math.pow(1 - postT, 3);
+          const fade = Math.max(0, 1 - postT);
+
+          // Kilatan cahaya ungu-emas meredup cepat
+          const lFade = Math.max(0, 1 - postT / 0.78);
+          flashLight.intensity = 56 * lFade * lFade;
+
+          // Kubah energi transparan melebar hingga radius serangan
+          const dRad = 0.65 + easeOut * (blastRadius * 0.92);
+          domeMesh.scale.set(dRad, dRad * 0.72, dRad);
+          domeMat.opacity = 0.42 * fade * fade;
+
+          const idRad = 0.45 + easeOut * (blastRadius * 0.68);
+          innerDomeMesh.scale.set(idRad, idRad * 0.58, idRad);
+          innerDomeMat.opacity = 0.48 * fade * fade;
+
+          // 36 partikel percikan energi & bayangan menyebar cepat
+          spMat.opacity = Math.max(0, 1 - postT * 1.05);
+          for (let i = 0; i < sparkCount; i++) {
+            spPos[i * 3 + 0] += spVel[i * 3 + 0] * dt;
+            spPos[i * 3 + 1] += spVel[i * 3 + 1] * dt;
+            spPos[i * 3 + 2] += spVel[i * 3 + 2] * dt;
+            spVel[i * 3 + 1] -= 18 * dt;
+            const pGy = impactGy + 0.14;
+            if (spPos[i * 3 + 1] < pGy) {
+              spPos[i * 3 + 1] = pGy;
+              spVel[i * 3 + 1] = Math.abs(spVel[i * 3 + 1]) * 0.25;
+            }
+          }
+          spPosAttr.needsUpdate = true;
+        }
+      },
+    });
   }
 
   private spawnCrossSlash(pos: THREE.Vector3, colA: number, colB: number): void {
@@ -1809,7 +2130,7 @@ export function executeHeroSkillVFX(
   origin: THREE.Vector3,
   yaw: number,
   targets: THREE.Vector3[],
-  opts?: { radMult?: number; scale?: number },
+  opts?: { radMult?: number; scale?: number; clonePos?: THREE.Vector3 },
 ): void {
   manager.executeHeroSkillVFX(hero, origin, yaw, targets, opts);
 }

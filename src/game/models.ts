@@ -3,7 +3,6 @@ import type { BossDefinition, CharacterDefinition, ElementId, WeaponStyle } from
 import { BEAST_SPECIES, clampWeaponTier, type BeastSpeciesDef } from '../data/weapons';
 import {
   createAgniFaceTextures,
-  createAryaFaceTexture,
   createBambooCapingTexture,
   createBatikTexture,
   createBimaFaceTexture,
@@ -15,7 +14,6 @@ import {
   createSandGrainTexture,
   createSoftSandDotTexture,
   createStripedSarungTexture,
-  createTirtaFaceTextures,
 } from './textures';
 
 export interface ArticulatedFighter {
@@ -3007,22 +3005,13 @@ export function createHeroModel(char: CharacterDefinition, weaponTier = 0): Arti
     centerBang.rotation.set(Math.PI - 0.12, 0, 0.08);
     head.add(centerBang);
   } else if (isTirta) {
-    // Sari Tirta — Gaya Suigetsu: mata ungu terang menyala, seringai gigi runcing, rambut perak-biru es berduri, & udheng biru laut-emas
-    const tirtaFace = createTirtaFaceTextures('#d0a17c');
-    const tirtaFaceMat = new THREE.MeshStandardMaterial({
-      map: tirtaFace.map,
-      emissive: 0xffffff,
-      emissiveMap: tirtaFace.emissiveMap,
-      emissiveIntensity: 0.96,
-      roughness: 0.56,
-      metalness: 0.03,
-      polygonOffset: true,
-      polygonOffsetFactor: -1,
-      polygonOffsetUnits: -1,
-    });
-    const facePlate = new THREE.Mesh(new THREE.PlaneGeometry(0.456, 0.448), tirtaFaceMat);
-    facePlate.position.set(0, 0.24, 0.2215);
-    head.add(facePlate);
+    // Sari Tirta — kembalikan wajah asli bergaya blocky dengan mata menyala biru-cyan (char.colorAccent)
+    const eyeMat = new THREE.MeshBasicMaterial({ color: char.colorAccent });
+    const eyeL = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.05, 0.04), eyeMat);
+    eyeL.position.set(-0.1, 0.24, 0.225);
+    const eyeR = eyeL.clone();
+    eyeR.position.x = 0.1;
+    head.add(eyeL, eyeR);
 
     for (const side of [-1, 1] as const) {
       const ear = new THREE.Mesh(new THREE.BoxGeometry(0.044, 0.11, 0.072), skinMat);
@@ -3050,96 +3039,31 @@ export function createHeroModel(char: CharacterDefinition, weaponTier = 0): Arti
     gem.position.set(0, 0.412, 0.285);
     head.add(udhengBand, udhengRimTop, udhengRimBot, knotL, knotR, crest, gem);
 
-    // Rambut berduri putih-perak / biru es pucat (#E2E8F0 / #CBD5E1)
-    const tirtaHairMat = new THREE.MeshStandardMaterial({
-      color: 0xe2e8f0,
-      roughness: 0.58,
-      metalness: 0.16,
-      flatShading: true,
-    });
-    const tirtaHairShadeMat = new THREE.MeshStandardMaterial({
-      color: 0xcbd5e1,
-      roughness: 0.62,
-      metalness: 0.18,
-      flatShading: true,
-    });
-
-    const hairCap = new THREE.Mesh(new THREE.BoxGeometry(0.51, 0.145, 0.48), tirtaHairMat);
-    hairCap.position.set(0, 0.485, -0.024);
-    const hairBack = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.42, 0.13), tirtaHairShadeMat);
-    hairBack.position.set(0, 0.24, -0.225);
-    head.add(hairCap, hairBack);
-
-    const tirtaCrownSpikes: Array<[number, number, number, number, number, number, number, boolean]> = [
-      [0, 0.68, 0.0, -0.18, 0, 0.115, 0.31, false],
-      [-0.14, 0.64, 0.02, -0.14, 0.42, 0.102, 0.29, true],
-      [0.14, 0.64, 0.02, -0.14, -0.42, 0.102, 0.29, false],
-      [-0.25, 0.57, -0.03, -0.12, 0.84, 0.098, 0.28, false],
-      [0.25, 0.57, -0.03, -0.12, -0.84, 0.098, 0.28, true],
-      [0, 0.62, -0.15, -0.58, 0, 0.11, 0.3, true],
-      [-0.18, 0.58, -0.15, -0.48, 0.58, 0.095, 0.28, false],
-      [0.18, 0.58, -0.15, -0.48, -0.58, 0.095, 0.28, true],
-      [-0.08, 0.56, 0.15, 0.48, 0.22, 0.078, 0.21, false],
-      [0.09, 0.56, 0.15, 0.48, -0.24, 0.078, 0.21, true],
-    ];
-    for (const [x, y, z, rx, rz, rad, h, shade] of tirtaCrownSpikes) {
-      const sp = new THREE.Mesh(
-        new THREE.ConeGeometry(rad, h, 4),
-        shade ? tirtaHairShadeMat : tirtaHairMat,
-      );
-      sp.position.set(x, y, z);
-      sp.rotation.set(rx, 0, rz);
-      head.add(sp);
-    }
-
-    // Poni tajam perak-biru es menutupi sedikit dahi & bingkai pipi samping (tanpa menutup mata ungu/smirk)
-    const bangSpecs: Array<[number, number, number, number, number, boolean]> = [
-      [-0.04, 0.298, 0.236, 0.16, 0.16, false],
-      [0.075, 0.305, 0.235, -0.2, 0.14, true],
-      [-0.19, 0.275, 0.226, 0.14, 0.22, true],
-      [0.19, 0.275, 0.226, -0.14, 0.22, false],
-    ];
-    for (const [bx, by, bz, brz, bh, shade] of bangSpecs) {
-      const b = new THREE.Mesh(
-        new THREE.ConeGeometry(0.04, bh, 4),
-        shade ? tirtaHairShadeMat : tirtaHairMat,
-      );
-      b.position.set(bx, by, bz);
-      b.rotation.set(Math.PI - 0.12, 0, brz);
-      head.add(b);
-    }
-
-    // Helai rambut samping & belakang runcing
-    for (const side of [-1, 1] as const) {
-      const cheekLock = new THREE.Mesh(
-        new THREE.ConeGeometry(0.068, 0.32, 4),
-        side === -1 ? tirtaHairMat : tirtaHairShadeMat,
-      );
-      cheekLock.position.set(side * 0.27, 0.16, 0.08);
-      cheekLock.rotation.set(Math.PI - 0.1, 0, -side * 0.2);
-      const flareSide = new THREE.Mesh(new THREE.ConeGeometry(0.084, 0.28, 4), tirtaHairMat);
-      flareSide.position.set(side * 0.31, 0.36, -0.07);
-      flareSide.rotation.set(-0.18, 0, -side * 1.24);
-      const backSpike = new THREE.Mesh(new THREE.ConeGeometry(0.092, 0.28, 4), tirtaHairShadeMat);
-      backSpike.position.set(side * 0.15, 0.12, -0.26);
-      backSpike.rotation.set(Math.PI + 0.25, 0, -side * 0.3);
-      head.add(cheekLock, flareSide, backSpike);
-    }
+    // Kembalikan rambut asli Sari Tirta (ikat_kepala berlapis gelap + hiasan emas & pin atas)
+    const hair = new THREE.Mesh(new THREE.DodecahedronGeometry(0.275, 0), darkMat);
+    hair.position.set(0, 0.49, -0.04);
+    hair.scale.set(1.06, 0.74, 1.12);
+    const tuftL = new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.22, 4), darkMat);
+    tuftL.position.set(-0.22, 0.52, -0.06);
+    tuftL.rotation.z = 0.65;
+    const tuftR = tuftL.clone();
+    tuftR.position.x = 0.22;
+    tuftR.rotation.z = -0.65;
+    const studL = new THREE.Mesh(new THREE.OctahedronGeometry(0.048, 0), goldMat);
+    studL.position.set(-0.26, 0.36, 0.12);
+    const studR = studL.clone();
+    studR.position.x = 0.26;
+    const topPin = new THREE.Mesh(new THREE.ConeGeometry(0.05, 0.18, 4), accentMat);
+    topPin.position.set(0, 0.66, -0.02);
+    head.add(hair, tuftL, tuftR, studL, studR, topPin);
   } else if (isArya) {
-    // Arya Bayu — Gaya Asuma Sarutobi: wajah tegas dewasa berewok tipis, rambut hitam berduri,
-    // ikat kepala hitam-perak beremblem emas Surya Jawa, & topi caping anyaman bambu (#C29B61) berlist hitam
-    const aryaFaceTex = createAryaFaceTexture('#c8956c');
-    const aryaFaceMat = new THREE.MeshStandardMaterial({
-      map: aryaFaceTex,
-      roughness: 0.62,
-      metalness: 0.02,
-      polygonOffset: true,
-      polygonOffsetFactor: -1,
-      polygonOffsetUnits: -1,
-    });
-    const facePlate = new THREE.Mesh(new THREE.PlaneGeometry(0.456, 0.448), aryaFaceMat);
-    facePlate.position.set(0, 0.24, 0.2215);
-    head.add(facePlate);
+    // Arya Bayu — kembalikan wajah asli bergaya blocky dengan mata menyala hijau zamrud (char.colorAccent)
+    const eyeMat = new THREE.MeshBasicMaterial({ color: char.colorAccent });
+    const eyeL = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.05, 0.04), eyeMat);
+    eyeL.position.set(-0.1, 0.24, 0.225);
+    const eyeR = eyeL.clone();
+    eyeR.position.x = 0.1;
+    head.add(eyeL, eyeR);
 
     for (const side of [-1, 1] as const) {
       const ear = new THREE.Mesh(new THREE.BoxGeometry(0.048, 0.12, 0.075), skinMat);

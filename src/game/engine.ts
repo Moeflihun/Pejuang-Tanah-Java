@@ -305,6 +305,7 @@ interface ShadowClone {
   swingKind: AttackMotionKind;
   swingTrailDone: boolean;
   accentColor: number;
+  rasenganPoseTimer?: number;
 }
 
 interface PillarEffect {
@@ -496,6 +497,15 @@ export class PejuangEngine {
   private agniBreathPoseTimer = 0;
   private agniSusanooPoseTimer = 0;
   private agniBreathDot: { ticksLeft: number; timer: number; tickDmg: number; radMult: number } | null = null;
+  private karsaSlamPoseTimer = 0;
+  private karsaRasengan: {
+    elapsed: number;
+    hopped: boolean;
+    impacted: boolean;
+    center: THREE.Vector3;
+    radius: number;
+    dmg: number;
+  } | null = null;
   private playerWeaponFamily: CombatWeaponFamily;
   private playerSwingTimer = 0;
   private playerSwingDuration = 0.26;
@@ -1366,6 +1376,8 @@ export class PejuangEngine {
     this.agniBreathPoseTimer = 0;
     this.agniSusanooPoseTimer = 0;
     this.agniBreathDot = null;
+    this.karsaSlamPoseTimer = 0;
+    this.karsaRasengan = null;
     this.playerSwingTimer = 0;
     this.heroSkillVfx?.clearPending();
     this.playerModel.root.visible = true;
@@ -2302,6 +2314,8 @@ export class PejuangEngine {
       this.agniBreathPoseTimer = 0;
       this.agniSusanooPoseTimer = 0;
       this.agniBreathDot = null;
+      this.karsaSlamPoseTimer = 0;
+      this.karsaRasengan = null;
       this.playerSwingTimer = 0;
       this.heroSkillVfx?.clearPending();
       this.playerModel.root.visible = false;
@@ -2502,7 +2516,7 @@ export class PejuangEngine {
     const power = Math.round((56 + Math.round(this.character.stats.chakra * 0.52)) * dmgMult);
     const unlocked = () => this.enemies.filter((e) => e.postNumber <= this.currentPost);
 
-    if (el !== 'kilat') {
+    if (el !== 'kilat' && el !== 'bayangan') {
       const fxRange = 12 * radMult;
       const fxTargets = unlocked()
         .filter((e) => e.hp > 0 && Math.hypot(e.pos.x - this.pPos.x, e.pos.z - this.pPos.z) <= fxRange)
@@ -2650,7 +2664,29 @@ export class PejuangEngine {
       this.stealthTimer = 2.6;
       this.buffLabel = 'Menghilang';
       this.buffTimer = 2.6;
-      this.spawnShadowClone(this.clones.length, Math.max(1, this.clones.length + 1));
+      const spawnedClone = this.spawnShadowClone(this.clones.length, Math.max(1, this.clones.length + 1));
+      spawnedClone.rasenganPoseTimer = 0.56;
+      const fxTargets = unlocked()
+        .filter((e) => e.hp > 0 && Math.hypot(e.pos.x - this.pPos.x, e.pos.z - this.pPos.z) <= 12 * radMult)
+        .map((e) => e.pos.clone());
+      executeHeroSkillVFX(this.heroSkillVfx, this.character, this.pPos, this.pYaw, fxTargets, {
+        radMult,
+        scale: this.giantScale,
+        clonePos: spawnedClone.pos.clone(),
+      });
+      this.pVel.x *= 0.2;
+      this.pVel.z *= 0.2;
+      this.karsaSlamPoseTimer = 0.56;
+      const impactX = this.pPos.x + Math.sin(this.pYaw) * 1.15 * this.giantScale;
+      const impactZ = this.pPos.z + Math.cos(this.pYaw) * 1.15 * this.giantScale;
+      this.karsaRasengan = {
+        elapsed: 0,
+        hopped: false,
+        impacted: false,
+        center: new THREE.Vector3(impactX, getGroundHeightAt(impactX, impactZ), impactZ),
+        radius: 9.2 * radMult,
+        dmg: power + Math.round(16 * dmgMult),
+      };
     } else if (el === 'raksasa') {
       this.giantScale = 1.62;
       this.buffLabel = 'Amukan Raksasa';
@@ -2919,8 +2955,8 @@ export class PejuangEngine {
     }
   }
 
-  private spawnShadowClone(spreadIndex = 0, spreadTotal = 1): void {
-    this.spawnShadowCloneFor(this.character, this.pPos, this.pYaw, false, spreadIndex, spreadTotal);
+  private spawnShadowClone(spreadIndex = 0, spreadTotal = 1): ShadowClone {
+    return this.spawnShadowCloneFor(this.character, this.pPos, this.pYaw, false, spreadIndex, spreadTotal);
   }
 
   private spawnShadowCloneFor(
@@ -2930,7 +2966,7 @@ export class PejuangEngine {
     isPartner: boolean,
     spreadIndex = 0,
     spreadTotal = 1,
-  ): void {
+  ): ShadowClone {
     const model = createHeroModel(charDef);
     model.root.traverse((obj) => {
       if (obj instanceof THREE.Mesh && obj.material instanceof THREE.MeshStandardMaterial) {
@@ -2974,6 +3010,7 @@ export class PejuangEngine {
       accentColor: charDef.colorAccent,
     };
     list.push(clone);
+    return clone;
   }
 
   private findDistinctUnlockedEnemyForClone(
@@ -3047,6 +3084,34 @@ export class PejuangEngine {
 
     // Pass 3: move, gently separate clones, and attack
     for (const c of clones) {
+      if (c.rasenganPoseTimer && c.rasenganPoseTimer > 0) {
+        c.rasenganPoseTimer = Math.max(0, c.rasenganPoseTimer - dt);
+        c.pos.y = getGroundHeightAt(c.pos.x, c.pos.z);
+        c.model.root.position.copy(c.pos);
+        c.model.root.rotation.y = c.yaw;
+        const forming = c.rasenganPoseTimer > 0.24;
+        if (forming) {
+          c.model.legL.rotation.x = -0.24;
+          c.model.legR.rotation.x = 0.22;
+          c.model.armR.rotation.set(-1.35, -0.22, -0.18);
+          c.model.armL.rotation.set(-1.05, 0.45, 0.22);
+          if (c.model.upperBody) c.model.upperBody.rotation.set(0.16, -0.15, 0);
+          c.model.head.rotation.set(0.08, 0, 0);
+          c.model.body.position.y = 0.88;
+        } else {
+          const sp = 1 - c.rasenganPoseTimer / 0.24;
+          c.model.legL.rotation.x = -0.45 * sp;
+          c.model.legR.rotation.x = 0.42 * sp;
+          c.model.armR.rotation.set(-0.35 + sp * 0.48, -0.1, -0.15);
+          c.model.armL.rotation.set(0.65 * sp, 0, 0.35);
+          if (c.model.upperBody) c.model.upperBody.rotation.set(0.42 * sp, 0, 0);
+          c.model.head.rotation.set(0.24 * sp, 0, 0);
+          c.model.body.position.y = 0.95 - 0.16 * sp;
+        }
+        c.model.sash.rotation.x = 0.56 + Math.sin(this.clockTime * 18) * 0.18;
+        continue;
+      }
+
       c.attackTimer -= dt;
       const target = activeTargets.get(c) ?? null;
       let moving = false;
@@ -3130,6 +3195,28 @@ export class PejuangEngine {
     const targets = this.enemies
       .filter((e) => e.postNumber <= this.currentPost && Math.hypot(e.pos.x - origin.x, e.pos.z - origin.z) <= 12 * radMult)
       .map((e) => e.pos.clone());
+
+    if (el === 'bayangan') {
+      this.partnerStealthTimer = 2.6;
+      this.partnerBuffTimer = 2.6;
+      this.partnerBuffColor = 0x7c3aed;
+      const spawned = this.spawnShadowCloneFor(
+        charDef,
+        origin,
+        this.partnerYaw,
+        true,
+        this.partnerClones.length,
+        Math.max(1, this.partnerClones.length + 1),
+      );
+      spawned.rasenganPoseTimer = 0.56;
+      executeHeroSkillVFX(this.heroSkillVfx, charDef, origin, this.partnerYaw, targets, {
+        radMult,
+        scale: this.partnerGiantScale,
+        clonePos: spawned.pos.clone(),
+      });
+      return;
+    }
+
     executeHeroSkillVFX(this.heroSkillVfx, charDef, origin, this.partnerYaw, targets, {
       radMult,
       scale: this.partnerGiantScale,
@@ -3139,11 +3226,6 @@ export class PejuangEngine {
       this.partnerShieldTimer = 6.5;
       this.partnerBuffTimer = 6.5;
       this.partnerBuffColor = 0xd4a243;
-    } else if (el === 'bayangan') {
-      this.partnerStealthTimer = 2.6;
-      this.partnerBuffTimer = 2.6;
-      this.partnerBuffColor = 0x7c3aed;
-      this.spawnShadowCloneFor(charDef, origin, this.partnerYaw, true, this.partnerClones.length, Math.max(1, this.partnerClones.length + 1));
     } else if (el === 'raksasa') {
       this.partnerGiantScale = 1.62;
       this.partnerBuffTimer = 7.0;
@@ -3771,6 +3853,32 @@ export class PejuangEngine {
         }
       }
     }
+    if (this.karsaSlamPoseTimer > 0) {
+      this.karsaSlamPoseTimer = Math.max(0, this.karsaSlamPoseTimer - dt);
+    }
+    if (this.karsaRasengan) {
+      this.karsaRasengan.elapsed += dt;
+      if (!this.karsaRasengan.hopped && this.karsaRasengan.elapsed >= 0.28) {
+        this.karsaRasengan.hopped = true;
+        this.pVel.y = Math.max(this.pVel.y, 4.9);
+      }
+      if (!this.karsaRasengan.impacted && this.karsaRasengan.elapsed >= 0.4 && this.pVel.y > -2) {
+        this.pVel.y = Math.min(this.pVel.y, -9.5);
+      }
+      if (!this.karsaRasengan.impacted && this.karsaRasengan.elapsed >= 0.5) {
+        this.karsaRasengan.impacted = true;
+        const { center, radius, dmg } = this.karsaRasengan;
+        for (const e of this.enemies) {
+          if (e.hp <= 0 || e.postNumber > this.currentPost) continue;
+          if (Math.hypot(e.pos.x - center.x, e.pos.z - center.z) <= radius) {
+            this.damageEnemy(e, dmg, 16, center, true);
+          }
+        }
+        this.shakeAmp = Math.max(this.shakeAmp, 0.78);
+        sfx.hit(true);
+        this.karsaRasengan = null;
+      }
+    }
     if (this.kilatChain) {
       this.kilatChain.hopTimer -= dt;
       if (this.kilatChain.hopTimer <= 0) {
@@ -3918,6 +4026,37 @@ export class PejuangEngine {
       this.playerModel.head.rotation.set(-0.22 * k + breathTremor * 0.5, 0, 0);
       this.playerModel.sash.rotation.x = 0.48 * k + Math.sin(this.clockTime * 16) * 0.16;
       this.playerModel.body.position.y = 0.95 - 0.08 * k;
+    } else if (this.karsaSlamPoseTimer > 0) {
+      const forming = this.karsaSlamPoseTimer > 0.26;
+      const tremor = Math.sin(this.clockTime * 42) * 0.03;
+      if (forming) {
+        const fp = 1 - Math.max(0, (this.karsaSlamPoseTimer - 0.26) / 0.3);
+        this.playerModel.legL.rotation.x = -0.26 * fp;
+        this.playerModel.legR.rotation.x = 0.22 * fp;
+        this.playerModel.armR.rotation.set(-1.38 * fp + tremor, -0.24 * fp, -0.18 * fp);
+        this.playerModel.armL.rotation.set(-1.08 * fp - tremor, 0.48 * fp, 0.24 * fp);
+        this.playerModel.weaponPivot.rotation.set(0.32 * fp, 0, -0.18 * fp);
+        if (this.playerModel.upperBody) {
+          this.playerModel.upperBody.rotation.set(0.16 * fp, -0.16 * fp, 0);
+        }
+        this.playerModel.head.rotation.set(0.08 * fp, 0.08 * fp, 0);
+        this.playerModel.sash.rotation.x = 0.52 * fp + Math.sin(this.clockTime * 18) * 0.16;
+        this.playerModel.body.position.y = 0.95 - 0.08 * fp;
+      } else {
+        const sp = 1 - this.karsaSlamPoseTimer / 0.26;
+        const snap = sp < 0.7 ? sp / 0.7 : 1;
+        this.playerModel.legL.rotation.x = -0.52 * snap;
+        this.playerModel.legR.rotation.x = 0.46 * snap;
+        this.playerModel.armR.rotation.set(-0.32 + snap * 0.52, -0.12, -0.14);
+        this.playerModel.armL.rotation.set(0.72 * snap, 0, 0.38);
+        this.playerModel.weaponPivot.rotation.set(0.45 * snap, 0, 0);
+        if (this.playerModel.upperBody) {
+          this.playerModel.upperBody.rotation.set(0.46 * snap, 0, 0);
+        }
+        this.playerModel.head.rotation.set(0.28 * snap, 0, 0);
+        this.playerModel.sash.rotation.x = 0.76 * snap + Math.sin(this.clockTime * 22) * 0.18;
+        this.playerModel.body.position.y = 0.95 - 0.2 * snap;
+      }
     } else if (this.playerSwingTimer > 0) {
       this.playerSwingTimer = Math.max(0, this.playerSwingTimer - dt);
       const swingProg = 1 - this.playerSwingTimer / Math.max(0.001, this.playerSwingDuration);
