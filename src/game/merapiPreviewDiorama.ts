@@ -274,8 +274,8 @@ export function createMerapiPreviewDiorama(): MerapiDioramaHandle {
   const craterMat = new THREE.MeshStandardMaterial({
     color: 0xff7a1a,
     emissive: 0xff5a0d,
-    emissiveIntensity: 1.9,
-    roughness: 0.3,
+    emissiveIntensity: 1.2,
+    roughness: 0.35,
     metalness: 0.1,
     fog: false,
   });
@@ -304,8 +304,8 @@ export function createMerapiPreviewDiorama(): MerapiDioramaHandle {
     emissive: 0xff5e12,
     emissiveMap: lavaTex,
     map: lavaTex,
-    emissiveIntensity: 1.85,
-    roughness: 0.25,
+    emissiveIntensity: 1.15,
+    roughness: 0.32,
     metalness: 0.05,
     fog: false,
   });
@@ -426,8 +426,8 @@ export function createMerapiPreviewDiorama(): MerapiDioramaHandle {
     emissive: 0xff520a,
     emissiveMap: lavaTex,
     map: lavaTex,
-    emissiveIntensity: 1.75,
-    roughness: 0.26,
+    emissiveIntensity: 1.12,
+    roughness: 0.32,
     metalness: 0.04,
     side: THREE.DoubleSide,
   });
@@ -545,11 +545,11 @@ export function createMerapiPreviewDiorama(): MerapiDioramaHandle {
   // -------------------------------------------------------------------------
   // 5) Pencahayaan Dramatis Pantulan Lahar (bawah-belakang + bounce bawah)
   // -------------------------------------------------------------------------
-  const lavaBackPoint = new THREE.PointLight(0xff6b1a, 4.4, 10, 1.5);
+  const lavaBackPoint = new THREE.PointLight(0xff6b1a, 1.85, 10, 1.6);
   lavaBackPoint.position.set(0, 0.45, -1.75);
   group.add(lavaBackPoint);
 
-  const lavaUpBounce = new THREE.DirectionalLight(0xff7b24, 1.05);
+  const lavaUpBounce = new THREE.DirectionalLight(0xff7b24, 0.52);
   lavaUpBounce.position.set(-1.4, -1.5, 2.2);
   lavaUpBounce.castShadow = false;
   group.add(lavaUpBounce);
@@ -563,11 +563,11 @@ export function createMerapiPreviewDiorama(): MerapiDioramaHandle {
     // Aliran tekstur lahar menuruni lereng & bergejolak di pedestal
     lavaTex.offset.y -= dt * (0.28 + b * 0.22);
     const pulse = Math.sin(elapsed * 2.8) * 0.5 + 0.5;
-    craterMat.emissiveIntensity = 1.65 + pulse * 0.72 + b * 0.35;
-    lavaStreamMat.emissiveIntensity = 1.55 + Math.sin(elapsed * 3.1 + 0.6) * 0.38 + b * 0.25;
-    pedLavaMat.emissiveIntensity = 1.45 + Math.sin(elapsed * 3.6) * 0.42 + b * 0.65;
-    craterGlowMat.opacity = 0.36 + Math.sin(elapsed * 2.2) * 0.1 + b * 0.12;
-    crackMat.opacity = 0.78 + Math.sin(elapsed * 3.8) * 0.16 + b * 0.12;
+    craterMat.emissiveIntensity = 1.05 + pulse * 0.35 + b * 0.25;
+    lavaStreamMat.emissiveIntensity = 1.0 + Math.sin(elapsed * 3.1 + 0.6) * 0.22 + b * 0.2;
+    pedLavaMat.emissiveIntensity = 0.96 + Math.sin(elapsed * 3.6) * 0.24 + b * 0.38;
+    craterGlowMat.opacity = 0.24 + Math.sin(elapsed * 2.2) * 0.06 + b * 0.08;
+    crackMat.opacity = 0.58 + Math.sin(elapsed * 3.8) * 0.1 + b * 0.1;
 
     // Ombak halus cincin lahar & kolam lava pedestal
     lavaRimRing.position.y = -0.21 + Math.sin(elapsed * 2.5) * 0.025;
@@ -576,8 +576,8 @@ export function createMerapiPreviewDiorama(): MerapiDioramaHandle {
     lavaBasePool.position.y = -0.44 + Math.sin(elapsed * 2.7 + 1.0) * 0.02;
 
     // Intensitas sorotan cahaya lahar di badan Raden Agni
-    lavaBackPoint.intensity = 4.1 + Math.sin(elapsed * 4.4) * 0.55 + b * 2.0;
-    lavaUpBounce.intensity = 0.95 + Math.sin(elapsed * 3.7 + 0.8) * 0.2 + b * 0.45;
+    lavaBackPoint.intensity = 1.75 + Math.sin(elapsed * 4.4) * 0.28 + b * 0.9;
+    lavaUpBounce.intensity = 0.48 + Math.sin(elapsed * 3.7 + 0.8) * 0.1 + b * 0.25;
 
     // Semburan abu/bara berkala dari kawah Merapi
     const burst = 0.85 + Math.pow(Math.max(0, Math.sin(elapsed * 0.9)), 4) * 1.15;

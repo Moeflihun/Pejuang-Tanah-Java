@@ -70,7 +70,18 @@ import {
   type AttackMotionKind,
   type CombatWeaponFamily,
 } from './combatAttackAnim';
-import { createSkyDomeTexture } from './textures';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { GpuParticleSystem } from './gpuParticles';
+import { getWaterNormalTexture } from './pbrTextures';
+import {
+  createAnimatedWaterPillarMaterial,
+  createRadialMotionBlurShader,
+  qualityToLevel,
+} from './shaders';
 import {
   createBeastModel,
   createBossModel,
@@ -383,13 +394,25 @@ export class PejuangEngine {
   private isSoftwareGl: boolean;
   private env: BuiltEnvironment | null = null;
   private weather: WeatherSystem | null = null;
+  private gpuParticles: GpuParticleSystem | null = null;
+  private composer: EffectComposer | null = null;
+  private bloomPass: UnrealBloomPass | null = null;
+  private motionBlurPass: ShaderPass | null = null;
+  private waterNormalTex: THREE.CanvasTexture | null = null;
+  private motionBlurStrength = 0;
+  private chromaticBurst = 0;
+  private bossStormFactor = 0;
+  private bossDefeatGlow = 0;
   private currentWeatherPost = 1;
   private _fogColTarget = new THREE.Color();
+  private _skyTopTarget = new THREE.Color();
+  private _skyHorizonTarget = new THREE.Color();
   private _sunColTarget = new THREE.Color();
   private _hemiSkyTarget = new THREE.Color();
   private _hemiGndTarget = new THREE.Color();
   private _rimColTarget = new THREE.Color();
   private _ambientColTarget = new THREE.Color();
+  private _windOffsetVec = new THREE.Vector2();
   private maxAniso = 1;
 
   private frameId = 0;
@@ -644,10 +667,11 @@ export class PejuangEngine {
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.1;
+    this.renderer.toneMappingExposure = 0.88;
     this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, dprCap));
-    // Nonaktifkan shadow map real-time yang berat untuk menjaga FPS stabil
-    this.renderer.shadowMap.enabled = false;
+    // Calibrated PCFSoftShadowMap on Seimbang & Tinggi GPU (safely disabled on Hemat & software WebGL)
+    this.renderer.shadowMap.enabled = !isHemat && !this.isSoftwareGl;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.maxAniso = isHemat ? 1 : Math.min(4, this.renderer.capabilities.getMaxAnisotropy());
 
     const w = container.clientWidth || window.innerWidth;
@@ -664,14 +688,50 @@ export class PejuangEngine {
 
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    this.scene.environmentIntensity = 0.32;
     pmrem.dispose();
 
     configureActiveTerrain(mission.pathId, this.missionHero.order);
-    this.env = buildArenaEnvironment(this.scene, mission.biome, this.maxAniso, this.isSoftwareGl);
+    this.env = buildArenaEnvironment(
+      this.scene,
+      mission.biome,
+      this.maxAniso,
+      this.isSoftwareGl,
+      this.graphicsQuality,
+    );
     this.weather = new WeatherSystem(this.scene, this.isSoftwareGl);
+    this.weather.setQuality(this.graphicsQuality);
+    this.gpuParticles = new GpuParticleSystem(this.graphicsQuality);
+    this.scene.add(this.gpuParticles.points);
     this.kilatVfx = new KilatVfxManager(this.scene);
     this.heroSkillVfx = new HeroSkillVfxManager(this.scene);
     this.slashTrails = new SlashTrailManager(this.scene);
+
+    // Selective HDR-style UnrealBloomPass + lightweight directional radial motion blur (skipped on Hemat & software WebGL)
+    this.waterNormalTex = getWaterNormalTexture();
+    if (!this.isSoftwareGl) {
+      const composer = new EffectComposer(this.renderer);
+      composer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+      composer.setSize(w, h);
+      composer.addPass(new RenderPass(this.scene, this.camera));
+      const bloomPass = new UnrealBloomPass(
+        new THREE.Vector2(w, h),
+        this.graphicsQuality === 'tinggi' ? 0.16 : 0.11,
+        0.3,
+        1.22,
+      );
+      bloomPass.enabled = this.graphicsQuality !== 'hemat';
+      composer.addPass(bloomPass);
+      const blurPass = new ShaderPass(createRadialMotionBlurShader());
+      blurPass.uniforms.uTaps.value = this.graphicsQuality === 'tinggi' ? 10 : 6;
+      blurPass.enabled = this.graphicsQuality !== 'hemat';
+      composer.addPass(blurPass);
+      composer.addPass(new OutputPass());
+      this.composer = composer;
+      this.bloomPass = bloomPass;
+      this.motionBlurPass = blurPass;
+    }
+
     this.playerWeaponFamily = getHeroWeaponFamily(character.weaponStyle);
     this.currentWeatherPost = 1;
 
@@ -683,7 +743,7 @@ export class PejuangEngine {
     this.pChakra = 90;
 
     this.playerModel = createHeroModel(character, this.weaponTier);
-    disableShadowsOnObject(this.playerModel.root);
+    this.applyFighterShadows(this.playerModel, !isHemat && !this.isSoftwareGl);
     this.playerModel.root.position.copy(this.pPos);
     this.playerModel.root.rotation.y = this.pYaw;
     this.scene.add(this.playerModel.root);
@@ -915,7 +975,7 @@ export class PejuangEngine {
       this.spawnParticles(pos, 0xc9bfa9, 5, 4, 0.85, 2);
     }
 
-    disableShadowsOnObject(entity.model.root);
+    this.applyFighterShadows(entity.model, !this.isSoftwareGl && this.graphicsQuality !== 'hemat');
     this.attachExternalModelToFighter(
       'prajurit_penjaga',
       entity.model,
@@ -1061,7 +1121,7 @@ export class PejuangEngine {
         this.damageEnemy(bossEntity, debt.dmg, debt.heavy ? 12 : 6, this.partnerPos, debt.heavy, { fromRemote: true });
       }
 
-      disableShadowsOnObject(bossEntity.model.root);
+      this.applyFighterShadows(bossEntity.model, !this.isSoftwareGl && this.graphicsQuality !== 'hemat');
       this.attachExternalModelToFighter(
         'monster_legenda',
         bossEntity.model,
@@ -1180,7 +1240,7 @@ export class PejuangEngine {
         this.damageEnemy(beast, debt.dmg, debt.heavy ? 10 : 5, this.partnerPos, debt.heavy, { fromRemote: true });
       }
 
-      disableShadowsOnObject(beast.model.root);
+      this.applyFighterShadows(beast.model, !this.isSoftwareGl && this.graphicsQuality !== 'hemat');
       this.attachExternalModelToFighter(
         'monster_legenda',
         beast.model,
@@ -1525,15 +1585,57 @@ export class PejuangEngine {
     this.setCameraZoom(this.userZoom + delta);
   }
 
+  private applyFighterShadows(fighter: ArticulatedFighter, enabled: boolean): void {
+    disableShadowsOnObject(fighter.root);
+    if (!enabled) return;
+    fighter.root.traverse((obj) => {
+      if (!(obj as THREE.Mesh).isMesh) return;
+      const mesh = obj as THREE.Mesh;
+      if (mesh === fighter.shadowPlane || mesh === fighter.auraRing || mesh === fighter.shieldDome) {
+        return;
+      }
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+    });
+  }
+
   setGraphicsQuality(quality: GraphicsQuality): void {
     this.graphicsQuality = quality;
     const isHemat = quality === 'hemat';
-    // Batasi pixel ratio maksimal 1.5 demi performa stabil di HP & laptop RAM 6 GB
+    const shadowsEnabled = !isHemat && !this.isSoftwareGl;
     const dprCap = isHemat ? 1 : 1.5;
-    this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, dprCap));
-    this.renderer.shadowMap.enabled = false;
+    const nextDpr = this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, dprCap);
+    this.renderer.setPixelRatio(nextDpr);
+    this.renderer.shadowMap.enabled = shadowsEnabled;
     if (this.env) {
-      this.env.keyLight.castShadow = false;
+      this.env.setQuality(quality);
+    }
+    this.weather?.setQuality(quality);
+    this.gpuParticles?.setQuality(quality);
+    if (this.composer) {
+      this.composer.setPixelRatio(nextDpr);
+    }
+    if (this.bloomPass) {
+      this.bloomPass.enabled = shadowsEnabled;
+      this.bloomPass.strength = quality === 'tinggi' ? 0.16 : 0.11;
+    }
+    if (this.motionBlurPass) {
+      this.motionBlurPass.enabled = shadowsEnabled;
+      this.motionBlurPass.uniforms.uTaps.value = quality === 'tinggi' ? 10 : 6;
+    }
+    const qLevel = qualityToLevel(quality);
+    this.applyFighterShadows(this.playerModel, shadowsEnabled);
+    const pShieldMat = this.playerModel.shieldDome.material;
+    if (pShieldMat instanceof THREE.ShaderMaterial) pShieldMat.uniforms.uQuality.value = qLevel;
+    if (this.partnerModel) {
+      this.applyFighterShadows(this.partnerModel, shadowsEnabled);
+      const ptShieldMat = this.partnerModel.shieldDome.material;
+      if (ptShieldMat instanceof THREE.ShaderMaterial) ptShieldMat.uniforms.uQuality.value = qLevel;
+    }
+    for (const e of this.enemies) {
+      this.applyFighterShadows(e.model, shadowsEnabled);
+      const dm = e.model.shieldDome.material;
+      if (dm instanceof THREE.ShaderMaterial) dm.uniforms.uQuality.value = qLevel;
     }
     this.handleResize();
     this.callbacks.onPrefsChange?.({ graphicsQuality: quality });
@@ -1635,7 +1737,7 @@ export class PejuangEngine {
     if (isFirst) {
       this.removePartnerModel();
       this.partnerModel = createHeroModel(charDef, this.partnerWeaponTier);
-      disableShadowsOnObject(this.partnerModel.root);
+      this.applyFighterShadows(this.partnerModel, !this.isSoftwareGl && this.graphicsQuality !== 'hemat');
       this.partnerCharId = state.charId;
       this.partnerWeaponFamily = getHeroWeaponFamily(charDef.weaponStyle);
       this.partnerComboIdx = 0;
@@ -1844,7 +1946,11 @@ export class PejuangEngine {
     const h = this.container.clientHeight || (vv ? vv.height : window.innerHeight);
     this.camera.aspect = w / Math.max(1, h);
     this.camera.updateProjectionMatrix();
-    this.renderer.setSize(Math.round(w), Math.round(h));
+    const rw = Math.round(w);
+    const rh = Math.round(h);
+    this.renderer.setSize(rw, rh);
+    this.composer?.setSize(rw, rh);
+    this.bloomPass?.resolution.set(rw, rh);
   };
 
   private handleBlur = (): void => {
@@ -1907,6 +2013,12 @@ export class PejuangEngine {
   }
 
   private spawnParticles(pos: THREE.Vector3, colorHex: number, count: number, speed = 7, scale = 0.9, gravity = 12): void {
+    if (this.gpuParticles) {
+      _v3.set(pos.x, pos.y + 0.85, pos.z);
+      const isElectric = this.character.element === 'kilat' && colorHex === this.character.colorAccent;
+      this.gpuParticles.burst(_v3, colorHex, count, speed, scale, gravity, isElectric ? 1 : 0);
+      return;
+    }
     const cap = this.isSoftwareGl ? Math.min(count, 6) : count;
     for (let i = 0; i < cap; i++) {
       if (this.particles.length > 95) {
@@ -1950,17 +2062,29 @@ export class PejuangEngine {
 
   private spawnPillar(x: number, z: number, colorHex: number, height = 4.4, duration = 1.1): void {
     const gy = getGroundHeightAt(x, z);
-    const mat = new THREE.MeshStandardMaterial({
-      color: colorHex,
-      emissive: colorHex,
-      emissiveIntensity: 0.35,
-      roughness: 0.7,
-    });
+    const col = new THREE.Color(colorHex);
+    const isWaterPillar = col.b > col.r * 1.15 && col.b > 0.35;
+    const mat =
+      isWaterPillar && this.waterNormalTex
+        ? createAnimatedWaterPillarMaterial(
+            colorHex,
+            0x0b3a5c,
+            this.waterNormalTex,
+            this.graphicsQuality,
+          )
+        : new THREE.MeshStandardMaterial({
+            color: colorHex,
+            emissive: colorHex,
+            emissiveIntensity: 0.88,
+            roughness: 0.38,
+            metalness: 0.22,
+          });
     const mesh = new THREE.Mesh(this.pillarGeo, mat);
     mesh.position.set(x, gy - height * 0.5, z);
     mesh.scale.set(1, height / 4.4, 1);
     this.scene.add(mesh);
     this.pillars.push({ mesh, life: duration, maxLife: duration, targetY: gy + height * 0.42 });
+    this.env?.triggerWaterRipple(x, z, 1.15);
   }
 
   private findNearestUnlockedEnemy(maxRange = 28): EnemyEntity | null {
@@ -2019,8 +2143,15 @@ export class PejuangEngine {
         e.stateTimer = 2.1;
         this.hitstop = Math.max(this.hitstop, fromRemote ? 0.04 : 0.09);
         this.shakeAmp = Math.max(this.shakeAmp, fromRemote ? 0.42 : 0.72);
+        this.chromaticBurst = Math.max(this.chromaticBurst, 0.85);
+        this.env?.triggerWaterRipple(e.pos.x, e.pos.z, 1.35);
         this.spawnRing(e.pos, 0x5ce1ff, 0.9, 6.2, 0.55);
-        this.spawnParticles(e.pos, 0x5ce1ff, 20, 12, 1.3);
+        if (this.gpuParticles) {
+          _v3.set(e.pos.x, e.pos.y + 1.3, e.pos.z);
+          this.gpuParticles.burstShieldShatter(_v3, e.buffColor ?? 0x5ce1ff, 38, 1.3);
+        } else {
+          this.spawnParticles(e.pos, 0x5ce1ff, 20, 12, 1.3);
+        }
         this.showBanner('Perisai Hancur!', '', 1.2);
       }
     } else {
@@ -2182,6 +2313,9 @@ export class PejuangEngine {
         ).length;
       this.hitstop = Math.max(this.hitstop, fromRemote ? 0.04 : 0.085);
       this.shakeAmp = Math.max(this.shakeAmp, fromRemote ? 0.4 : 0.72);
+      this.bossDefeatGlow = 1.0;
+      this.chromaticBurst = Math.max(this.chromaticBurst, 0.95);
+      this.env?.triggerWaterRipple(e.pos.x, e.pos.z, 1.5);
       if (remainingGuards > 0) {
         const { dmgMult, hpMult } = this.getPostEnrageMultipliers(e.postNumber);
         const atkPct = Math.round((dmgMult - 1) * 100);
@@ -3362,10 +3496,16 @@ export class PejuangEngine {
     this.shakeAmp = Math.max(this.shakeAmp, el === 'tanah' ? 0.92 : el === 'api' ? 0.72 : 0.56);
 
     const origin = boss.pos;
+    this.chromaticBurst = Math.max(this.chromaticBurst, 0.65);
+    this.env?.triggerWaterRipple(origin.x, origin.z, 1.4);
     if (el === 'air') {
       this.spawnRing(origin, cfg.colorGlow, 0.8, cfg.ultRadius, 0.78);
       this.spawnRing(origin, cfg.colorAccent, 0.5, cfg.ultRadius * 0.68, 0.56);
-      this.spawnParticles(origin, cfg.colorGlow, 24, 13, 1.25, 8);
+      if (this.gpuParticles) {
+        this.gpuParticles.burstWaterSplash(origin, 42, 1.3);
+      } else {
+        this.spawnParticles(origin, cfg.colorGlow, 24, 13, 1.25, 8);
+      }
       for (let i = 0; i < 6; i++) {
         const a = (i / 6) * Math.PI * 2 + this.clockTime * 0.4;
         this.spawnPillar(origin.x + Math.cos(a) * 5.2, origin.z + Math.sin(a) * 5.2, cfg.colorGlow, 6.0, 0.95);
@@ -3539,7 +3679,35 @@ export class PejuangEngine {
 
     this.updateCamera(dt);
     this.animateEnvironment(dt);
-    this.renderer.render(this.scene, this.camera);
+    this.gpuParticles?.update(this.clockTime);
+
+    // Drive lightweight radial motion blur from dash, rush, high combos (4x–29x+), shockwaves & ultimates
+    if (this.motionBlurPass && this.motionBlurPass.enabled) {
+      const speedBoost =
+        this.dashTimer > 0
+          ? 0.95
+          : this.rushActiveTimer > 0
+            ? 0.82
+            : this.combo >= 4
+              ? Math.min(0.45, (this.combo - 3) * 0.025)
+              : 0;
+      const shockBoost = Math.min(0.65, this.shakeAmp * 0.85);
+      const targetBlur = Math.min(1.0, Math.max(speedBoost, shockBoost));
+      this.motionBlurStrength = THREE.MathUtils.damp(this.motionBlurStrength, targetBlur, 12, dt);
+      this.chromaticBurst = Math.max(0, this.chromaticBurst - dt * 2.4);
+      this.motionBlurPass.uniforms.uStrength.value =
+        this.graphicsQuality === 'tinggi'
+          ? this.motionBlurStrength
+          : this.motionBlurStrength * 0.55;
+      this.motionBlurPass.uniforms.uChromatic.value =
+        this.graphicsQuality === 'tinggi' ? this.chromaticBurst : this.chromaticBurst * 0.4;
+    }
+
+    if (this.composer && this.graphicsQuality !== 'hemat' && !this.isSoftwareGl) {
+      this.composer.render();
+    } else {
+      this.renderer.render(this.scene, this.camera);
+    }
 
     this.hudTimer += dt;
     if (this.hudTimer >= 0.066) {
@@ -3556,12 +3724,45 @@ export class PejuangEngine {
     const playerZonePost = getPostNumberAtZ(this.pPos.z);
     const zone = getZoneInfoForPost(playerZonePost);
 
-    // Swap sky gradient texture cleanly whenever player crosses into a new scenic zone
+    // Smoothly blend atmospheric scattering & volumetric cloud sky dome uniforms
     if (playerZonePost !== this.currentWeatherPost) {
       this.currentWeatherPost = playerZonePost;
-      this.env.skyMat.map = createSkyDomeTexture(zone.skyTop, zone.skyHorizon);
-      this.env.skyMat.needsUpdate = true;
     }
+    this.env.sharedShaderTime.value = t;
+    this._windOffsetVec.x += zone.windDirX * (0.28 + zone.windStrength * 0.16) * dt;
+    this._windOffsetVec.y += zone.windDirZ * (0.22 + zone.windStrength * 0.14) * dt;
+    this._skyTopTarget.setHex(zone.skyTop);
+    this._skyHorizonTarget.setHex(zone.skyHorizon);
+    this._fogColTarget.setHex(zone.fogColor);
+    this._sunColTarget.setHex(zone.sunColor);
+
+    const activeBoss = this.enemies.find(
+      (e) => e.postNumber === this.currentPost && (e.kind === 'boss' || e.kind === 'mini_boss'),
+    );
+    const stormTarget = activeBoss
+      ? activeBoss.hp / Math.max(1, activeBoss.maxHp) < 0.5 || activeBoss.state === 'windup'
+        ? 0.85
+        : 0.35
+      : zone.weatherKind === 'hujan_deras'
+        ? 0.65
+        : 0;
+    this.bossStormFactor = THREE.MathUtils.damp(this.bossStormFactor, stormTarget, 1.4, dt);
+    this.bossDefeatGlow = Math.max(0, this.bossDefeatGlow - dt * 0.22);
+
+    const skyU = this.env.skyMat.uniforms;
+    (skyU.uTime as THREE.IUniform<number>).value = t;
+    (skyU.uSkyTop.value as THREE.Color).lerp(this._skyTopTarget, Math.min(1, dt * 1.8));
+    (skyU.uSkyHorizon.value as THREE.Color).lerp(this._skyHorizonTarget, Math.min(1, dt * 1.8));
+    (skyU.uSunColor.value as THREE.Color).lerp(this._sunColTarget, Math.min(1, dt * 1.8));
+    (skyU.uFogColor.value as THREE.Color).lerp(this._fogColTarget, Math.min(1, dt * 1.8));
+    (skyU.uWindOffset.value as THREE.Vector2).copy(this._windOffsetVec);
+    this.env.foliageWind.uWindStrength.value = THREE.MathUtils.damp(
+      this.env.foliageWind.uWindStrength.value,
+      zone.windStrength,
+      2.2,
+      dt,
+    );
+    this.env.foliageWind.uWindDir.value.set(zone.windDirX, zone.windDirZ);
 
     // Update dynamic weather particles (rain, wind gusts, sandstorm, falling leaves, heat motes)
     const gy = getGroundHeightAt(this.pPos.x, this.pPos.z);
@@ -3569,7 +3770,6 @@ export class PejuangEngine {
 
     // Smoothly transition lighting & atmospheric fog to match the active zone weather
     const flash = this.weather ? this.weather.lightningFlash : 0;
-    this._fogColTarget.setHex(zone.fogColor);
     if (flash > 0.05) this._fogColTarget.lerp(new THREE.Color(0xdceeff), flash * 0.65);
     if (this.scene.background instanceof THREE.Color) {
       this.scene.background.lerp(this._fogColTarget, Math.min(1, dt * 2.2));
@@ -3583,13 +3783,14 @@ export class PejuangEngine {
       this.kilatVfx ? this.kilatVfx.skyDarkenFactor : 0,
       this.heroSkillVfx ? this.heroSkillVfx.skyDarkenFactor : 0,
     );
+    this.env.setSkyMood(this.bossStormFactor, this.bossDefeatGlow, skyDim);
     const dimMult = 1 - skyDim * 0.62;
 
     this._sunColTarget.setHex(zone.sunColor);
     this.env.keyLight.color.lerp(this._sunColTarget, Math.min(1, dt * 2.2));
     this.env.keyLight.intensity = THREE.MathUtils.damp(
       this.env.keyLight.intensity,
-      (zone.sunIntensity + flash * 2.8) * dimMult,
+      (zone.sunIntensity * 0.66 + flash * 1.4) * dimMult,
       skyDim > 0.05 || flash > 0.1 ? 18 : 2.2,
       dt,
     );
@@ -3599,7 +3800,7 @@ export class PejuangEngine {
     this.env.hemiLight.groundColor.lerp(this._hemiGndTarget, Math.min(1, dt * 2.2));
     this.env.hemiLight.intensity = THREE.MathUtils.damp(
       this.env.hemiLight.intensity,
-      1.15 * (1 - skyDim * 0.52),
+      0.66 * (1 - skyDim * 0.52),
       skyDim > 0.05 ? 16 : 3.2,
       dt,
     );
@@ -3608,7 +3809,7 @@ export class PejuangEngine {
     this.env.rimLight.color.lerp(this._rimColTarget, Math.min(1, dt * 2.2));
     this.env.rimLight.intensity = THREE.MathUtils.damp(
       this.env.rimLight.intensity,
-      (zone.rimIntensity + flash * 0.9) * (1 - skyDim * 0.45),
+      (zone.rimIntensity * 0.62 + flash * 0.55) * (1 - skyDim * 0.45),
       skyDim > 0.05 || flash > 0.1 ? 14 : 2.2,
       dt,
     );
@@ -3621,7 +3822,7 @@ export class PejuangEngine {
       f.scale.set(1, 0.88 + pulse * 0.18, 1);
       f.rotation.z = -windTilt + Math.sin(t * 14 + i) * 0.08;
       if (f.material instanceof THREE.MeshStandardMaterial) {
-        f.material.emissiveIntensity = 1.2 + pulse * 0.35 + Math.sin(t * 19 + i * 2.3) * 0.15;
+        f.material.emissiveIntensity = 0.92 + pulse * 0.22 + Math.sin(t * 19 + i * 2.3) * 0.1;
       }
     }
 
@@ -3693,14 +3894,20 @@ export class PejuangEngine {
     this.env.skyDome.position.set(envFocus.x, envGy, envFocus.z);
     this.env.keyLight.position.set(envFocus.x + 28, envGy + 44, envFocus.z + 22);
     this.env.keyLight.target.position.set(envFocus.x, envGy, envFocus.z - 8);
+    this.env.keyLight.target.updateMatrixWorld();
     this.env.rimLight.position.set(envFocus.x - 26, envGy + 22, envFocus.z - 28);
     this.env.rimLight.target.position.set(envFocus.x, envGy, envFocus.z);
 
-    // Drift 80 lightweight ambient particles (embers, golden dusk dust, storm sparks) around active focus
+    // Drift glowing GPU ambient fireflies/spores/dust motes around active focus
     const ap = this.env.ambientParticles;
-    const apMat = ap.points.material as THREE.PointsMaterial;
+    const apMat = ap.points.material;
     this._ambientColTarget.setHex(zone.ambientParticleColor);
-    apMat.color.lerp(this._ambientColTarget, Math.min(1, dt * 2.2));
+    if (apMat instanceof THREE.ShaderMaterial) {
+      apMat.uniforms.uTime.value = t;
+      (apMat.uniforms.uColor.value as THREE.Color).lerp(this._ambientColTarget, Math.min(1, dt * 2.2));
+    } else if (apMat instanceof THREE.PointsMaterial) {
+      apMat.color.lerp(this._ambientColTarget, Math.min(1, dt * 2.2));
+    }
     const apPos = ap.positions;
     const apVel = ap.velocities;
     const apPhase = ap.phases;
@@ -3907,6 +4114,16 @@ export class PejuangEngine {
       this.rushActiveTimer -= dt;
       this.pPos.x += this.dashDir.x * 23 * dt;
       this.pPos.z += this.dashDir.z * 23 * dt;
+      if (this.gpuParticles && Math.random() < dt * 24) {
+        _v3.set(this.pPos.x, this.pPos.y + 1.0, this.pPos.z);
+        this.gpuParticles.emitTrail(
+          _v3,
+          this.character.colorAccent,
+          0.28,
+          0.22,
+          this.character.element === 'kilat' ? 1 : 0,
+        );
+      }
       // Deal rush impact while charging through enemies
       for (const e of [...this.enemies]) {
         if (e.postNumber <= this.currentPost && e.hitFlash <= 0) {
@@ -3919,6 +4136,14 @@ export class PejuangEngine {
       this.dashTimer -= dt;
       this.pPos.x += this.dashDir.x * 28 * dt;
       this.pPos.z += this.dashDir.z * 28 * dt;
+      if (this.gpuParticles && Math.random() < dt * 32) {
+        _v3.set(this.pPos.x, this.pPos.y + 1.0, this.pPos.z);
+        if (this.character.element === 'kilat') {
+          this.gpuParticles.burstElectric(_v3, 3, 0.85);
+        } else {
+          this.gpuParticles.emitTrail(_v3, this.character.colorAccent, 0.3, 0.24, 0);
+        }
+      }
     } else if (len > 0.08 && this.attackTimer <= 0.08) {
       this.pVel.x = THREE.MathUtils.damp(this.pVel.x, ix * baseMoveSpeed, 14, dt);
       this.pVel.z = THREE.MathUtils.damp(this.pVel.z, iz * baseMoveSpeed, 14, dt);
@@ -3967,7 +4192,12 @@ export class PejuangEngine {
       this.pPos.x += waterInfo.flowX * dt;
       if (Math.random() < dt * 8.5) {
         _v3.set(this.pPos.x, waterInfo.waterY + 0.05, this.pPos.z);
-        this.spawnParticles(_v3, 0xbfefff, 2, 2.6, 0.55, 8);
+        this.env?.triggerWaterRipple(this.pPos.x, this.pPos.z, 0.45);
+        if (this.gpuParticles) {
+          this.gpuParticles.burstWaterSplash(_v3, 3, 0.55);
+        } else {
+          this.spawnParticles(_v3, 0xbfefff, 2, 2.6, 0.55, 8);
+        }
       }
     }
 
@@ -4115,9 +4345,18 @@ export class PejuangEngine {
     (this.playerModel.auraRing.material as THREE.MeshBasicMaterial).opacity =
       this.buffTimer > 0 ? 0.55 + Math.sin(this.clockTime * 10) * 0.2 : 0;
     this.playerModel.auraRing.rotation.z += dt * 2.5;
-    (this.playerModel.shieldDome.material as THREE.MeshBasicMaterial).opacity =
-      this.shieldFactor < 0.9 ? 0.34 : 0;
-    this.playerModel.shieldDome.rotation.y += dt * 1.5;
+    const pDomeMat = this.playerModel.shieldDome.material;
+    const pShieldOn = this.shieldFactor < 0.9;
+    this.playerModel.shieldDome.visible = pShieldOn;
+    if (pShieldOn) {
+      if (pDomeMat instanceof THREE.ShaderMaterial) {
+        pDomeMat.uniforms.uTime.value = this.clockTime;
+        pDomeMat.uniforms.uOpacity.value = 0.52;
+      } else if (pDomeMat instanceof THREE.MeshBasicMaterial) {
+        pDomeMat.opacity = 0.34;
+      }
+      this.playerModel.shieldDome.rotation.y += dt * 1.5;
+    }
     const playerEffectBoost =
       this.character.id === 'ki-bima-bhumi'
         ? this.playerSwingTimer > 0
@@ -4303,8 +4542,18 @@ export class PejuangEngine {
     pAuraMat.color.setHex(this.partnerBuffColor);
     pAuraMat.opacity = this.partnerBuffTimer > 0 ? 0.55 + Math.sin(this.clockTime * 10) * 0.2 : 0;
     model.auraRing.rotation.z += dt * 2.5;
-    (model.shieldDome.material as THREE.MeshBasicMaterial).opacity = this.partnerShieldTimer > 0 ? 0.34 : 0;
-    model.shieldDome.rotation.y += dt * 1.5;
+    const ptDomeMat = model.shieldDome.material;
+    const ptShieldOn = this.partnerShieldTimer > 0;
+    model.shieldDome.visible = ptShieldOn;
+    if (ptShieldOn) {
+      if (ptDomeMat instanceof THREE.ShaderMaterial) {
+        ptDomeMat.uniforms.uTime.value = this.clockTime;
+        ptDomeMat.uniforms.uOpacity.value = 0.5;
+      } else if (ptDomeMat instanceof THREE.MeshBasicMaterial) {
+        ptDomeMat.opacity = 0.34;
+      }
+      model.shieldDome.rotation.y += dt * 1.5;
+    }
     model.updateEffect?.(this.clockTime, dt);
 
     model.hitMeshes.forEach((m) => {
@@ -4444,14 +4693,21 @@ export class PejuangEngine {
       if (isBoss) {
         const elColor = e.buffColor ?? (e.element ? BOSS_ELEMENT_CONFIG[e.element].colorGlow : 0x5ce1ff);
         const buffed = (e.buffTimer ?? 0) > 0;
-        const domeMat = e.model.shieldDome.material as THREE.MeshBasicMaterial;
+        const domeMat = e.model.shieldDome.material;
         const activeShield = e.shield > 0;
         e.model.shieldDome.visible = activeShield;
         if (activeShield) {
           e.model.shieldDome.rotation.y += dt * (buffed ? 1.5 : 0.85);
-          const pulse = 0.22 + (e.shield / Math.max(1, e.maxShield)) * 0.14 + Math.sin(this.clockTime * 5 + e.id) * 0.05;
-          domeMat.opacity = e.shieldFlash > 0 ? 0.68 : pulse;
-          domeMat.color.setHex(e.shieldFlash > 0 ? 0xffffff : elColor);
+          const pulse = 0.44 + (e.shield / Math.max(1, e.maxShield)) * 0.24 + Math.sin(this.clockTime * 5 + e.id) * 0.06;
+          if (domeMat instanceof THREE.ShaderMaterial) {
+            domeMat.uniforms.uTime.value = this.clockTime + e.id * 1.1;
+            domeMat.uniforms.uOpacity.value = e.shieldFlash > 0 ? 0.86 : pulse;
+            domeMat.uniforms.uImpact.value = THREE.MathUtils.clamp(e.shieldFlash / 0.22, 0, 1);
+            (domeMat.uniforms.uColor.value as THREE.Color).setHex(e.shieldFlash > 0 ? 0xffffff : elColor);
+          } else if (domeMat instanceof THREE.MeshBasicMaterial) {
+            domeMat.opacity = e.shieldFlash > 0 ? 0.68 : pulse * 0.5;
+            domeMat.color.setHex(e.shieldFlash > 0 ? 0xffffff : elColor);
+          }
         }
         const auraMat = e.model.auraRing.material as THREE.MeshBasicMaterial;
         auraMat.color.setHex(elColor);
@@ -4802,6 +5058,9 @@ export class PejuangEngine {
           ? THREE.MathUtils.lerp(-2, pl.targetY, t / 0.2)
           : THREE.MathUtils.lerp(pl.targetY, -2.5, (t - 0.2) / 0.8);
       pl.mesh.position.y = y;
+      if (pl.mesh.material instanceof THREE.ShaderMaterial && pl.mesh.material.uniforms.uTime) {
+        pl.mesh.material.uniforms.uTime.value = this.clockTime;
+      }
       if (pl.life <= 0) {
         this.scene.remove(pl.mesh);
         (pl.mesh.material as THREE.Material).dispose();
@@ -5145,6 +5404,16 @@ export class PejuangEngine {
     this.renderer.domElement.removeEventListener('webglcontextlost', this.handleContextLost);
     this.renderer.domElement.removeEventListener('webglcontextrestored', this.handleContextRestored);
     this.weather?.dispose(this.scene);
+    if (this.gpuParticles) {
+      this.scene.remove(this.gpuParticles.points);
+      this.gpuParticles.dispose();
+      this.gpuParticles = null;
+    }
+    this.bloomPass?.dispose();
+    this.bloomPass = null;
+    this.composer?.dispose();
+    this.composer = null;
+    this.motionBlurPass = null;
     this.kilatVfx?.dispose();
     this.heroSkillVfx?.dispose();
     this.slashTrails?.dispose();

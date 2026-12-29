@@ -500,7 +500,11 @@ export function CharacterSelect({
           {/* Top: 3D Hero Showcase + Compact Stats (44% height) */}
           <div className="flex-[4.4] min-h-0 flex gap-2 overflow-hidden">
             <div className="relative w-[50%] h-full min-h-0 rounded-xl overflow-hidden bg-gradient-to-b from-[#241916] via-[#171210] to-[#0F0D0C] border border-[#D4A243]/35 shrink-0">
-              <CharacterPreview3D character={selectedChar} weaponTier={equippedWeaponTier} />
+              <CharacterPreview3D
+                character={selectedChar}
+                weaponTier={equippedWeaponTier}
+                graphicsQuality={progress.graphicsQuality}
+              />
               <div className="pointer-events-none absolute top-1.5 left-1.5 flex items-center gap-1">
                 <ElementCrest element={selectedChar.element} color={selectedChar.accentHex} size={16} />
                 <span className="text-[9px] font-medium text-[#F5EFE2]">{selectedChar.elementLabel}</span>
@@ -571,7 +575,11 @@ export function CharacterSelect({
         <div className="flex-1 min-h-0 flex flex-row gap-1.5 p-1.5 safe-pad-x safe-pad-bottom overflow-hidden touch-none-strict">
           {/* Col 1: 3D Preview */}
           <div className="relative w-[26%] h-full min-h-0 rounded-xl overflow-hidden bg-gradient-to-b from-[#241916] via-[#171210] to-[#0F0D0C] border border-[#D4A243]/35 shrink-0">
-            <CharacterPreview3D character={selectedChar} weaponTier={equippedWeaponTier} />
+            <CharacterPreview3D
+              character={selectedChar}
+              weaponTier={equippedWeaponTier}
+              graphicsQuality={progress.graphicsQuality}
+            />
             <div className="pointer-events-none absolute top-1.5 left-1.5 flex items-center gap-1">
               <ElementCrest element={selectedChar.element} color={selectedChar.accentHex} size={14} />
               <span className="text-[9px] text-[#F5EFE2] font-medium">{selectedChar.elementLabel}</span>
@@ -643,7 +651,11 @@ export function CharacterSelect({
         <div className="flex-1 min-h-0 flex flex-row gap-3 xl:gap-4 p-3 xl:p-4 overflow-hidden">
           {/* Col 1: Full-height 3D Hero Showcase */}
           <div className="relative w-[34%] xl:w-[37%] h-full min-h-0 rounded-xl overflow-hidden bg-gradient-to-b from-[#241916] via-[#171210] to-[#0F0D0C] border border-[#D4A243]/35 shrink-0">
-            <CharacterPreview3D character={selectedChar} weaponTier={equippedWeaponTier} />
+            <CharacterPreview3D
+              character={selectedChar}
+              weaponTier={equippedWeaponTier}
+              graphicsQuality={progress.graphicsQuality}
+            />
             <div className="pointer-events-none absolute top-3 left-3 flex items-center gap-2">
               <ElementCrest element={selectedChar.element} color={selectedChar.accentHex} size={22} />
               <span className="text-xs font-medium text-[#F5EFE2]">

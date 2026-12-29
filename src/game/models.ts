@@ -15,6 +15,8 @@ import {
   createSoftSandDotTexture,
   createStripedSarungTexture,
 } from './textures';
+import { createShieldDomeMaterial, patchSubsurfaceScatteringMaterial } from './shaders';
+import { getArmorMetalPbrSet, getWovenBatikPbrSet } from './pbrTextures';
 
 export interface ArticulatedFighter {
   root: THREE.Group;
@@ -3648,18 +3650,14 @@ export function createHeroModel(char: CharacterDefinition, weaponTier = 0): Arti
   auraRing.position.y = 0.08;
   root.add(auraRing);
 
-  // Iron/Elemental Shield Dome
+  // Animated noise-displaced Fresnel elemental shield dome
   const shieldDome = new THREE.Mesh(
-    new THREE.SphereGeometry(1.32, 16, 12),
-    new THREE.MeshBasicMaterial({
-      color: char.colorAccent,
-      transparent: true,
-      opacity: 0,
-      wireframe: true,
-      depthWrite: false,
-    }),
+    new THREE.SphereGeometry(1.34, 24, 18),
+    createShieldDomeMaterial(char.colorAccent, char.colorPrimary, 'seimbang'),
   );
+  (shieldDome.material as THREE.ShaderMaterial).uniforms.uOpacity.value = 0;
   shieldDome.position.y = 1.15;
+  shieldDome.visible = false;
   root.add(shieldDome);
 
   // Signature Elemental Body Visual Effect (aktif terus di arena & layar pilih pejuang!)
@@ -3832,6 +3830,101 @@ export function createHeroModel(char: CharacterDefinition, weaponTier = 0): Arti
               }
             }
           : elementalEffect.update;
+
+  // Comprehensive PBR sheen, lightweight SSS (skin/cloth/crystals), and HDR-ready emissive accent pass
+  // (Never mutates custom face CanvasTextures or hair geometry for Sari Tirta, Arya Bayu, Raksa Agung, Raden Agni, or Ki Bima Bhumi)
+  const metalPbr = getArmorMetalPbrSet();
+  const batikPbr = getWovenBatikPbrSet();
+  const sssDone = new WeakSet<THREE.Material>();
+  const accentColHex = new THREE.Color(char.accentHex).getHex();
+
+  // 1) Woven batik micro-normal/roughness + subtle fabric SSS on sashes & skirt panels
+  const clothTargets: THREE.Object3D[] = [sash, ...(skirtMeshes ?? [])];
+  for (const target of clothTargets) {
+    target.traverse((obj) => {
+      if (!(obj as THREE.Mesh).isMesh) return;
+      const mesh = obj as THREE.Mesh;
+      const mat = mesh.material;
+      if (!(mat instanceof THREE.MeshStandardMaterial) || sssDone.has(mat)) return;
+      if (mat.emissiveIntensity > 0.6) return;
+      sssDone.add(mat);
+      if (!mat.normalMap) {
+        mat.normalMap = batikPbr.normalMap;
+        mat.normalScale.set(0.38, 0.38);
+      }
+      if (!mat.roughnessMap) {
+        mat.roughnessMap = batikPbr.roughnessMap;
+      }
+      if (mat.metalness < 0.2) {
+        patchSubsurfaceScatteringMaterial(mat, {
+          colorHex: mat.color.getHex(),
+          intensity: 0.24,
+          power: 2.6,
+          keyTag: `cloth_${char.element}`,
+        });
+      }
+    });
+  }
+
+  // 2) Forged pamor steel/gold PBR + selective HDR emissive edges on weapons
+  const weaponTargets: THREE.Object3D[] = offhandWeaponPivot
+    ? [weaponPivot, offhandWeaponPivot]
+    : [weaponPivot];
+  for (const wt of weaponTargets) {
+    wt.traverse((obj) => {
+      if (!(obj as THREE.Mesh).isMesh) return;
+      const mesh = obj as THREE.Mesh;
+      const mat = mesh.material;
+      if (!(mat instanceof THREE.MeshStandardMaterial) || sssDone.has(mat)) return;
+      sssDone.add(mat);
+      if (mat.metalness >= 0.55 && !mat.normalMap && !mat.map) {
+        mat.normalMap = metalPbr.normalMap;
+        mat.normalScale.set(0.45, 0.45);
+        mat.roughnessMap = metalPbr.roughnessMap;
+        mat.metalnessMap = metalPbr.metalnessMap ?? null;
+        mat.needsUpdate = true;
+      }
+      if (mat.emissiveIntensity >= 0.85 && mat.emissiveIntensity < 1.1) {
+        mat.emissiveIntensity = Math.min(1.08, mat.emissiveIntensity * 1.08);
+      }
+    });
+  }
+
+  // 3) Lightweight warm SSS on hero skin & HDR-ready emissive accent boost on crystals/runes
+  const isSkinLikeColor = (c: THREE.Color): boolean => {
+    const r = c.r;
+    const g = c.g;
+    const b = c.b;
+    return r > 0.52 && g > 0.28 && g < r * 0.92 && b < g * 0.88 && r - b > 0.16;
+  };
+  root.traverse((obj) => {
+    if (!(obj as THREE.Mesh).isMesh) return;
+    const mesh = obj as THREE.Mesh;
+    if (mesh === shadowPlane || mesh === shieldDome || mesh === auraRing) return;
+    const mat = mesh.material;
+    if (!(mat instanceof THREE.MeshStandardMaterial) || sssDone.has(mat)) return;
+    if (mat.emissiveIntensity >= 0.9 && mat.emissiveIntensity < 1.15) {
+      mat.emissiveIntensity = Math.min(1.08, mat.emissiveIntensity * 1.06);
+    }
+    if (!mat.map && mat.metalness < 0.2 && mat.emissiveIntensity < 0.25 && isSkinLikeColor(mat.color)) {
+      sssDone.add(mat);
+      patchSubsurfaceScatteringMaterial(mat, {
+        colorHex: 0xff9266,
+        intensity: 0.16,
+        power: 2.8,
+        keyTag: 'skin',
+      });
+    } else if (mesh === chestEmblem && mat.transparent === false && mat.emissiveIntensity > 0.3) {
+      sssDone.add(mat);
+      mat.emissiveIntensity = Math.min(mat.emissiveIntensity, 1.05);
+      patchSubsurfaceScatteringMaterial(mat, {
+        colorHex: accentColHex,
+        intensity: 0.22,
+        power: 2.2,
+        keyTag: `gem_${char.element}`,
+      });
+    }
+  });
 
   return {
     root,
@@ -4320,29 +4413,42 @@ export function createBossModel(boss: BossDefinition): ArticulatedFighter {
   const el = boss.element ?? 'api';
   const shadowPlane = addShadowDisc(root, (el === 'tanah' ? 1.55 : 1.35) * s);
 
-  // Material PBR gelap berwibawa + perunggu/emas kusam + emissive tipis untuk mata & retakan energi
+  // Material PBR gelap berwibawa + perunggu/emas kusam + forged pamor metallic sheen
+  const armorPbr = getArmorMetalPbrSet();
   const primaryMat = new THREE.MeshStandardMaterial({
     color: new THREE.Color(boss.colorPrimary).lerp(new THREE.Color(0x1e293b), el === 'tanah' ? 0.18 : 0.28),
-    roughness: el === 'tanah' ? 0.48 : 0.3,
-    metalness: el === 'tanah' ? 0.55 : 0.75,
+    normalMap: armorPbr.normalMap,
+    normalScale: new THREE.Vector2(0.42, 0.42),
+    roughnessMap: armorPbr.roughnessMap,
+    metalnessMap: armorPbr.metalnessMap,
+    roughness: el === 'tanah' ? 0.62 : 0.42,
+    metalness: el === 'tanah' ? 0.62 : 0.85,
     flatShading: true,
   });
   const obsidianMat = new THREE.MeshStandardMaterial({
-    color: 0x161b26,
-    metalness: 0.84,
-    roughness: 0.26,
+    color: 0x1a2130,
+    normalMap: armorPbr.normalMap,
+    normalScale: new THREE.Vector2(0.55, 0.55),
+    roughnessMap: armorPbr.roughnessMap,
+    metalness: 0.9,
+    roughness: 0.36,
     flatShading: true,
   });
   const accentMat = new THREE.MeshStandardMaterial({
     color: el === 'tanah' ? 0xb45309 : 0xd4af37,
-    metalness: 0.82,
-    roughness: 0.26,
+    roughnessMap: armorPbr.roughnessMap,
+    metalness: 0.9,
+    roughness: 0.34,
     flatShading: true,
   });
   const weaponSteelMat = new THREE.MeshStandardMaterial({
-    color: 0x9aa4b2,
-    metalness: 0.86,
-    roughness: 0.24,
+    color: 0xabb6c6,
+    normalMap: armorPbr.normalMap,
+    normalScale: new THREE.Vector2(0.48, 0.48),
+    roughnessMap: armorPbr.roughnessMap,
+    metalnessMap: armorPbr.metalnessMap,
+    metalness: 0.94,
+    roughness: 0.3,
     flatShading: true,
   });
   const woodMat = new THREE.MeshStandardMaterial({
@@ -4823,28 +4929,13 @@ export function createBossModel(boss: BossDefinition): ArticulatedFighter {
   auraRing.position.y = 0.06;
   root.add(auraRing);
 
+  // Animated noise-displaced Fresnel energy shield dome (distorts on impact!)
   const shieldDome = new THREE.Mesh(
-    new THREE.IcosahedronGeometry((el === 'tanah' ? 1.72 : 1.52) * s, 1),
-    new THREE.MeshBasicMaterial({
-      color: boss.colorGlow,
-      transparent: true,
-      opacity: 0.26,
-      wireframe: true,
-      depthWrite: false,
-    }),
+    new THREE.IcosahedronGeometry((el === 'tanah' ? 1.72 : 1.54) * s, 3),
+    createShieldDomeMaterial(boss.colorGlow, boss.colorAccent, 'seimbang'),
   );
+  (shieldDome.material as THREE.ShaderMaterial).uniforms.uOpacity.value = 0.56;
   shieldDome.position.y = 1.25 * s;
-  const shieldCore = new THREE.Mesh(
-    new THREE.SphereGeometry((el === 'tanah' ? 1.6 : 1.42) * s, 16, 12),
-    new THREE.MeshBasicMaterial({
-      color: boss.colorAccent,
-      transparent: true,
-      opacity: 0.12,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-    }),
-  );
-  shieldDome.add(shieldCore);
   root.add(shieldDome);
 
   return {

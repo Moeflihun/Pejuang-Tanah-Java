@@ -1,7 +1,11 @@
 import { useEffect, useRef } from 'react';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import type { CharacterDefinition } from '../types/game';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import type { CharacterDefinition, GraphicsQuality } from '../types/game';
 import { createHeroModel, type ArticulatedFighter } from '../game/models';
 import {
   disableShadowsOnObject,
@@ -64,13 +68,33 @@ function collectWeaponEmissiveMats(
   return entries;
 }
 
+function applyHeroPreviewShadows(fighter: ArticulatedFighter, enabled: boolean): void {
+  disableShadowsOnObject(fighter.root);
+  if (!enabled) return;
+  fighter.root.traverse((obj) => {
+    if (!(obj as THREE.Mesh).isMesh) return;
+    const mesh = obj as THREE.Mesh;
+    if (mesh === fighter.shadowPlane || mesh === fighter.auraRing || mesh === fighter.shieldDome) {
+      return;
+    }
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+  });
+}
+
 interface CharacterPreview3DProps {
   character: CharacterDefinition;
   weaponTier?: number;
+  graphicsQuality?: GraphicsQuality;
   className?: string;
 }
 
-export function CharacterPreview3D({ character, weaponTier = 0, className = '' }: CharacterPreview3DProps) {
+export function CharacterPreview3D({
+  character,
+  weaponTier = 0,
+  graphicsQuality = 'seimbang',
+  className = '',
+}: CharacterPreview3DProps) {
   const mountRef = useRef<HTMLDivElement>(null);
   const heroGroupRef = useRef<THREE.Group | null>(null);
   const heroModelRef = useRef<ArticulatedFighter | null>(null);
@@ -80,29 +104,40 @@ export function CharacterPreview3D({ character, weaponTier = 0, className = '' }
   const pedRef = useRef<THREE.Mesh | null>(null);
   const pedRingRef = useRef<THREE.Mesh | null>(null);
   const hemiRef = useRef<THREE.HemisphereLight | null>(null);
+  const keyRef = useRef<THREE.DirectionalLight | null>(null);
+  const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
+  const composerRef = useRef<EffectComposer | null>(null);
+  const bloomRef = useRef<UnrealBloomPass | null>(null);
+  const softwareRef = useRef<boolean>(false);
   const backdropRef = useRef<CharacterBackdropHandle | null>(null);
   const sceneRef = useRef<THREE.Scene | null>(null);
   const charRef = useRef<CharacterDefinition>(character);
   const weaponTierRef = useRef<number>(weaponTier);
+  const qualityRef = useRef<GraphicsQuality>(graphicsQuality);
   const martialStateRef = useRef<MartialState>(createMartialState());
   charRef.current = character;
   weaponTierRef.current = weaponTier;
+  qualityRef.current = graphicsQuality;
 
   useEffect(() => {
     const container = mountRef.current;
     if (!container) return;
 
     const software = isSoftwareWebGL();
+    softwareRef.current = software;
     const renderer = new THREE.WebGLRenderer({
       antialias: !software,
       alpha: true,
       powerPreference: 'high-performance',
     });
+    rendererRef.current = renderer;
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.15;
+    renderer.toneMappingExposure = 0.86;
     renderer.setPixelRatio(software ? 1 : Math.min(window.devicePixelRatio || 1, 1.5));
-    renderer.shadowMap.enabled = false;
+    const initShadows = !software && qualityRef.current !== 'hemat';
+    renderer.shadowMap.enabled = initShadows;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     const w = container.clientWidth || 320;
     const h = container.clientHeight || 300;
     renderer.setSize(w, h);
@@ -114,25 +149,53 @@ export function CharacterPreview3D({ character, weaponTier = 0, className = '' }
 
     const pmrem = new THREE.PMREMGenerator(renderer);
     scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    scene.environmentIntensity = 0.3;
     pmrem.dispose();
 
     const camera = new THREE.PerspectiveCamera(36, w / Math.max(1, h), 0.1, 80);
     camera.position.set(0, 1.85, 5.4);
     camera.lookAt(0, 1.12, 0);
 
-    const hemi = new THREE.HemisphereLight(0xf3e8d2, 0x20242c, 1.15);
+    const hemi = new THREE.HemisphereLight(0xf3e8d2, 0x20242c, 0.62);
     hemiRef.current = hemi;
     scene.add(hemi);
-    // Warm front-top key light (tanpa shadow map agar ringan di HP)
-    const key = new THREE.DirectionalLight(0xffd28a, 2.55);
+    // Warm front-top key light with calibrated PCFSoftShadowMap frustum
+    const key = new THREE.DirectionalLight(0xffd9a0, 1.55);
     key.position.set(3.8, 5.8, 4.6);
-    key.castShadow = false;
+    key.castShadow = initShadows;
+    const sSize = qualityRef.current === 'tinggi' ? 1024 : 512;
+    key.shadow.mapSize.set(sSize, sSize);
+    key.shadow.camera.near = 1;
+    key.shadow.camera.far = 20;
+    key.shadow.camera.left = -3.2;
+    key.shadow.camera.right = 3.2;
+    key.shadow.camera.top = 4.2;
+    key.shadow.camera.bottom = -1.6;
+    key.shadow.bias = -0.0004;
+    key.shadow.normalBias = 0.022;
+    key.shadow.radius = 2.6;
+    keyRef.current = key;
     scene.add(key);
     // Subtle cool-blue back rim light untuk menonjolkan siluet bahu emas, mahkota, & gada berduri
-    const rim = new THREE.DirectionalLight(0x7cc4ff, 1.35);
+    const rim = new THREE.DirectionalLight(0x7cc4ff, 0.72);
     rim.position.set(-4.2, 3.6, -4.5);
     rim.castShadow = false;
     scene.add(rim);
+
+    // Lightweight EffectComposer + selective UnrealBloomPass (high threshold so hero & UI never glare!)
+    const composer = new EffectComposer(renderer);
+    composer.addPass(new RenderPass(scene, camera));
+    const bloomPass = new UnrealBloomPass(
+      new THREE.Vector2(w, h),
+      qualityRef.current === 'tinggi' ? 0.16 : 0.1,
+      0.3,
+      1.2,
+    );
+    bloomPass.enabled = !software && qualityRef.current !== 'hemat';
+    composer.addPass(bloomPass);
+    composer.addPass(new OutputPass());
+    composerRef.current = composer;
+    bloomRef.current = bloomPass;
 
     // Ornate Nusantara pedestal
     const ped = new THREE.Mesh(
@@ -140,6 +203,7 @@ export function CharacterPreview3D({ character, weaponTier = 0, className = '' }
       new THREE.MeshStandardMaterial({ color: 0x221b18, roughness: 0.72, metalness: 0.25 }),
     );
     ped.position.y = -0.12;
+    ped.receiveShadow = true;
     pedRef.current = ped;
     scene.add(ped);
 
@@ -157,7 +221,7 @@ export function CharacterPreview3D({ character, weaponTier = 0, className = '' }
     scene.add(pedRing);
 
     const initial = createHeroModel(charRef.current, weaponTierRef.current);
-    disableShadowsOnObject(initial.root);
+    applyHeroPreviewShadows(initial, initShadows);
     heroGroupRef.current = initial.root;
     heroModelRef.current = initial;
     weaponGlowsRef.current = collectWeaponEmissiveMats(
@@ -249,7 +313,11 @@ export function CharacterPreview3D({ character, weaponTier = 0, className = '' }
           }
         }
         backdropRef.current?.update(elapsed, dt, energyBoost);
-        renderer.render(scene, camera);
+        if (!software && qualityRef.current !== 'hemat') {
+          composer.render();
+        } else {
+          renderer.render(scene, camera);
+        }
       }
       if (software) afterDraw(tick);
       else frameId = requestAnimationFrame(tick);
@@ -266,6 +334,8 @@ export function CharacterPreview3D({ character, weaponTier = 0, className = '' }
       camera.lookAt(0, 1.05, 0);
       camera.updateProjectionMatrix();
       renderer.setSize(nw, nh);
+      composer.setSize(nw, nh);
+      bloomPass.resolution.set(nw, nh);
     };
     updateCameraSize();
 
@@ -292,17 +362,53 @@ export function CharacterPreview3D({ character, weaponTier = 0, className = '' }
       if (heroGroupRef.current) disposeGroup(heroGroupRef.current);
       disposeGroup(ped);
       disposeGroup(pedRing);
+      bloomPass.dispose();
+      composer.dispose();
       scene.environment?.dispose();
       renderer.dispose();
+      rendererRef.current = null;
+      composerRef.current = null;
+      bloomRef.current = null;
+      keyRef.current = null;
       container.innerHTML = '';
     };
   }, []);
+
+  // React cleanly when user switches graphicsQuality between Hemat / Seimbang / Tinggi
+  useEffect(() => {
+    const renderer = rendererRef.current;
+    const key = keyRef.current;
+    const bloom = bloomRef.current;
+    const software = softwareRef.current;
+    const shadowsEnabled = !software && graphicsQuality !== 'hemat';
+    if (renderer) {
+      renderer.shadowMap.enabled = shadowsEnabled;
+    }
+    if (key) {
+      key.castShadow = shadowsEnabled;
+      const sz = graphicsQuality === 'tinggi' ? 1024 : 512;
+      if (key.shadow.mapSize.x !== sz) {
+        key.shadow.mapSize.set(sz, sz);
+        key.shadow.map?.dispose();
+        key.shadow.map = null;
+      }
+    }
+    if (bloom) {
+      bloom.enabled = shadowsEnabled;
+      bloom.strength = graphicsQuality === 'tinggi' ? 0.16 : 0.1;
+    }
+    if (heroModelRef.current) {
+      applyHeroPreviewShadows(heroModelRef.current, shadowsEnabled);
+    }
+    backdropRef.current?.setQuality?.(graphicsQuality);
+  }, [graphicsQuality]);
 
   useEffect(() => {
     const scene = sceneRef.current;
     if (!scene) return;
     let cancelled = false;
     martialStateRef.current = createMartialState();
+    const shadowsEnabled = !softwareRef.current && qualityRef.current !== 'hemat';
 
     if (externalHandleRef.current) {
       externalHandleRef.current.dispose();
@@ -313,7 +419,7 @@ export function CharacterPreview3D({ character, weaponTier = 0, className = '' }
       disposeObject3D(heroGroupRef.current, { skipSharedTextures: true });
     }
     const rebuilt = createHeroModel(character, weaponTier);
-    disableShadowsOnObject(rebuilt.root);
+    applyHeroPreviewShadows(rebuilt, shadowsEnabled);
     heroGroupRef.current = rebuilt.root;
     heroModelRef.current = rebuilt;
     weaponGlowsRef.current = collectWeaponEmissiveMats(
@@ -331,7 +437,7 @@ export function CharacterPreview3D({ character, weaponTier = 0, className = '' }
       backdropRef.current.dispose();
       backdropRef.current = null;
     }
-    const backdrop = buildCharacterBackdrop(character);
+    const backdrop = buildCharacterBackdrop(character, qualityRef.current, softwareRef.current);
     backdropRef.current = backdrop;
     scene.add(backdrop.group);
     scene.fog = new THREE.FogExp2(backdrop.fogColor, backdrop.fogDensity);

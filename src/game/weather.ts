@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { GraphicsQuality } from '../types/game';
 import type { ZoneInfo } from './environments';
 
 interface WeatherParticle {
@@ -36,6 +37,16 @@ export class WeatherSystem {
   public lightningFlash = 0;
   private lightningCooldown = 6;
   private time = 0;
+  private qualityRatio = 0.78;
+
+  public setQuality(quality: GraphicsQuality): void {
+    this.qualityRatio = quality === 'hemat' ? 0.38 : quality === 'tinggi' ? 1.0 : 0.74;
+    this.rainMesh.count = Math.max(12, Math.round(this.rainData.length * this.qualityRatio));
+    this.windMesh.count = Math.max(6, Math.round(this.windData.length * this.qualityRatio));
+    this.sandMesh.count = Math.max(12, Math.round(this.sandData.length * this.qualityRatio));
+    this.leafMesh.count = Math.max(10, Math.round(this.leafData.length * this.qualityRatio));
+    this.heatMesh.count = Math.max(8, Math.round(this.heatData.length * this.qualityRatio));
+  }
 
   constructor(scene: THREE.Scene, isSoftwareGl: boolean) {
     const scaleCount = (n: number) => (isSoftwareGl ? Math.max(16, Math.round(n * 0.45)) : n);

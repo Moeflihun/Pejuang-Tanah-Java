@@ -1,7 +1,23 @@
 import * as THREE from 'three';
-import type { CharacterDefinition } from '../types/game';
+import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
+import type { CharacterDefinition, GraphicsQuality } from '../types/game';
 import { disposeObject3D } from './modelLoader';
 import { createMerapiPreviewDiorama } from './merapiPreviewDiorama';
+import {
+  getArmorMetalPbrSet,
+  getCarvedWoodPbrSet,
+  getMossyTempleStonePbrSet,
+  getRockPbrSet,
+} from './pbrTextures';
+import { getFernCardTexture, getTeakLeafCardTexture } from './foliageTextures';
+import {
+  createGodRayMaterial,
+  createPedestalFresnelSheenMaterial,
+  createVolumetricMistMaterial,
+  patchSubsurfaceScatteringMaterial,
+  qualityToLevel,
+  type FoliageWindUniforms,
+} from './shaders';
 
 export interface CharacterBackdropHandle {
   group: THREE.Group;
@@ -10,6 +26,7 @@ export interface CharacterBackdropHandle {
   hemiSky: number;
   hemiGround: number;
   update: (elapsed: number, dt: number, flare?: number) => void;
+  setQuality?: (quality: GraphicsQuality) => void;
   dispose: () => void;
 }
 
@@ -380,7 +397,7 @@ function buildCandiEarthBackdrop(char: CharacterDefinition): CharacterBackdropHa
   const rimMat = new THREE.MeshStandardMaterial({
     color: isTrowulan ? 0xf59e0b : 0xd4af37,
     emissive: isTrowulan ? 0xd97706 : 0xb48a28,
-    emissiveIntensity: 0.75,
+    emissiveIntensity: 0.45,
     roughness: 0.3,
     metalness: 0.65,
   });
@@ -410,7 +427,7 @@ function buildCandiEarthBackdrop(char: CharacterDefinition): CharacterBackdropHa
     2.2,
   );
 
-  const backLight = new THREE.PointLight(isTrowulan ? 0xff9a2e : 0xe5b950, 3.6, 10, 1.5);
+  const backLight = new THREE.PointLight(isTrowulan ? 0xff9a2e : 0xe5b950, 1.65, 10, 1.5);
   backLight.position.set(0, 0.55, -1.85);
   group.add(backLight);
 
@@ -425,10 +442,10 @@ function buildCandiEarthBackdrop(char: CharacterDefinition): CharacterBackdropHa
       const b = Math.max(0, Math.min(1.2, flare));
       const pulse = Math.sin(elapsed * 2.2) * 0.5 + 0.5;
       sunHalo.rotation.z += dt * (0.14 + b * 0.25);
-      sunGlowMat.opacity = 0.22 + pulse * 0.14 + b * 0.18;
-      crackMat.opacity = 0.64 + pulse * 0.26 + b * 0.22;
-      rimMat.emissiveIntensity = 0.65 + pulse * 0.35 + b * 0.9;
-      backLight.intensity = 3.2 + pulse * 0.6 + b * 1.9;
+      sunGlowMat.opacity = 0.14 + pulse * 0.09 + b * 0.12;
+      crackMat.opacity = 0.5 + pulse * 0.2 + b * 0.16;
+      rimMat.emissiveIntensity = 0.42 + pulse * 0.22 + b * 0.55;
+      backLight.intensity = 1.5 + pulse * 0.35 + b * 0.95;
       pedGroup.position.y = Math.sin(elapsed * 22) * b * 0.012;
 
       for (let i = 0; i < dust.meta.length; i++) {
@@ -574,7 +591,7 @@ function buildStormLightningBackdrop(): CharacterBackdropHandle {
     2.1,
   );
 
-  const backLight = new THREE.PointLight(0x38bdf8, 3.8, 11, 1.4);
+  const backLight = new THREE.PointLight(0x38bdf8, 1.7, 11, 1.4);
   backLight.position.set(0, 0.75, -1.8);
   const skyFlashLight = new THREE.PointLight(0x93c5fd, 0, 26, 1.2);
   skyFlashLight.position.set(1.2, 4.2, -7.2);
@@ -601,10 +618,10 @@ function buildStormLightningBackdrop(): CharacterBackdropHandle {
         nextFlashAt = elapsed + 2.1 + Math.abs(Math.sin(elapsed * 7.3)) * 2.4;
       }
       flashStrength = Math.max(0, flashStrength - dt * 5.2);
-      skyFlashLight.intensity = flashStrength * 12.5 + b * 2.5;
-      backLight.intensity = 3.5 + Math.sin(elapsed * 9.0) * 0.45 + b * 2.2 + flashStrength * 2.5;
-      crackMat.opacity = 0.72 + Math.abs(Math.sin(elapsed * 8.5)) * 0.24 + b * 0.16;
-      arcRingMat.opacity = 0.65 + flashStrength * 0.35 + b * 0.2;
+      skyFlashLight.intensity = flashStrength * 4.5 + b * 1.2;
+      backLight.intensity = 1.6 + Math.sin(elapsed * 9.0) * 0.25 + b * 1.05 + flashStrength * 1.2;
+      crackMat.opacity = 0.56 + Math.abs(Math.sin(elapsed * 8.5)) * 0.18 + b * 0.12;
+      arcRingMat.opacity = 0.48 + flashStrength * 0.25 + b * 0.15;
 
       for (let i = 0; i < sparks.meta.length; i++) {
         const m = sparks.meta[i];
@@ -730,7 +747,7 @@ function buildOceanWaterBackdrop(): CharacterBackdropHandle {
     2.1,
   );
 
-  const backLight = new THREE.PointLight(0x38bdf8, 3.8, 10, 1.5);
+  const backLight = new THREE.PointLight(0x38bdf8, 1.65, 10, 1.5);
   backLight.position.set(0, 0.5, -1.8);
   group.add(backLight);
 
@@ -757,7 +774,7 @@ function buildOceanWaterBackdrop(): CharacterBackdropHandle {
         rp.mesh.scale.setScalar(sc);
         rp.mat.opacity = Math.sin(cyc * Math.PI) * (0.62 + b * 0.26);
       }
-      backLight.intensity = 3.5 + Math.sin(elapsed * 2.8) * 0.45 + b * 1.8;
+      backLight.intensity = 1.55 + Math.sin(elapsed * 2.8) * 0.25 + b * 0.9;
 
       for (let i = 0; i < mist.meta.length; i++) {
         const m = mist.meta[i];
@@ -926,7 +943,7 @@ function buildForestWindBackdrop(char: CharacterDefinition): CharacterBackdropHa
     2.4,
   );
 
-  const backLight = new THREE.PointLight(isWind ? 0x34d399 : 0x84cc16, 3.6, 10, 1.5);
+  const backLight = new THREE.PointLight(isWind ? 0x34d399 : 0x84cc16, 1.6, 10, 1.5);
   backLight.position.set(0, 0.6, -1.8);
   group.add(backLight);
 
@@ -943,8 +960,8 @@ function buildForestWindBackdrop(char: CharacterDefinition): CharacterBackdropHa
         const t = trees[i];
         t.g.rotation.z = Math.sin(elapsed * (isWind ? 1.55 : 0.95) + t.phase) * (t.amp + b * 0.03);
       }
-      rimGlowMat.opacity = 0.52 + Math.sin(elapsed * 2.5) * 0.14 + b * 0.28;
-      backLight.intensity = 3.2 + Math.sin(elapsed * 2.9) * 0.4 + b * 1.8;
+      rimGlowMat.opacity = 0.36 + Math.sin(elapsed * 2.5) * 0.1 + b * 0.18;
+      backLight.intensity = 1.45 + Math.sin(elapsed * 2.9) * 0.22 + b * 0.9;
 
       for (let i = 0; i < leaves.meta.length; i++) {
         const m = leaves.meta[i];
@@ -1070,7 +1087,7 @@ function buildShadowNightBackdrop(): CharacterBackdropHandle {
     2.2,
   );
 
-  const backLight = new THREE.PointLight(0xa855f7, 3.6, 10, 1.5);
+  const backLight = new THREE.PointLight(0xa855f7, 1.6, 10, 1.5);
   backLight.position.set(0, 0.55, -1.8);
   group.add(backLight);
 
@@ -1085,8 +1102,8 @@ function buildShadowNightBackdrop(): CharacterBackdropHandle {
       const b = Math.max(0, Math.min(1.2, flare));
       fogRing1.rotation.z -= dt * (0.45 + b * 0.65);
       fogRing2.rotation.z += dt * (0.3 + b * 0.45);
-      fogRingMat.opacity = 0.3 + Math.sin(elapsed * 2.2) * 0.1 + b * 0.28;
-      backLight.intensity = 3.2 + Math.sin(elapsed * 3.0) * 0.45 + b * 1.9;
+      fogRingMat.opacity = 0.22 + Math.sin(elapsed * 2.2) * 0.08 + b * 0.18;
+      backLight.intensity = 1.45 + Math.sin(elapsed * 3.0) * 0.25 + b * 0.95;
 
       for (let i = 0; i < ash.meta.length; i++) {
         const m = ash.meta[i];
@@ -1204,7 +1221,7 @@ function buildKeratonGoldBackdrop(): CharacterBackdropHandle {
     2.1,
   );
 
-  const backLight = new THREE.PointLight(0xfbbf24, 3.8, 10, 1.5);
+  const backLight = new THREE.PointLight(0xfbbf24, 1.7, 10, 1.6);
   backLight.position.set(0, 0.65, -1.8);
   group.add(backLight);
 
@@ -1218,8 +1235,8 @@ function buildKeratonGoldBackdrop(): CharacterBackdropHandle {
     (elapsed, dt, flare = 0) => {
       const b = Math.max(0, Math.min(1.2, flare));
       cakra.rotation.z += dt * (0.16 + b * 0.42);
-      goldMat.emissiveIntensity = 0.48 + Math.sin(elapsed * 2.5) * 0.16 + b * 0.75;
-      backLight.intensity = 3.4 + Math.sin(elapsed * 2.7) * 0.45 + b * 2.0;
+      goldMat.emissiveIntensity = 0.28 + Math.sin(elapsed * 2.5) * 0.1 + b * 0.45;
+      backLight.intensity = 1.55 + Math.sin(elapsed * 2.7) * 0.25 + b * 1.0;
 
       for (let i = 0; i < goldDust.meta.length; i++) {
         const m = goldDust.meta[i];
@@ -1235,16 +1252,114 @@ function buildKeratonGoldBackdrop(): CharacterBackdropHandle {
   );
 }
 
+function getElementAtmosphereColors(char: CharacterDefinition): {
+  mist: number;
+  ray: number;
+  rune: number;
+  reflTint: number;
+} {
+  switch (char.element) {
+    case 'kilat':
+      return { mist: 0x38bdf8, ray: 0xfde047, rune: 0x67e8f9, reflTint: 0x5c8fa8 };
+    case 'api':
+      return { mist: 0xea580c, ray: 0xfbbf24, rune: 0xff9f43, reflTint: 0x6d473b };
+    case 'air':
+      return { mist: 0x0284c7, ray: 0x7dd3fc, rune: 0x38bdf8, reflTint: 0x4b7e9c };
+    case 'tanah':
+      return { mist: 0x6d8c4a, ray: 0xd9c282, rune: 0xc8a165, reflTint: 0x646252 };
+    case 'raksasa':
+      return { mist: 0xa1622e, ray: 0xf0c96f, rune: 0xf59e0b, reflTint: 0x6e5a4a };
+    case 'udara':
+    case 'daun':
+    case 'kayu':
+      return { mist: 0x22c55e, ray: 0xbef264, rune: 0x4ade80, reflTint: 0x4f7862 };
+    case 'bayangan':
+      return { mist: 0x7e22ce, ray: 0xc084fc, rune: 0xa855f7, reflTint: 0x52456e };
+    case 'besi':
+    default:
+      return { mist: 0xd97706, ray: 0xfde68a, rune: 0xfbbf24, reflTint: 0x6b675c };
+  }
+}
+
+function createRuneRingTexture(colorHex: number): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 512;
+  c.height = 512;
+  const ctx = c.getContext('2d')!;
+  const col = new THREE.Color(colorHex);
+  const rgb = `${Math.round(col.r * 255)}, ${Math.round(col.g * 255)}, ${Math.round(col.b * 255)}`;
+  ctx.clearRect(0, 0, 512, 512);
+
+  // Outer crisp glowing Javanese circle
+  ctx.strokeStyle = `rgba(${rgb}, 0.92)`;
+  ctx.lineWidth = 6;
+  ctx.beginPath();
+  ctx.arc(256, 256, 224, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.strokeStyle = 'rgba(255, 250, 224, 0.95)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(256, 256, 224, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Inner geometric diamond/Surya-Majapahit rune ticks
+  ctx.strokeStyle = `rgba(${rgb}, 0.78)`;
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.arc(256, 256, 178, 0, Math.PI * 2);
+  ctx.stroke();
+
+  for (let i = 0; i < 16; i++) {
+    const a = (i / 16) * Math.PI * 2;
+    const r0 = i % 2 === 0 ? 178 : 190;
+    const r1 = i % 2 === 0 ? 222 : 214;
+    ctx.beginPath();
+    ctx.moveTo(256 + Math.cos(a) * r0, 256 + Math.sin(a) * r0);
+    ctx.lineTo(256 + Math.cos(a) * r1, 256 + Math.sin(a) * r1);
+    ctx.stroke();
+
+    if (i % 2 === 0) {
+      const mx = 256 + Math.cos(a + Math.PI / 16) * 201;
+      const my = 256 + Math.sin(a + Math.PI / 16) * 201;
+      ctx.save();
+      ctx.translate(mx, my);
+      ctx.rotate(a + Math.PI / 16);
+      ctx.fillStyle = `rgba(255, 248, 214, 0.88)`;
+      ctx.beginPath();
+      ctx.moveTo(0, -6);
+      ctx.lineTo(6, 0);
+      ctx.lineTo(0, 6);
+      ctx.lineTo(-6, 0);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
 /**
  * Membangun diorama latar belakang & pedestal 3D animasi yang sesuai dengan elemen,
- * asal wilayah, dan tema masing-masing dari 10 karakter pada menu "PILIH PEJUANG".
+ * asal wilayah, dan tema masing-masing dari 10 karakter pada menu "PILIH PEJUANG",
+ * diperkaya tekstur PBR, foliage alpha-cut + SSS, refleksi planar pedestal, kabut volumetrik,
+ * god-ray ringan, dan rune menyala selektif untuk Bloom.
  */
-export function buildCharacterBackdrop(character: CharacterDefinition): CharacterBackdropHandle {
+export function buildCharacterBackdrop(
+  character: CharacterDefinition,
+  initialQuality: GraphicsQuality = 'seimbang',
+  isSoftwareGl = false,
+): CharacterBackdropHandle {
   const theme = resolveTheme(character);
+  let baseHandle: CharacterBackdropHandle;
 
   if (theme === 'merapi') {
     const merapi = createMerapiPreviewDiorama();
-    return {
+    baseHandle = {
       group: merapi.group,
       fogColor: 0x3a120a,
       fogDensity: 0.042,
@@ -1253,11 +1368,231 @@ export function buildCharacterBackdrop(character: CharacterDefinition): Characte
       update: merapi.update,
       dispose: merapi.dispose,
     };
+  } else if (theme === 'candi_earth') {
+    baseHandle = buildCandiEarthBackdrop(character);
+  } else if (theme === 'storm_lightning') {
+    baseHandle = buildStormLightningBackdrop();
+  } else if (theme === 'ocean_water') {
+    baseHandle = buildOceanWaterBackdrop();
+  } else if (theme === 'forest_wind') {
+    baseHandle = buildForestWindBackdrop(character);
+  } else if (theme === 'shadow_night') {
+    baseHandle = buildShadowNightBackdrop();
+  } else {
+    baseHandle = buildKeratonGoldBackdrop();
   }
-  if (theme === 'candi_earth') return buildCandiEarthBackdrop(character);
-  if (theme === 'storm_lightning') return buildStormLightningBackdrop();
-  if (theme === 'ocean_water') return buildOceanWaterBackdrop();
-  if (theme === 'forest_wind') return buildForestWindBackdrop(character);
-  if (theme === 'shadow_night') return buildShadowNightBackdrop();
-  return buildKeratonGoldBackdrop();
+
+  const group = baseHandle.group;
+  const extraTextures: THREE.Texture[] = [];
+  const palette = getElementAtmosphereColors(character);
+  const sharedTime: THREE.IUniform<number> = { value: 0 };
+  const foliageWind: FoliageWindUniforms = {
+    uWindTime: sharedTime,
+    uWindStrength: { value: theme === 'forest_wind' ? 1.1 : 0.65 },
+    uWindDir: { value: new THREE.Vector2(0.85, 0.35) },
+    uWindQuality: { value: qualityToLevel(initialQuality) },
+  };
+
+  // 1) Upgrade stone, wood, and metal pedestal/ruin surfaces with procedural PBR maps
+  const mossyPbr = getMossyTempleStonePbrSet();
+  const rockPbr = getRockPbrSet();
+  const woodPbr = getCarvedWoodPbrSet();
+  const metalPbr = getArmorMetalPbrSet();
+  const touchedMats = new WeakSet<THREE.Material>();
+  group.traverse((obj) => {
+    if (!(obj as THREE.Mesh).isMesh) return;
+    const mesh = obj as THREE.Mesh;
+    const mat = mesh.material;
+    if (!(mat instanceof THREE.MeshStandardMaterial) || touchedMats.has(mat)) return;
+    if (mat.emissiveIntensity > 0.6 || mat.map) return;
+    touchedMats.add(mat);
+    if (mat.metalness >= 0.55) {
+      mat.normalMap = metalPbr.normalMap;
+      mat.normalScale.set(0.38, 0.38);
+      mat.roughnessMap = metalPbr.roughnessMap;
+      mat.metalnessMap = metalPbr.metalnessMap ?? null;
+      mat.needsUpdate = true;
+    } else if (mat.roughness >= 0.72) {
+      const useMossy = theme === 'candi_earth' || theme === 'forest_wind';
+      const useWood = theme === 'forest_wind' && mat.color.r > mat.color.g * 1.1;
+      const pbr = useWood ? woodPbr : useMossy ? mossyPbr : rockPbr;
+      mat.normalMap = pbr.normalMap;
+      mat.normalScale.set(0.55, 0.55);
+      mat.roughnessMap = pbr.roughnessMap;
+      mat.needsUpdate = true;
+    }
+    if (initialQuality !== 'hemat') {
+      mesh.receiveShadow = true;
+    }
+  });
+
+  // 2) Planar reflection on polished pedestal top (Reflector on Tinggi GPU, Fresnel sheen on Seimbang)
+  let reflector: Reflector | null = null;
+  if (!isSoftwareGl) {
+    reflector = new Reflector(new THREE.CircleGeometry(1.36, 32), {
+      clipBias: 0.004,
+      textureWidth: 512,
+      textureHeight: 512,
+      color: palette.reflTint,
+    });
+    reflector.rotation.x = -Math.PI / 2;
+    reflector.position.y = 0.004;
+    reflector.visible = initialQuality === 'tinggi';
+    group.add(reflector);
+  }
+  const sheenMat = createPedestalFresnelSheenMaterial(palette.reflTint);
+  const sheenDisc = new THREE.Mesh(new THREE.CircleGeometry(1.38, 32), sheenMat);
+  sheenDisc.rotation.x = -Math.PI / 2;
+  sheenDisc.position.y = 0.007;
+  sheenDisc.visible = initialQuality === 'seimbang' || (isSoftwareGl && initialQuality !== 'hemat');
+  group.add(sheenDisc);
+
+  // 3) Glowing Javanese rune ring on top of pedestal (crisp selective emissive target for Bloom)
+  const runeTex = createRuneRingTexture(palette.rune);
+  extraTextures.push(runeTex);
+  const runeMat = new THREE.MeshStandardMaterial({
+    map: runeTex,
+    color: palette.rune,
+    emissive: palette.rune,
+    emissiveMap: runeTex,
+    emissiveIntensity: 0.78,
+    transparent: true,
+    opacity: 0.76,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
+  });
+  const runeDisc = new THREE.Mesh(new THREE.CircleGeometry(1.39, 32), runeMat);
+  runeDisc.rotation.x = -Math.PI / 2;
+  runeDisc.position.y = 0.018;
+  group.add(runeDisc);
+
+  // 4) Alpha-cut swaying ferns & botanical teak leaves framing outdoor/temple backdrops
+  const floraGroup = new THREE.Group();
+  if (theme === 'forest_wind' || theme === 'candi_earth' || theme === 'ocean_water' || theme === 'keraton_gold') {
+    const fernMat = new THREE.MeshStandardMaterial({
+      map: getFernCardTexture(),
+      alphaTest: 0.5,
+      side: THREE.DoubleSide,
+      roughness: 0.72,
+    });
+    patchSubsurfaceScatteringMaterial(fernMat, {
+      colorHex: theme === 'ocean_water' ? 0x67e8f9 : 0xbef264,
+      intensity: 0.6,
+      power: 2.1,
+      keyTag: 'bp_fern',
+      wind: foliageWind,
+      swayScale: 0.12,
+    });
+    const fernSpots: Array<[number, number, number, number, number]> = [
+      [-1.72, -0.18, -0.45, 0.55, 0.88],
+      [1.76, -0.16, -0.35, -0.62, 0.92],
+      [-1.48, -0.22, -1.28, 0.85, 1.05],
+      [1.52, -0.22, -1.22, -0.78, 1.0],
+    ];
+    const fGeo = new THREE.PlaneGeometry(1.05, 1.05);
+    fGeo.translate(0, 0.5, 0);
+    for (const [fx, fy, fz, ry, sc] of fernSpots) {
+      const m = new THREE.Mesh(fGeo, fernMat);
+      m.position.set(fx, fy, fz);
+      m.rotation.set(-0.22, ry, 0);
+      m.scale.setScalar(sc);
+      floraGroup.add(m);
+    }
+    if (theme === 'forest_wind' || theme === 'candi_earth') {
+      const teakMat = new THREE.MeshStandardMaterial({
+        map: getTeakLeafCardTexture(),
+        alphaTest: 0.5,
+        side: THREE.DoubleSide,
+        roughness: 0.72,
+      });
+      patchSubsurfaceScatteringMaterial(teakMat, {
+        colorHex: 0xc2f25c,
+        intensity: 0.68,
+        power: 2.0,
+        keyTag: 'bp_teak',
+        wind: foliageWind,
+        swayScale: 0.16,
+      });
+      const bGeo = new THREE.PlaneGeometry(1.9, 1.9);
+      const bLeft = new THREE.Mesh(bGeo, teakMat);
+      bLeft.position.set(-2.3, 2.75, -1.8);
+      bLeft.rotation.set(0.18, 0.42, -0.35);
+      const bRight = new THREE.Mesh(bGeo, teakMat);
+      bRight.position.set(2.35, 2.65, -1.85);
+      bRight.rotation.set(0.16, -0.46, 0.38);
+      floraGroup.add(bLeft, bRight);
+    }
+  }
+  floraGroup.visible = initialQuality !== 'hemat';
+  group.add(floraGroup);
+
+  // 5) Themed Volumetric Mist & Subtle Diagonal God-Ray Light Shafts behind the selected warrior
+  const mistMat = createVolumetricMistMaterial(palette.mist, initialQuality, 0.17);
+  mistMat.uniforms.uTime = sharedTime;
+  const mistBack = new THREE.Mesh(new THREE.PlaneGeometry(6.8, 3.8), mistMat);
+  mistBack.position.set(0, 1.35, -2.55);
+  mistBack.visible = initialQuality !== 'hemat';
+  group.add(mistBack);
+
+  const mistLowMat = createVolumetricMistMaterial(palette.mist, initialQuality, 0.14);
+  mistLowMat.uniforms.uTime = sharedTime;
+  const mistLow = new THREE.Mesh(new THREE.PlaneGeometry(5.6, 1.9), mistLowMat);
+  mistLow.position.set(0, 0.45, -1.55);
+  mistLow.visible = initialQuality !== 'hemat';
+  group.add(mistLow);
+
+  const rayMat = createGodRayMaterial(palette.ray, initialQuality, initialQuality === 'tinggi' ? 0.065 : 0.04);
+  rayMat.uniforms.uTime = sharedTime;
+  const ray1 = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 6.4), rayMat);
+  ray1.position.set(-1.15, 2.55, -2.25);
+  ray1.rotation.z = -0.34;
+  ray1.visible = initialQuality !== 'hemat';
+  const ray2 = new THREE.Mesh(new THREE.PlaneGeometry(2.2, 5.8), rayMat);
+  ray2.position.set(1.25, 2.35, -2.35);
+  ray2.rotation.z = -0.28;
+  ray2.visible = initialQuality !== 'hemat';
+  group.add(ray1, ray2);
+
+  const setQuality = (q: GraphicsQuality) => {
+    const lvl = qualityToLevel(q);
+    foliageWind.uWindQuality.value = lvl;
+    mistMat.uniforms.uQuality.value = lvl;
+    mistLowMat.uniforms.uQuality.value = lvl;
+    rayMat.uniforms.uQuality.value = lvl;
+    rayMat.uniforms.uOpacity.value = q === 'tinggi' ? 0.065 : 0.04;
+    mistBack.visible = q !== 'hemat';
+    mistLow.visible = q !== 'hemat';
+    ray1.visible = q !== 'hemat';
+    ray2.visible = q !== 'hemat';
+    floraGroup.visible = q !== 'hemat';
+    if (reflector) {
+      reflector.visible = q === 'tinggi' && !isSoftwareGl;
+    }
+    sheenDisc.visible = q === 'seimbang' || (isSoftwareGl && q !== 'hemat');
+  };
+
+  return {
+    group,
+    fogColor: baseHandle.fogColor,
+    fogDensity: baseHandle.fogDensity,
+    hemiSky: baseHandle.hemiSky,
+    hemiGround: baseHandle.hemiGround,
+    setQuality,
+    update: (elapsed: number, dt: number, flare = 0) => {
+      sharedTime.value = elapsed;
+      const b = Math.max(0, Math.min(1.2, flare));
+      runeDisc.rotation.z += dt * (0.14 + b * 0.45);
+      runeMat.emissiveIntensity = 0.72 + Math.sin(elapsed * 2.8) * 0.14 + b * 0.45;
+      baseHandle.update(elapsed, dt, flare);
+    },
+    dispose: () => {
+      reflector?.dispose();
+      for (const t of extraTextures) t.dispose();
+      extraTextures.length = 0;
+      baseHandle.dispose();
+    },
+  };
 }
