@@ -1566,7 +1566,7 @@ export function buildArenaEnvironment(
   biomeId: BiomeId,
   maxAniso: number,
   isSoftwareGl: boolean,
-  initialQuality: GraphicsQuality = 'seimbang',
+  initialQuality: GraphicsQuality = 'hemat',
 ): BuiltEnvironment {
   const _biome = BIOMES[biomeId];
   const initialZone = ZONE_SCHEDULE[0];
@@ -1630,17 +1630,17 @@ export function buildArenaEnvironment(
   keyLight.position.set(32, 46, 22);
   const useShadowsInit = !isSoftwareGl && currentQuality !== 'hemat';
   keyLight.castShadow = useShadowsInit;
-  const initShadowSize = currentQuality === 'tinggi' ? 2048 : 1024;
+  const initShadowSize = currentQuality === 'hemat' ? 512 : currentQuality === 'seimbang' ? 1024 : 2048;
+  const initFrustum = currentQuality === 'hemat' ? 14 : currentQuality === 'seimbang' ? 18 : 24;
   keyLight.shadow.mapSize.set(initShadowSize, initShadowSize);
-  keyLight.shadow.camera.near = 6;
-  keyLight.shadow.camera.far = 140;
-  keyLight.shadow.camera.left = -36;
-  keyLight.shadow.camera.right = 36;
-  keyLight.shadow.camera.top = 36;
-  keyLight.shadow.camera.bottom = -36;
-  keyLight.shadow.bias = -0.00045;
-  keyLight.shadow.normalBias = 0.032;
-  keyLight.shadow.radius = 2.6;
+  keyLight.shadow.camera.near = 10;
+  keyLight.shadow.camera.far = 110;
+  keyLight.shadow.camera.left = -initFrustum;
+  keyLight.shadow.camera.right = initFrustum;
+  keyLight.shadow.camera.top = initFrustum;
+  keyLight.shadow.camera.bottom = -initFrustum;
+  keyLight.shadow.bias = -0.0005;
+  keyLight.shadow.normalBias = 0.03;
   group.add(keyLight);
   group.add(keyLight.target);
 
@@ -1812,43 +1812,37 @@ export function buildArenaEnvironment(
   const autumnLeafAltMat = new THREE.MeshStandardMaterial({ color: 0xdca02e, roughness: 0.8 });
   const pineLeafMat = new THREE.MeshStandardMaterial({ color: 0x26563b, roughness: 0.86 });
   const pineLeafAltMat = new THREE.MeshStandardMaterial({ color: 0x386e4b, roughness: 0.84 });
+  const useHeavyFoliageShaders = currentQuality === 'tinggi';
   const palmLeafMat = new THREE.MeshStandardMaterial({ color: 0x5e9038, roughness: 0.78 });
-  for (const [m, sway, sssHex, tag] of [
-    [oakLeafMat, 0.18, 0xb6ee54, 'oak1'],
-    [oakLeafAltMat, 0.22, 0xc3f362, 'oak2'],
-    [autumnLeafMat, 0.2, 0xffaa44, 'aut1'],
-    [autumnLeafAltMat, 0.24, 0xffc656, 'aut2'],
-    [pineLeafMat, 0.11, 0x86c978, 'pin1'],
-    [pineLeafAltMat, 0.13, 0x9ad88c, 'pin2'],
-    [palmLeafMat, 0.3, 0xc0f06a, 'plm1'],
-  ] as const) {
-    patchSubsurfaceScatteringMaterial(m, {
-      colorHex: sssHex,
-      intensity: 0.42,
-      power: 2.3,
-      sunDir: sunDirVec,
-      keyTag: tag,
-      wind: foliageWind,
-      swayScale: sway,
-    });
+  if (useHeavyFoliageShaders) {
+    for (const [m, sway, sssHex, tag] of [
+      [oakLeafMat, 0.18, 0xb6ee54, 'oak1'],
+      [oakLeafAltMat, 0.22, 0xc3f362, 'oak2'],
+      [autumnLeafMat, 0.2, 0xffaa44, 'aut1'],
+      [autumnLeafAltMat, 0.24, 0xffc656, 'aut2'],
+      [pineLeafMat, 0.11, 0x86c978, 'pin1'],
+      [pineLeafAltMat, 0.13, 0x9ad88c, 'pin2'],
+      [palmLeafMat, 0.3, 0xc0f06a, 'plm1'],
+    ] as const) {
+      patchSubsurfaceScatteringMaterial(m, {
+        colorHex: sssHex,
+        intensity: 0.42,
+        power: 2.3,
+        sunDir: sunDirVec,
+        keyTag: tag,
+        wind: foliageWind,
+        swayScale: sway,
+      });
+    }
   }
 
-  // Alpha-cut botanical card materials with wind sway & warm green backlit SSS
+  // Alpha-cut botanical card materials (SSS + vertex wind sway only on Tinggi preset for max FPS on low-end GPUs)
   const teakCardMat = new THREE.MeshStandardMaterial({
     map: teakLeafCardTex,
     alphaTest: 0.5,
     side: THREE.DoubleSide,
     roughness: 0.74,
     metalness: 0.02,
-  });
-  patchSubsurfaceScatteringMaterial(teakCardMat, {
-    colorHex: 0xc2f25c,
-    intensity: 0.62,
-    power: 2.1,
-    sunDir: sunDirVec,
-    keyTag: 'teakcard',
-    wind: foliageWind,
-    swayScale: 0.22,
   });
   const autumnCardMat = new THREE.MeshStandardMaterial({
     map: teakLeafCardTex,
@@ -1858,30 +1852,12 @@ export function buildArenaEnvironment(
     roughness: 0.76,
     metalness: 0.02,
   });
-  patchSubsurfaceScatteringMaterial(autumnCardMat, {
-    colorHex: 0xffb347,
-    intensity: 0.58,
-    power: 2.1,
-    sunDir: sunDirVec,
-    keyTag: 'autcard',
-    wind: foliageWind,
-    swayScale: 0.22,
-  });
   const fernCardMat = new THREE.MeshStandardMaterial({
     map: fernCardTex,
     alphaTest: 0.5,
     side: THREE.DoubleSide,
     roughness: 0.78,
     metalness: 0.01,
-  });
-  patchSubsurfaceScatteringMaterial(fernCardMat, {
-    colorHex: 0xaef054,
-    intensity: 0.56,
-    power: 2.2,
-    sunDir: sunDirVec,
-    keyTag: 'ferncard',
-    wind: foliageWind,
-    swayScale: 0.24,
   });
   const grassCardMat = new THREE.MeshStandardMaterial({
     map: grassBladeCardTex,
@@ -1890,30 +1866,59 @@ export function buildArenaEnvironment(
     roughness: 0.82,
     metalness: 0.0,
   });
-  patchSubsurfaceScatteringMaterial(grassCardMat, {
-    colorHex: 0xc2f264,
-    intensity: 0.48,
-    power: 2.4,
-    sunDir: sunDirVec,
-    keyTag: 'grasscard',
-    wind: foliageWind,
-    swayScale: 0.28,
-  });
   const vineCardMat = new THREE.MeshStandardMaterial({
     map: hangingVineCardTex,
     alphaTest: 0.5,
     side: THREE.DoubleSide,
     roughness: 0.8,
   });
-  patchSubsurfaceScatteringMaterial(vineCardMat, {
-    colorHex: 0x9ce354,
-    intensity: 0.46,
-    power: 2.3,
-    sunDir: sunDirVec,
-    keyTag: 'vinecard',
-    wind: foliageWind,
-    swayScale: 0.2,
-  });
+  if (useHeavyFoliageShaders) {
+    patchSubsurfaceScatteringMaterial(teakCardMat, {
+      colorHex: 0xc2f25c,
+      intensity: 0.62,
+      power: 2.1,
+      sunDir: sunDirVec,
+      keyTag: 'teakcard',
+      wind: foliageWind,
+      swayScale: 0.22,
+    });
+    patchSubsurfaceScatteringMaterial(autumnCardMat, {
+      colorHex: 0xffb347,
+      intensity: 0.58,
+      power: 2.1,
+      sunDir: sunDirVec,
+      keyTag: 'autcard',
+      wind: foliageWind,
+      swayScale: 0.22,
+    });
+    patchSubsurfaceScatteringMaterial(fernCardMat, {
+      colorHex: 0xaef054,
+      intensity: 0.56,
+      power: 2.2,
+      sunDir: sunDirVec,
+      keyTag: 'ferncard',
+      wind: foliageWind,
+      swayScale: 0.24,
+    });
+    patchSubsurfaceScatteringMaterial(grassCardMat, {
+      colorHex: 0xc2f264,
+      intensity: 0.48,
+      power: 2.4,
+      sunDir: sunDirVec,
+      keyTag: 'grasscard',
+      wind: foliageWind,
+      swayScale: 0.28,
+    });
+    patchSubsurfaceScatteringMaterial(vineCardMat, {
+      colorHex: 0x9ce354,
+      intensity: 0.46,
+      power: 2.3,
+      sunDir: sunDirVec,
+      keyTag: 'vinecard',
+      wind: foliageWind,
+      swayScale: 0.2,
+    });
+  }
   const fallenLeafMat = new THREE.MeshStandardMaterial({
     map: fallenLeafCardTex,
     alphaTest: 0.5,
@@ -2186,26 +2191,23 @@ export function buildArenaEnvironment(
     });
   }
 
-  // 6) Flowing Rivers (Air Sungai Mengalir) + Arched Bridges (Jembatan) + Tinggi Planar Reflections!
+  // 6) Flowing Rivers (Air Sungai Mengalir) + Arched Bridges (Jembatan) + Lazy Tinggi Planar Reflections!
+  const reflectorSpecs: Array<{ w: number; h: number; x: number; y: number; z: number }> = [];
   for (let rIdx = 0; rIdx < activeRivers.length; rIdx++) {
     const river = activeRivers[rIdx];
     const cx = getPathCenterX(river.z);
     const hw = getPathHalfWidth(river.z);
     const waterSpanX = hw * 2 + 48;
 
-    // Optional real-time planar reflection underneath the first 2 main rivers on Tinggi GPU
+    // Defer real-time planar Reflector allocation strictly until Tinggi GPU mode is active
     if (!isSoftwareGl && rIdx < 2) {
-      const refl = new Reflector(new THREE.PlaneGeometry(waterSpanX, river.halfDepth * 2 + 1.8), {
-        clipBias: 0.004,
-        textureWidth: 512,
-        textureHeight: 256,
-        color: 0x6ea6bf,
+      reflectorSpecs.push({
+        w: waterSpanX,
+        h: river.halfDepth * 2 + 1.8,
+        x: cx,
+        y: river.waterY - 0.04,
+        z: river.z,
       });
-      refl.rotation.x = -Math.PI / 2;
-      refl.position.set(cx, river.waterY - 0.04, river.z);
-      refl.visible = currentQuality === 'tinggi';
-      group.add(refl);
-      riverReflectors.push(refl);
     }
 
     const waterMat = createDisplacementWaterMaterial({
@@ -2378,7 +2380,7 @@ export function buildArenaEnvironment(
     return true;
   };
 
-  const countScale = currentQuality === 'hemat' ? 0.25 : currentQuality === 'tinggi' ? 1.0 : 0.62;
+  const countScale = currentQuality === 'hemat' ? 0.3 : currentQuality === 'tinggi' ? 1.0 : 0.6;
   const maxGrass = 520;
   const grassInst = new THREE.InstancedMesh(grassCrossGeo, grassCardMat, maxGrass);
   let gi = 0;
@@ -2818,19 +2820,52 @@ export function buildArenaEnvironment(
     const z = FIELD_SOUTH_Z + 40 - rand() * (POST_COUNT * POST_SPACING + 90);
     const cx = getPathCenterX(z);
     cg.position.set(cx + (rand() - 0.5) * 140, 42 + rand() * 14, z);
-    cg.visible = currentQuality === 'hemat';
+    cg.visible = currentQuality !== 'tinggi';
     group.add(cg);
     clouds.push(cg);
   }
 
+  const syncRiverReflectors = (quality: GraphicsQuality) => {
+    const want = quality === 'tinggi' && !isSoftwareGl;
+    if (want && riverReflectors.length === 0) {
+      for (const spec of reflectorSpecs) {
+        const refl = new Reflector(new THREE.PlaneGeometry(spec.w, spec.h), {
+          clipBias: 0.004,
+          textureWidth: 512,
+          textureHeight: 256,
+          color: 0x6ea6bf,
+        });
+        refl.rotation.x = -Math.PI / 2;
+        refl.position.set(spec.x, spec.y, spec.z);
+        group.add(refl);
+        riverReflectors.push(refl);
+      }
+    } else if (!want && riverReflectors.length > 0) {
+      for (const refl of riverReflectors) {
+        group.remove(refl);
+        refl.dispose();
+      }
+      riverReflectors.length = 0;
+    }
+  };
+  syncRiverReflectors(currentQuality);
+
   const applyEnvShadows = (quality: GraphicsQuality) => {
     const enabled = !isSoftwareGl && quality !== 'hemat';
     keyLight.castShadow = enabled;
-    const sz = quality === 'tinggi' ? 2048 : 1024;
+    const sz = quality === 'hemat' ? 512 : quality === 'seimbang' ? 1024 : 2048;
     if (keyLight.shadow.mapSize.x !== sz) {
       keyLight.shadow.mapSize.set(sz, sz);
       keyLight.shadow.map?.dispose();
       keyLight.shadow.map = null;
+    }
+    const frustum = quality === 'hemat' ? 14 : quality === 'seimbang' ? 18 : 24;
+    if (keyLight.shadow.camera.right !== frustum) {
+      keyLight.shadow.camera.left = -frustum;
+      keyLight.shadow.camera.right = frustum;
+      keyLight.shadow.camera.top = frustum;
+      keyLight.shadow.camera.bottom = -frustum;
+      keyLight.shadow.camera.updateProjectionMatrix();
     }
     terrainRibbon.receiveShadow = enabled;
     roadRibbon.receiveShadow = enabled;
@@ -3042,17 +3077,17 @@ export function buildArenaEnvironment(
         rMat.uniforms.uOpacity.value = quality === 'tinggi' ? 0.055 : 0.032;
       }
     }
-    for (const refl of riverReflectors) {
-      refl.visible = quality === 'tinggi' && !isSoftwareGl;
-    }
+    syncRiverReflectors(quality);
     sporePoints.visible = quality !== 'hemat';
-    const floraScale = quality === 'hemat' ? 0.25 : quality === 'tinggi' ? 1.0 : 0.62;
+    const floraScale = quality === 'hemat' ? 0.3 : quality === 'tinggi' ? 1.0 : 0.6;
     for (const entry of instancedFlora) {
       entry.mesh.count = Math.floor(entry.fullCount * floraScale);
     }
     ambientMat.uniforms.uQuality.value = lvl;
     ambientMat.uniforms.uPixelRatio.value =
-      quality === 'hemat' ? 1.0 : Math.min(window.devicePixelRatio || 1, 1.5);
+      quality === 'hemat'
+        ? 1.0
+        : Math.min(window.devicePixelRatio || 1, quality === 'seimbang' ? 1.25 : 1.5);
     ambientGeo.setDrawRange(0, quality === 'hemat' ? 50 : quality === 'tinggi' ? 140 : 95);
     const aniso = Math.min(getQualityTextureAnisotropy(quality), Math.max(1, maxAniso || 1));
     for (const binding of pbrBindings) {
@@ -3060,9 +3095,9 @@ export function buildArenaEnvironment(
       binding.set.normalMap.anisotropy = aniso;
       applyPbrToMaterial(binding.mat, binding.set, quality, binding.normalScale);
     }
-    // Volumetric clouds replace fallback meshes on Seimbang / Tinggi
+    // Lightweight cloud meshes shown on Hemat & Seimbang; volumetric fBM sky clouds on Tinggi only
     for (const cg of clouds) {
-      cg.visible = quality === 'hemat';
+      cg.visible = quality !== 'tinggi';
     }
     applyEnvShadows(quality);
   };

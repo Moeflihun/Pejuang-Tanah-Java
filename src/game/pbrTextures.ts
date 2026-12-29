@@ -134,6 +134,7 @@ function finalizeTexture(canvas: HTMLCanvasElement, isColor: boolean, anisotropy
   tex.minFilter = THREE.LinearMipmapLinearFilter;
   tex.magFilter = THREE.LinearFilter;
   tex.anisotropy = anisotropy;
+  tex.userData.sharedCache = true;
   tex.needsUpdate = true;
   return tex;
 }
@@ -165,6 +166,7 @@ export function clonePbrSet(set: PbrTextureSet, repeatX: number, repeatY: number
     t.wrapS = THREE.RepeatWrapping;
     t.wrapT = THREE.RepeatWrapping;
     t.repeat.set(repeatX, repeatY);
+    t.userData = {};
     t.needsUpdate = true;
     return t;
   };
@@ -185,7 +187,7 @@ export function applyPbrToMaterial(
   mat.map = set.map;
   if (quality === 'hemat') {
     mat.normalMap = null;
-    mat.roughnessMap = set.roughnessMap;
+    mat.roughnessMap = null;
     mat.metalnessMap = null;
   } else {
     mat.normalMap = set.normalMap;

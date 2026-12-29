@@ -309,3 +309,26 @@ export function getSporeDotTexture(): THREE.CanvasTexture {
   cardCache.set(key, tex);
   return tex;
 }
+
+/**
+ * Soft additive radial glow halo sprite texture for zero-cost bloom fallback
+ * on blades, runes, and elemental auras when UnrealBloomPass is disabled.
+ */
+export function getSoftGlowHaloTexture(): THREE.CanvasTexture {
+  const key = 'card_soft_glow_halo';
+  const cached = cardCache.get(key);
+  if (cached) return cached;
+
+  const [canvas, ctx] = makeCardCanvas(128, 128);
+  const g = ctx.createRadialGradient(64, 64, 2, 64, 64, 62);
+  g.addColorStop(0.0, 'rgba(255, 255, 255, 0.92)');
+  g.addColorStop(0.22, 'rgba(255, 255, 255, 0.48)');
+  g.addColorStop(0.55, 'rgba(255, 255, 255, 0.14)');
+  g.addColorStop(1.0, 'rgba(255, 255, 255, 0.0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 128, 128);
+
+  const tex = finalizeCardTexture(canvas);
+  cardCache.set(key, tex);
+  return tex;
+}

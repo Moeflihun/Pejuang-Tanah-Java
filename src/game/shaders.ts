@@ -180,8 +180,8 @@ export function createAtmosphericSkyMaterial(params: {
         float sunDisk = smoothstep(0.9965, 0.9992, cosTheta);
         sky += sunCol * sunDisk * 2.2 * (1.0 - uStorm * 0.78);
 
-        // Layered procedural volumetric clouds with sun self-shadowing (silver lining)
-        if (dir.y > 0.015) {
+        // Layered procedural volumetric clouds with sun self-shadowing (Tinggi only to protect low-end GPUs)
+        if (dir.y > 0.015 && uQuality > 1.5) {
           float planeDist = 1.0 / max(dir.y + 0.11, 0.11);
           vec2 cloudUv = dir.xz * planeDist * 0.62 + uWindOffset * 0.18;
           vec3 p = vec3(cloudUv, uTime * 0.032);
@@ -796,6 +796,13 @@ export function createVolumetricMistMaterial(
         vec2 c = vUv - 0.5;
         float radial = 1.0 - smoothstep(0.12, 0.5, length(c * vec2(1.0, 1.15)));
         float vert = smoothstep(0.0, 0.28, vUv.y) * (1.0 - smoothstep(0.68, 1.0, vUv.y));
+        if (uQuality < 1.5) {
+          float wave = 0.72 + 0.28 * sin(vUv.x * 6.2831 + uTime * uSpeed * 4.5);
+          float alphaSimple = radial * vert * wave * uOpacity * 0.85;
+          if (alphaSimple <= 0.004) discard;
+          gl_FragColor = vec4(uColor, alphaSimple);
+          return;
+        }
         vec2 uv1 = vUv * vec2(2.6, 1.8) + vec2(uTime * uSpeed, -uTime * uSpeed * 0.22);
         vec2 uv2 = vUv * vec2(4.2, 2.5) + vec2(-uTime * uSpeed * 0.65, uTime * uSpeed * 0.14);
         float n = mistFbm(uv1) * 0.62 + mistFbm(uv2) * 0.38;

@@ -87,7 +87,7 @@ const EMPTY_HUD: HudSnapshot = {
   weatherKind: 'cerah_panas',
   weatherLabel: 'Cerah Panas',
   cameraZoom: 1.0,
-  graphicsQuality: 'seimbang',
+  graphicsQuality: 'hemat',
   bannerText: '',
   bannerSub: '',
   bannerTimer: 0,

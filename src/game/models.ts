@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { BossDefinition, CharacterDefinition, ElementId, WeaponStyle } from '../types/game';
+import type { BossDefinition, CharacterDefinition, ElementId, GraphicsQuality, WeaponStyle } from '../types/game';
 import { BEAST_SPECIES, clampWeaponTier, type BeastSpeciesDef } from '../data/weapons';
 import {
   createAgniFaceTextures,
@@ -17,6 +17,7 @@ import {
 } from './textures';
 import { createShieldDomeMaterial, patchSubsurfaceScatteringMaterial } from './shaders';
 import { getArmorMetalPbrSet, getWovenBatikPbrSet } from './pbrTextures';
+import { getSoftGlowHaloTexture } from './foliageTextures';
 
 export interface ArticulatedFighter {
   root: THREE.Group;
@@ -1634,7 +1635,11 @@ function buildElementalBodyEffect(
   };
 }
 
-export function createHeroModel(char: CharacterDefinition, weaponTier = 0): ArticulatedFighter {
+export function createHeroModel(
+  char: CharacterDefinition,
+  weaponTier = 0,
+  graphicsQuality: GraphicsQuality = 'hemat',
+): ArticulatedFighter {
   const root = new THREE.Group();
   const hitMeshes: THREE.Mesh[] = [];
 
@@ -3831,14 +3836,16 @@ export function createHeroModel(char: CharacterDefinition, weaponTier = 0): Arti
             }
           : elementalEffect.update;
 
-  // Comprehensive PBR sheen, lightweight SSS (skin/cloth/crystals), and HDR-ready emissive accent pass
+  // Comprehensive PBR sheen, lightweight SSS (Tinggi only), and zero-cost additive glow halos for Hemat/Seimbang
   // (Never mutates custom face CanvasTextures or hair geometry for Sari Tirta, Arya Bayu, Raksa Agung, Raden Agni, or Ki Bima Bhumi)
-  const metalPbr = getArmorMetalPbrSet();
-  const batikPbr = getWovenBatikPbrSet();
+  const useSss = graphicsQuality === 'tinggi';
+  const useExtraPbr = graphicsQuality !== 'hemat';
+  const metalPbr = useExtraPbr ? getArmorMetalPbrSet() : null;
+  const batikPbr = useExtraPbr ? getWovenBatikPbrSet() : null;
   const sssDone = new WeakSet<THREE.Material>();
   const accentColHex = new THREE.Color(char.accentHex).getHex();
 
-  // 1) Woven batik micro-normal/roughness + subtle fabric SSS on sashes & skirt panels
+  // 1) Woven batik micro-normal/roughness (Seimbang/Tinggi) + fabric SSS (Tinggi only)
   const clothTargets: THREE.Object3D[] = [sash, ...(skirtMeshes ?? [])];
   for (const target of clothTargets) {
     target.traverse((obj) => {
@@ -3848,14 +3855,16 @@ export function createHeroModel(char: CharacterDefinition, weaponTier = 0): Arti
       if (!(mat instanceof THREE.MeshStandardMaterial) || sssDone.has(mat)) return;
       if (mat.emissiveIntensity > 0.6) return;
       sssDone.add(mat);
-      if (!mat.normalMap) {
-        mat.normalMap = batikPbr.normalMap;
-        mat.normalScale.set(0.38, 0.38);
+      if (batikPbr) {
+        if (!mat.normalMap) {
+          mat.normalMap = batikPbr.normalMap;
+          mat.normalScale.set(0.38, 0.38);
+        }
+        if (!mat.roughnessMap) {
+          mat.roughnessMap = batikPbr.roughnessMap;
+        }
       }
-      if (!mat.roughnessMap) {
-        mat.roughnessMap = batikPbr.roughnessMap;
-      }
-      if (mat.metalness < 0.2) {
+      if (useSss && mat.metalness < 0.2) {
         patchSubsurfaceScatteringMaterial(mat, {
           colorHex: mat.color.getHex(),
           intensity: 0.24,
@@ -3866,31 +3875,52 @@ export function createHeroModel(char: CharacterDefinition, weaponTier = 0): Arti
     });
   }
 
-  // 2) Forged pamor steel/gold PBR + selective HDR emissive edges on weapons
+  // 2) Forged pamor steel/gold PBR (Seimbang/Tinggi) + emissive edges & soft zero-cost glow halo sprite on blades
   const weaponTargets: THREE.Object3D[] = offhandWeaponPivot
     ? [weaponPivot, offhandWeaponPivot]
     : [weaponPivot];
+  const haloTex = getSoftGlowHaloTexture();
   for (const wt of weaponTargets) {
+    let hasGlowingWeaponPart = false;
     wt.traverse((obj) => {
       if (!(obj as THREE.Mesh).isMesh) return;
       const mesh = obj as THREE.Mesh;
       const mat = mesh.material;
       if (!(mat instanceof THREE.MeshStandardMaterial) || sssDone.has(mat)) return;
       sssDone.add(mat);
-      if (mat.metalness >= 0.55 && !mat.normalMap && !mat.map) {
+      if (metalPbr && mat.metalness >= 0.55 && !mat.normalMap && !mat.map) {
         mat.normalMap = metalPbr.normalMap;
         mat.normalScale.set(0.45, 0.45);
         mat.roughnessMap = metalPbr.roughnessMap;
         mat.metalnessMap = metalPbr.metalnessMap ?? null;
         mat.needsUpdate = true;
       }
+      if (mat.emissiveIntensity >= 0.45) {
+        hasGlowingWeaponPart = true;
+      }
       if (mat.emissiveIntensity >= 0.85 && mat.emissiveIntensity < 1.1) {
         mat.emissiveIntensity = Math.min(1.08, mat.emissiveIntensity * 1.08);
       }
     });
+    if (hasGlowingWeaponPart || weaponTier >= 1) {
+      const wHaloMat = new THREE.SpriteMaterial({
+        map: haloTex,
+        color: accentColHex,
+        transparent: true,
+        opacity: graphicsQuality === 'tinggi' ? 0.14 : 0.26,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const wHalo = new THREE.Sprite(wHaloMat);
+      wHalo.position.set(0, 0.34, 0.08);
+      const hSize = 0.72 + weaponTier * 0.09;
+      wHalo.scale.set(hSize, hSize, 1);
+      wHalo.userData.isGlowHalo = true;
+      wt.add(wHalo);
+    }
   }
 
-  // 3) Lightweight warm SSS on hero skin & HDR-ready emissive accent boost on crystals/runes
+  // 3) Lightweight warm SSS on hero skin & crystals (Tinggi only) + zero-cost chest emblem halo sprite
   const isSkinLikeColor = (c: THREE.Color): boolean => {
     const r = c.r;
     const g = c.g;
@@ -3906,7 +3936,7 @@ export function createHeroModel(char: CharacterDefinition, weaponTier = 0): Arti
     if (mat.emissiveIntensity >= 0.9 && mat.emissiveIntensity < 1.15) {
       mat.emissiveIntensity = Math.min(1.08, mat.emissiveIntensity * 1.06);
     }
-    if (!mat.map && mat.metalness < 0.2 && mat.emissiveIntensity < 0.25 && isSkinLikeColor(mat.color)) {
+    if (useSss && !mat.map && mat.metalness < 0.2 && mat.emissiveIntensity < 0.25 && isSkinLikeColor(mat.color)) {
       sssDone.add(mat);
       patchSubsurfaceScatteringMaterial(mat, {
         colorHex: 0xff9266,
@@ -3917,12 +3947,27 @@ export function createHeroModel(char: CharacterDefinition, weaponTier = 0): Arti
     } else if (mesh === chestEmblem && mat.transparent === false && mat.emissiveIntensity > 0.3) {
       sssDone.add(mat);
       mat.emissiveIntensity = Math.min(mat.emissiveIntensity, 1.05);
-      patchSubsurfaceScatteringMaterial(mat, {
-        colorHex: accentColHex,
-        intensity: 0.22,
-        power: 2.2,
-        keyTag: `gem_${char.element}`,
-      });
+      if (useSss) {
+        patchSubsurfaceScatteringMaterial(mat, {
+          colorHex: accentColHex,
+          intensity: 0.22,
+          power: 2.2,
+          keyTag: `gem_${char.element}`,
+        });
+      }
+      const cHalo = new THREE.Sprite(
+        new THREE.SpriteMaterial({
+          map: haloTex,
+          color: accentColHex,
+          transparent: true,
+          opacity: graphicsQuality === 'tinggi' ? 0.12 : 0.22,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        }),
+      );
+      cHalo.scale.set(0.56, 0.56, 1);
+      cHalo.userData.isGlowHalo = true;
+      chestEmblem.add(cHalo);
     }
   });
 

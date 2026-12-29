@@ -92,7 +92,7 @@ interface CharacterPreview3DProps {
 export function CharacterPreview3D({
   character,
   weaponTier = 0,
-  graphicsQuality = 'seimbang',
+  graphicsQuality = 'hemat',
   className = '',
 }: CharacterPreview3DProps) {
   const mountRef = useRef<HTMLDivElement>(null);
@@ -125,8 +125,10 @@ export function CharacterPreview3D({
 
     const software = isSoftwareWebGL();
     softwareRef.current = software;
+    const isHemat = qualityRef.current === 'hemat';
+    const dprCap = isHemat ? 1.0 : qualityRef.current === 'seimbang' ? 1.25 : 1.5;
     const renderer = new THREE.WebGLRenderer({
-      antialias: !software,
+      antialias: !software && !isHemat,
       alpha: true,
       powerPreference: 'high-performance',
     });
@@ -134,10 +136,10 @@ export function CharacterPreview3D({
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 0.86;
-    renderer.setPixelRatio(software ? 1 : Math.min(window.devicePixelRatio || 1, 1.5));
-    const initShadows = !software && qualityRef.current !== 'hemat';
+    renderer.setPixelRatio(software ? 1 : Math.min(window.devicePixelRatio || 1, dprCap));
+    const initShadows = !software && !isHemat;
     renderer.shadowMap.enabled = initShadows;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
     const w = container.clientWidth || 320;
     const h = container.clientHeight || 300;
     renderer.setSize(w, h);
@@ -159,21 +161,20 @@ export function CharacterPreview3D({
     const hemi = new THREE.HemisphereLight(0xf3e8d2, 0x20242c, 0.62);
     hemiRef.current = hemi;
     scene.add(hemi);
-    // Warm front-top key light with calibrated PCFSoftShadowMap frustum
+    // Warm front-top key light with tight PCFShadowMap frustum
     const key = new THREE.DirectionalLight(0xffd9a0, 1.55);
     key.position.set(3.8, 5.8, 4.6);
     key.castShadow = initShadows;
-    const sSize = qualityRef.current === 'tinggi' ? 1024 : 512;
+    const sSize = qualityRef.current === 'hemat' ? 512 : 1024;
     key.shadow.mapSize.set(sSize, sSize);
     key.shadow.camera.near = 1;
-    key.shadow.camera.far = 20;
-    key.shadow.camera.left = -3.2;
-    key.shadow.camera.right = 3.2;
-    key.shadow.camera.top = 4.2;
-    key.shadow.camera.bottom = -1.6;
+    key.shadow.camera.far = 16;
+    key.shadow.camera.left = -2.6;
+    key.shadow.camera.right = 2.6;
+    key.shadow.camera.top = 3.6;
+    key.shadow.camera.bottom = -1.2;
     key.shadow.bias = -0.0004;
-    key.shadow.normalBias = 0.022;
-    key.shadow.radius = 2.6;
+    key.shadow.normalBias = 0.02;
     keyRef.current = key;
     scene.add(key);
     // Subtle cool-blue back rim light untuk menonjolkan siluet bahu emas, mahkota, & gada berduri
@@ -182,20 +183,39 @@ export function CharacterPreview3D({
     rim.castShadow = false;
     scene.add(rim);
 
-    // Lightweight EffectComposer + selective UnrealBloomPass (high threshold so hero & UI never glare!)
-    const composer = new EffectComposer(renderer);
-    composer.addPass(new RenderPass(scene, camera));
-    const bloomPass = new UnrealBloomPass(
-      new THREE.Vector2(w, h),
-      qualityRef.current === 'tinggi' ? 0.16 : 0.1,
-      0.3,
-      1.2,
+    // Lazy EffectComposer + UnrealBloomPass ONLY on Tinggi GPU (zero post-processing cost on Hemat & Seimbang)
+    const ensureComposer = (want: boolean, cw: number, ch: number, dpr: number) => {
+      if (want && !software) {
+        if (!composerRef.current) {
+          const c = new EffectComposer(renderer);
+          c.setPixelRatio(dpr);
+          c.setSize(cw, ch);
+          c.addPass(new RenderPass(scene, camera));
+          const bp = new UnrealBloomPass(new THREE.Vector2(cw, ch), 0.16, 0.3, 1.2);
+          c.addPass(bp);
+          c.addPass(new OutputPass());
+          composerRef.current = c;
+          bloomRef.current = bp;
+        } else {
+          composerRef.current.setPixelRatio(dpr);
+          composerRef.current.setSize(cw, ch);
+          bloomRef.current?.resolution.set(cw, ch);
+        }
+      } else if (composerRef.current) {
+        bloomRef.current?.dispose();
+        composerRef.current.dispose();
+        composerRef.current = null;
+        bloomRef.current = null;
+      }
+    };
+    (renderer as THREE.WebGLRenderer & { __ensurePreviewComposer?: typeof ensureComposer }).__ensurePreviewComposer =
+      ensureComposer;
+    ensureComposer(
+      qualityRef.current === 'tinggi',
+      w,
+      h,
+      software ? 1 : Math.min(window.devicePixelRatio || 1, dprCap),
     );
-    bloomPass.enabled = !software && qualityRef.current !== 'hemat';
-    composer.addPass(bloomPass);
-    composer.addPass(new OutputPass());
-    composerRef.current = composer;
-    bloomRef.current = bloomPass;
 
     // Ornate Nusantara pedestal
     const ped = new THREE.Mesh(
@@ -220,7 +240,7 @@ export function CharacterPreview3D({
     pedRingRef.current = pedRing;
     scene.add(pedRing);
 
-    const initial = createHeroModel(charRef.current, weaponTierRef.current);
+    const initial = createHeroModel(charRef.current, weaponTierRef.current, qualityRef.current);
     applyHeroPreviewShadows(initial, initShadows);
     heroGroupRef.current = initial.root;
     heroModelRef.current = initial;
@@ -313,8 +333,8 @@ export function CharacterPreview3D({
           }
         }
         backdropRef.current?.update(elapsed, dt, energyBoost);
-        if (!software && qualityRef.current !== 'hemat') {
-          composer.render();
+        if (!software && qualityRef.current === 'tinggi' && composerRef.current) {
+          composerRef.current.render();
         } else {
           renderer.render(scene, camera);
         }
@@ -334,8 +354,10 @@ export function CharacterPreview3D({
       camera.lookAt(0, 1.05, 0);
       camera.updateProjectionMatrix();
       renderer.setSize(nw, nh);
-      composer.setSize(nw, nh);
-      bloomPass.resolution.set(nw, nh);
+      if (composerRef.current) {
+        composerRef.current.setSize(nw, nh);
+        bloomRef.current?.resolution.set(nw, nh);
+      }
     };
     updateCameraSize();
 
@@ -362,8 +384,8 @@ export function CharacterPreview3D({
       if (heroGroupRef.current) disposeGroup(heroGroupRef.current);
       disposeGroup(ped);
       disposeGroup(pedRing);
-      bloomPass.dispose();
-      composer.dispose();
+      bloomRef.current?.dispose();
+      composerRef.current?.dispose();
       scene.environment?.dispose();
       renderer.dispose();
       rendererRef.current = null;
@@ -378,24 +400,35 @@ export function CharacterPreview3D({
   useEffect(() => {
     const renderer = rendererRef.current;
     const key = keyRef.current;
-    const bloom = bloomRef.current;
     const software = softwareRef.current;
-    const shadowsEnabled = !software && graphicsQuality !== 'hemat';
+    const isHemat = graphicsQuality === 'hemat';
+    const shadowsEnabled = !software && !isHemat;
+    const dprCap = isHemat ? 1.0 : graphicsQuality === 'seimbang' ? 1.25 : 1.5;
+    const nextDpr = software ? 1 : Math.min(window.devicePixelRatio || 1, dprCap);
     if (renderer) {
+      renderer.setPixelRatio(nextDpr);
       renderer.shadowMap.enabled = shadowsEnabled;
+      const helper = (
+        renderer as THREE.WebGLRenderer & {
+          __ensurePreviewComposer?: (want: boolean, cw: number, ch: number, dpr: number) => void;
+        }
+      ).__ensurePreviewComposer;
+      const c = mountRef.current;
+      helper?.(
+        graphicsQuality === 'tinggi',
+        Math.max(1, c?.clientWidth || 320),
+        Math.max(1, c?.clientHeight || 300),
+        nextDpr,
+      );
     }
     if (key) {
       key.castShadow = shadowsEnabled;
-      const sz = graphicsQuality === 'tinggi' ? 1024 : 512;
+      const sz = isHemat ? 512 : 1024;
       if (key.shadow.mapSize.x !== sz) {
         key.shadow.mapSize.set(sz, sz);
         key.shadow.map?.dispose();
         key.shadow.map = null;
       }
-    }
-    if (bloom) {
-      bloom.enabled = shadowsEnabled;
-      bloom.strength = graphicsQuality === 'tinggi' ? 0.16 : 0.1;
     }
     if (heroModelRef.current) {
       applyHeroPreviewShadows(heroModelRef.current, shadowsEnabled);
@@ -418,7 +451,7 @@ export function CharacterPreview3D({
       scene.remove(heroGroupRef.current);
       disposeObject3D(heroGroupRef.current, { skipSharedTextures: true });
     }
-    const rebuilt = createHeroModel(character, weaponTier);
+    const rebuilt = createHeroModel(character, weaponTier, qualityRef.current);
     applyHeroPreviewShadows(rebuilt, shadowsEnabled);
     heroGroupRef.current = rebuilt.root;
     heroModelRef.current = rebuilt;

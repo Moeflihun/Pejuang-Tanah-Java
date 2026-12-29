@@ -9,7 +9,7 @@ import {
   getMossyTempleStonePbrSet,
   getRockPbrSet,
 } from './pbrTextures';
-import { getFernCardTexture, getTeakLeafCardTexture } from './foliageTextures';
+import { getFernCardTexture, getSoftGlowHaloTexture, getTeakLeafCardTexture } from './foliageTextures';
 import {
   createGodRayMaterial,
   createPedestalFresnelSheenMaterial,
@@ -1393,11 +1393,12 @@ export function buildCharacterBackdrop(
     uWindQuality: { value: qualityToLevel(initialQuality) },
   };
 
-  // 1) Upgrade stone, wood, and metal pedestal/ruin surfaces with procedural PBR maps
-  const mossyPbr = getMossyTempleStonePbrSet();
-  const rockPbr = getRockPbrSet();
-  const woodPbr = getCarvedWoodPbrSet();
-  const metalPbr = getArmorMetalPbrSet();
+  // 1) Upgrade stone, wood, and metal pedestal/ruin surfaces with procedural PBR maps (Seimbang/Tinggi only)
+  const useExtraPbr = initialQuality !== 'hemat';
+  const mossyPbr = useExtraPbr ? getMossyTempleStonePbrSet() : null;
+  const rockPbr = useExtraPbr ? getRockPbrSet() : null;
+  const woodPbr = useExtraPbr ? getCarvedWoodPbrSet() : null;
+  const metalPbr = useExtraPbr ? getArmorMetalPbrSet() : null;
   const touchedMats = new WeakSet<THREE.Material>();
   group.traverse((obj) => {
     if (!(obj as THREE.Mesh).isMesh) return;
@@ -1406,13 +1407,13 @@ export function buildCharacterBackdrop(
     if (!(mat instanceof THREE.MeshStandardMaterial) || touchedMats.has(mat)) return;
     if (mat.emissiveIntensity > 0.6 || mat.map) return;
     touchedMats.add(mat);
-    if (mat.metalness >= 0.55) {
+    if (metalPbr && mat.metalness >= 0.55) {
       mat.normalMap = metalPbr.normalMap;
       mat.normalScale.set(0.38, 0.38);
       mat.roughnessMap = metalPbr.roughnessMap;
       mat.metalnessMap = metalPbr.metalnessMap ?? null;
       mat.needsUpdate = true;
-    } else if (mat.roughness >= 0.72) {
+    } else if (mossyPbr && rockPbr && woodPbr && mat.roughness >= 0.72) {
       const useMossy = theme === 'candi_earth' || theme === 'forest_wind';
       const useWood = theme === 'forest_wind' && mat.color.r > mat.color.g * 1.1;
       const pbr = useWood ? woodPbr : useMossy ? mossyPbr : rockPbr;
@@ -1426,28 +1427,37 @@ export function buildCharacterBackdrop(
     }
   });
 
-  // 2) Planar reflection on polished pedestal top (Reflector on Tinggi GPU, Fresnel sheen on Seimbang)
+  // 2) Planar reflection on polished pedestal top — ONLY constructed on Tinggi GPU to save VRAM/passes on low-end GPUs
   let reflector: Reflector | null = null;
-  if (!isSoftwareGl) {
-    reflector = new Reflector(new THREE.CircleGeometry(1.36, 32), {
-      clipBias: 0.004,
-      textureWidth: 512,
-      textureHeight: 512,
-      color: palette.reflTint,
-    });
-    reflector.rotation.x = -Math.PI / 2;
-    reflector.position.y = 0.004;
-    reflector.visible = initialQuality === 'tinggi';
-    group.add(reflector);
-  }
+  const ensureReflector = (want: boolean) => {
+    if (want && !isSoftwareGl) {
+      if (!reflector) {
+        reflector = new Reflector(new THREE.CircleGeometry(1.36, 24), {
+          clipBias: 0.004,
+          textureWidth: 512,
+          textureHeight: 512,
+          color: palette.reflTint,
+        });
+        reflector.rotation.x = -Math.PI / 2;
+        reflector.position.y = 0.004;
+        group.add(reflector);
+      }
+      reflector.visible = true;
+    } else if (reflector) {
+      group.remove(reflector);
+      reflector.dispose();
+      reflector = null;
+    }
+  };
+  ensureReflector(initialQuality === 'tinggi');
   const sheenMat = createPedestalFresnelSheenMaterial(palette.reflTint);
-  const sheenDisc = new THREE.Mesh(new THREE.CircleGeometry(1.38, 32), sheenMat);
+  const sheenDisc = new THREE.Mesh(new THREE.CircleGeometry(1.38, 24), sheenMat);
   sheenDisc.rotation.x = -Math.PI / 2;
   sheenDisc.position.y = 0.007;
-  sheenDisc.visible = initialQuality === 'seimbang' || (isSoftwareGl && initialQuality !== 'hemat');
+  sheenDisc.visible = initialQuality !== 'tinggi' || isSoftwareGl;
   group.add(sheenDisc);
 
-  // 3) Glowing Javanese rune ring on top of pedestal (crisp selective emissive target for Bloom)
+  // 3) Glowing Javanese rune ring on top of pedestal + zero-cost additive radial halo glow plane
   const runeTex = createRuneRingTexture(palette.rune);
   extraTextures.push(runeTex);
   const runeMat = new THREE.MeshStandardMaterial({
@@ -1464,12 +1474,26 @@ export function buildCharacterBackdrop(
     polygonOffsetFactor: -2,
     polygonOffsetUnits: -2,
   });
-  const runeDisc = new THREE.Mesh(new THREE.CircleGeometry(1.39, 32), runeMat);
+  const runeDisc = new THREE.Mesh(new THREE.CircleGeometry(1.39, 28), runeMat);
   runeDisc.rotation.x = -Math.PI / 2;
   runeDisc.position.y = 0.018;
   group.add(runeDisc);
 
+  const runeHaloMat = new THREE.MeshBasicMaterial({
+    map: getSoftGlowHaloTexture(),
+    color: palette.rune,
+    transparent: true,
+    opacity: initialQuality === 'tinggi' ? 0.16 : 0.28,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const runeHaloDisc = new THREE.Mesh(new THREE.PlaneGeometry(3.5, 3.5), runeHaloMat);
+  runeHaloDisc.rotation.x = -Math.PI / 2;
+  runeHaloDisc.position.y = 0.014;
+  group.add(runeHaloDisc);
+
   // 4) Alpha-cut swaying ferns & botanical teak leaves framing outdoor/temple backdrops
+  // Expensive onBeforeCompile SSS/wind only attached on Tinggi preset
   const floraGroup = new THREE.Group();
   if (theme === 'forest_wind' || theme === 'candi_earth' || theme === 'ocean_water' || theme === 'keraton_gold') {
     const fernMat = new THREE.MeshStandardMaterial({
@@ -1478,14 +1502,16 @@ export function buildCharacterBackdrop(
       side: THREE.DoubleSide,
       roughness: 0.72,
     });
-    patchSubsurfaceScatteringMaterial(fernMat, {
-      colorHex: theme === 'ocean_water' ? 0x67e8f9 : 0xbef264,
-      intensity: 0.6,
-      power: 2.1,
-      keyTag: 'bp_fern',
-      wind: foliageWind,
-      swayScale: 0.12,
-    });
+    if (initialQuality === 'tinggi') {
+      patchSubsurfaceScatteringMaterial(fernMat, {
+        colorHex: theme === 'ocean_water' ? 0x67e8f9 : 0xbef264,
+        intensity: 0.6,
+        power: 2.1,
+        keyTag: 'bp_fern',
+        wind: foliageWind,
+        swayScale: 0.12,
+      });
+    }
     const fernSpots: Array<[number, number, number, number, number]> = [
       [-1.72, -0.18, -0.45, 0.55, 0.88],
       [1.76, -0.16, -0.35, -0.62, 0.92],
@@ -1508,14 +1534,16 @@ export function buildCharacterBackdrop(
         side: THREE.DoubleSide,
         roughness: 0.72,
       });
-      patchSubsurfaceScatteringMaterial(teakMat, {
-        colorHex: 0xc2f25c,
-        intensity: 0.68,
-        power: 2.0,
-        keyTag: 'bp_teak',
-        wind: foliageWind,
-        swayScale: 0.16,
-      });
+      if (initialQuality === 'tinggi') {
+        patchSubsurfaceScatteringMaterial(teakMat, {
+          colorHex: 0xc2f25c,
+          intensity: 0.68,
+          power: 2.0,
+          keyTag: 'bp_teak',
+          wind: foliageWind,
+          swayScale: 0.16,
+        });
+      }
       const bGeo = new THREE.PlaneGeometry(1.9, 1.9);
       const bLeft = new THREE.Mesh(bGeo, teakMat);
       bLeft.position.set(-2.3, 2.75, -1.8);
@@ -1568,10 +1596,9 @@ export function buildCharacterBackdrop(
     ray1.visible = q !== 'hemat';
     ray2.visible = q !== 'hemat';
     floraGroup.visible = q !== 'hemat';
-    if (reflector) {
-      reflector.visible = q === 'tinggi' && !isSoftwareGl;
-    }
-    sheenDisc.visible = q === 'seimbang' || (isSoftwareGl && q !== 'hemat');
+    ensureReflector(q === 'tinggi');
+    sheenDisc.visible = q !== 'tinggi' || isSoftwareGl;
+    runeHaloMat.opacity = q === 'tinggi' ? 0.16 : 0.28;
   };
 
   return {
@@ -1586,10 +1613,11 @@ export function buildCharacterBackdrop(
       const b = Math.max(0, Math.min(1.2, flare));
       runeDisc.rotation.z += dt * (0.14 + b * 0.45);
       runeMat.emissiveIntensity = 0.72 + Math.sin(elapsed * 2.8) * 0.14 + b * 0.45;
+      runeHaloDisc.scale.setScalar(1.0 + Math.sin(elapsed * 2.6) * 0.04 + b * 0.14);
       baseHandle.update(elapsed, dt, flare);
     },
     dispose: () => {
-      reflector?.dispose();
+      ensureReflector(false);
       for (const t of extraTextures) t.dispose();
       extraTextures.length = 0;
       baseHandle.dispose();

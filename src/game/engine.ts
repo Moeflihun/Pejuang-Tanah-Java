@@ -421,7 +421,7 @@ export class PejuangEngine {
   private frameClock = new THREE.Clock();
   private hudTimer = 0;
   private clockTime = 0;
-  private graphicsQuality: GraphicsQuality = 'seimbang';
+  private graphicsQuality: GraphicsQuality = 'hemat';
   private globalConfig: GlobalGameConfig = { ...DEFAULT_GLOBAL_CONFIG };
   private basePlayerMaxHp = 220;
   private userZoom = 1.0;
@@ -648,7 +648,7 @@ export class PejuangEngine {
     } else {
       this.missionHero = character;
     }
-    this.graphicsQuality = initialPrefs?.graphicsQuality ?? 'seimbang';
+    this.graphicsQuality = initialPrefs?.graphicsQuality ?? 'hemat';
     if (initialPrefs?.globalConfig) {
       this.globalConfig = { ...DEFAULT_GLOBAL_CONFIG, ...initialPrefs.globalConfig };
     }
@@ -657,11 +657,11 @@ export class PejuangEngine {
 
     this.isSoftwareGl = detectSoftwareGl();
     const isHemat = this.graphicsQuality === 'hemat';
-    // Batasi pixel ratio maksimal 1.5 agar ringan di HP & laptop RAM 6 GB
-    const dprCap = isHemat ? 1 : 1.5;
+    // Clamp DPR: 1.0 (Hemat), 1.25 (Seimbang), 1.5 (Tinggi)
+    const dprCap = isHemat ? 1.0 : this.graphicsQuality === 'seimbang' ? 1.25 : 1.5;
     this.renderer = new THREE.WebGLRenderer({
       antialias: !this.isSoftwareGl && !isHemat,
-      powerPreference: isHemat ? 'low-power' : 'high-performance',
+      powerPreference: 'high-performance',
       preserveDrawingBuffer: false,
       failIfMajorPerformanceCaveat: false,
     });
@@ -669,9 +669,9 @@ export class PejuangEngine {
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 0.88;
     this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, dprCap));
-    // Calibrated PCFSoftShadowMap on Seimbang & Tinggi GPU (safely disabled on Hemat & software WebGL)
+    // Standard PCFShadowMap on Seimbang & Tinggi (contact shadow discs used on Hemat)
     this.renderer.shadowMap.enabled = !isHemat && !this.isSoftwareGl;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.maxAniso = isHemat ? 1 : Math.min(4, this.renderer.capabilities.getMaxAnisotropy());
 
     const w = container.clientWidth || window.innerWidth;
@@ -707,30 +707,10 @@ export class PejuangEngine {
     this.heroSkillVfx = new HeroSkillVfxManager(this.scene);
     this.slashTrails = new SlashTrailManager(this.scene);
 
-    // Selective HDR-style UnrealBloomPass + lightweight directional radial motion blur (skipped on Hemat & software WebGL)
+    // Lazy EffectComposer + UnrealBloomPass + radial motion blur ONLY on Tinggi GPU
+    // Zero full-screen post-processing fill-rate cost on Hemat & Seimbang!
     this.waterNormalTex = getWaterNormalTexture();
-    if (!this.isSoftwareGl) {
-      const composer = new EffectComposer(this.renderer);
-      composer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
-      composer.setSize(w, h);
-      composer.addPass(new RenderPass(this.scene, this.camera));
-      const bloomPass = new UnrealBloomPass(
-        new THREE.Vector2(w, h),
-        this.graphicsQuality === 'tinggi' ? 0.16 : 0.11,
-        0.3,
-        1.22,
-      );
-      bloomPass.enabled = this.graphicsQuality !== 'hemat';
-      composer.addPass(bloomPass);
-      const blurPass = new ShaderPass(createRadialMotionBlurShader());
-      blurPass.uniforms.uTaps.value = this.graphicsQuality === 'tinggi' ? 10 : 6;
-      blurPass.enabled = this.graphicsQuality !== 'hemat';
-      composer.addPass(blurPass);
-      composer.addPass(new OutputPass());
-      this.composer = composer;
-      this.bloomPass = bloomPass;
-      this.motionBlurPass = blurPass;
-    }
+    this.syncComposerForQuality(this.graphicsQuality, w, h);
 
     this.playerWeaponFamily = getHeroWeaponFamily(character.weaponStyle);
     this.currentWeatherPost = 1;
@@ -742,7 +722,7 @@ export class PejuangEngine {
     this.pMaxChakra = 100;
     this.pChakra = 90;
 
-    this.playerModel = createHeroModel(character, this.weaponTier);
+    this.playerModel = createHeroModel(character, this.weaponTier, this.graphicsQuality);
     this.applyFighterShadows(this.playerModel, !isHemat && !this.isSoftwareGl);
     this.playerModel.root.position.copy(this.pPos);
     this.playerModel.root.rotation.y = this.pYaw;
@@ -1599,11 +1579,47 @@ export class PejuangEngine {
     });
   }
 
+  private syncComposerForQuality(quality: GraphicsQuality, w?: number, h?: number): void {
+    const want = quality === 'tinggi' && !this.isSoftwareGl;
+    const dpr = this.isSoftwareGl
+      ? 1
+      : Math.min(window.devicePixelRatio || 1, quality === 'hemat' ? 1.0 : quality === 'seimbang' ? 1.25 : 1.5);
+    const rw = w ?? (this.container.clientWidth || window.innerWidth);
+    const rh = h ?? (this.container.clientHeight || window.innerHeight);
+    if (want) {
+      if (!this.composer) {
+        const composer = new EffectComposer(this.renderer);
+        composer.setPixelRatio(dpr);
+        composer.setSize(rw, rh);
+        composer.addPass(new RenderPass(this.scene, this.camera));
+        const bloomPass = new UnrealBloomPass(new THREE.Vector2(rw, rh), 0.16, 0.3, 1.22);
+        composer.addPass(bloomPass);
+        const blurPass = new ShaderPass(createRadialMotionBlurShader());
+        blurPass.uniforms.uTaps.value = 10;
+        composer.addPass(blurPass);
+        composer.addPass(new OutputPass());
+        this.composer = composer;
+        this.bloomPass = bloomPass;
+        this.motionBlurPass = blurPass;
+      } else {
+        this.composer.setPixelRatio(dpr);
+        this.composer.setSize(rw, rh);
+        this.bloomPass?.resolution.set(rw, rh);
+      }
+    } else if (this.composer) {
+      this.bloomPass?.dispose();
+      this.composer.dispose();
+      this.composer = null;
+      this.bloomPass = null;
+      this.motionBlurPass = null;
+    }
+  }
+
   setGraphicsQuality(quality: GraphicsQuality): void {
     this.graphicsQuality = quality;
     const isHemat = quality === 'hemat';
     const shadowsEnabled = !isHemat && !this.isSoftwareGl;
-    const dprCap = isHemat ? 1 : 1.5;
+    const dprCap = isHemat ? 1.0 : quality === 'seimbang' ? 1.25 : 1.5;
     const nextDpr = this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, dprCap);
     this.renderer.setPixelRatio(nextDpr);
     this.renderer.shadowMap.enabled = shadowsEnabled;
@@ -1612,17 +1628,7 @@ export class PejuangEngine {
     }
     this.weather?.setQuality(quality);
     this.gpuParticles?.setQuality(quality);
-    if (this.composer) {
-      this.composer.setPixelRatio(nextDpr);
-    }
-    if (this.bloomPass) {
-      this.bloomPass.enabled = shadowsEnabled;
-      this.bloomPass.strength = quality === 'tinggi' ? 0.16 : 0.11;
-    }
-    if (this.motionBlurPass) {
-      this.motionBlurPass.enabled = shadowsEnabled;
-      this.motionBlurPass.uniforms.uTaps.value = quality === 'tinggi' ? 10 : 6;
-    }
+    this.syncComposerForQuality(quality);
     const qLevel = qualityToLevel(quality);
     this.applyFighterShadows(this.playerModel, shadowsEnabled);
     const pShieldMat = this.playerModel.shieldDome.material;
@@ -1736,7 +1742,7 @@ export class PejuangEngine {
 
     if (isFirst) {
       this.removePartnerModel();
-      this.partnerModel = createHeroModel(charDef, this.partnerWeaponTier);
+      this.partnerModel = createHeroModel(charDef, this.partnerWeaponTier, this.graphicsQuality);
       this.applyFighterShadows(this.partnerModel, !this.isSoftwareGl && this.graphicsQuality !== 'hemat');
       this.partnerCharId = state.charId;
       this.partnerWeaponFamily = getHeroWeaponFamily(charDef.weaponStyle);
@@ -3101,7 +3107,7 @@ export class PejuangEngine {
     spreadIndex = 0,
     spreadTotal = 1,
   ): ShadowClone {
-    const model = createHeroModel(charDef);
+    const model = createHeroModel(charDef, 0, this.graphicsQuality);
     model.root.traverse((obj) => {
       if (obj instanceof THREE.Mesh && obj.material instanceof THREE.MeshStandardMaterial) {
         obj.material = obj.material.clone();
@@ -3703,7 +3709,7 @@ export class PejuangEngine {
         this.graphicsQuality === 'tinggi' ? this.chromaticBurst : this.chromaticBurst * 0.4;
     }
 
-    if (this.composer && this.graphicsQuality !== 'hemat' && !this.isSoftwareGl) {
+    if (this.composer && this.graphicsQuality === 'tinggi' && !this.isSoftwareGl) {
       this.composer.render();
     } else {
       this.renderer.render(this.scene, this.camera);
@@ -3892,8 +3898,8 @@ export class PejuangEngine {
     const envFocus = this.getActiveFocusPos();
     const envGy = getGroundHeightAt(envFocus.x, envFocus.z);
     this.env.skyDome.position.set(envFocus.x, envGy, envFocus.z);
-    this.env.keyLight.position.set(envFocus.x + 28, envGy + 44, envFocus.z + 22);
-    this.env.keyLight.target.position.set(envFocus.x, envGy, envFocus.z - 8);
+    this.env.keyLight.position.set(envFocus.x + 26, envGy + 42, envFocus.z + 20);
+    this.env.keyLight.target.position.set(envFocus.x, envGy, envFocus.z);
     this.env.keyLight.target.updateMatrixWorld();
     this.env.rimLight.position.set(envFocus.x - 26, envGy + 22, envFocus.z - 28);
     this.env.rimLight.target.position.set(envFocus.x, envGy, envFocus.z);
